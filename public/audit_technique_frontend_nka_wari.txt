@@ -1,0 +1,589 @@
+================================================================================
+AUDIT TECHNIQUE DU FRONTEND — NKA WARI (VERSION 2 — CORRIGÉE)
+Préparation à l'intégration progressive avec Supabase
+Date : 2026-12-03
+================================================================================
+
+Périmètre : Analyse exclusive du code frontend et des points de contact API
+actuellement présents dans le dépôt (aucun code applicatif modifié).
+Cette version intègre les 4 corrections d'alignement sur le schéma réel de
+la base Supabase existante.
+
+
+================================================================================
+RÉSUMÉ DES 4 ALIGNEMENTS SUR LA BASE SUPABASE RÉELLE
+================================================================================
+
+1. Tables d'espaces, d'activités et de profils :
+   Le modèle réel utilise :
+   - user_profiles (et non profiles)
+   - workspaces avec un champ type distinguant personnel et professionnel
+     (et non personal_spaces / business_spaces)
+   - business_activities (et non activities)
+   Aucune table supplémentaire ne doit être créée côté Supabase ; c'est la
+   couche frontend (mappers / repositories) qui s'adapte à ce schéma.
+
+2. Grand livre (transactions et écritures) :
+   La base dispose déjà d'un mécanisme avancé reposant sur :
+   - transactions
+   - transaction_entries
+   - des relations de correction dédiées
+   - des fonctions existantes de validation et d'annulation en base.
+   Le frontend doit s'adapter à ce modèle existant sans introduire ni recréer
+   de champs parallèles (comme transfer_group_id ou reversal_of_id).
+
+3. Collaborateurs et permissions :
+   La base utilise :
+   - workspace_members
+   - activity_members
+   - permission_overrides au format JSONB.
+   La logique RBAC frontend (actuellement maquetée avec customDeniedModules)
+   devra être adaptée via un mapper dédié pour consommer ce format JSONB et la
+   portée workspace / activité.
+
+4. Authentification :
+   Le frontend utilise actuellement Firebase Auth alors que la base Supabase
+   repose sur Supabase Auth. La migration complète et propre vers Supabase Auth
+   (et le rattachement à user_profiles / RLS) est un chantier prioritaire à
+   valider entièrement avant de supprimer Firebase du projet.
+
+
+--------------------------------------------------------------------------------
+1. ARCHITECTURE ACTUELLE DU PROJET
+--------------------------------------------------------------------------------
+
+A. Arborescence et points d'entrée
+- index.html, src/main.tsx, src/index.css :
+  Application SPA React 19 + TypeScript + Vite 8 + Tailwind CSS v4
+  (@tailwindcss/vite).
+- src/App.tsx (~2 115 lignes) :
+  Composant racine (NkaWariWorkspace encapsulé dans AuthProvider) qui concentre
+  simultanément le shell visuel (sidebar, topbar, recherche globale,
+  notifications, navigation mobile), le routage applicatif par états locaux,
+  la quasi-totalité de l'état métier, les appels fetch('/api/...') et
+  l'injection directe des données de démonstration.
+- src/context/AuthContext.tsx + src/lib/firebase.ts + firebase-applet-config.json :
+  Authentification actuellement assurée par Firebase Auth (signInWithPopup
+  Google + onAuthStateChanged + getIdToken()).
+- src/components/ :
+  * PersonalViews.tsx (1 383 lignes) : regroupe les 6 écrans de l'espace
+    personnel (overview, accounts, transactions, budgets, savings, reports)
+    et le formulaire inline de versement d'épargne.
+  * BusinessViews.tsx (2 318 lignes) : regroupe les 13 écrans de l'espace
+    professionnel (overview, activities, accounts, transactions, clients,
+    quotes, invoices, payments, expenses, treasury, accounting, team,
+    subscriptions) et l'export CSV inline.
+  * ui/FinancialComponents.tsx (685 lignes) : kit de composants UI financiers
+    partagés (HeroBalanceCard, MetricCard, StatusBadge, PeriodFilterBar,
+    EmptyState, FeedbackBanner, ConfirmDialog, graphiques SVG).
+  * SpaceModals.tsx, TransferWizardModal.tsx, ModuleActionModals.tsx,
+    DetailDrawers.tsx : modales de création, assistant de transfert et tiroirs
+    de détail.
+  * SettingsAndOnboardingView.tsx, AssistantPanel.tsx, VisualStudioPanel.tsx,
+    BrandMark.tsx.
+- src/shared/types.ts (409 lignes) et src/shared/demoData.ts (1 191 lignes,
+  22 exports DEMO_*).
+- src/utils/format.ts :
+  Formatage XOF/EUR/USD, dates, canaux, masquage de montants et regroupement
+  multi-devises.
+- Backend transitoire présent dans le dépôt (server.ts, src/server/modules/*,
+  src/db/*, src/middleware/auth.ts) :
+  Serveur Express servant l'API REST (/api/spaces/*, /api/ledger/*, /api/ai/*)
+  sur PostgreSQL (Drizzle ORM) avec vérification de jeton Firebase
+  (adminAuth.verifyIdToken).
+
+B. Navigation et routage
+Aucun routeur URL (react-router-dom absent de package.json). La navigation
+repose uniquement sur des états React dans src/App.tsx (activeSection,
+spaceKind, personalModule, businessModule, selectedBusinessId,
+selectedActivityId).
+
+
+--------------------------------------------------------------------------------
+2. ÉLÉMENTS DÉJÀ BIEN CONSTRUITS
+--------------------------------------------------------------------------------
+
+- Design system et kit UI centralisé (src/index.css,
+  src/components/ui/FinancialComponents.tsx) :
+  Séparation claire entre tokens clairs/sombres, typographies Manrope/Satoshi,
+  composants génériques bien factorisés (MetricCard, StatusBadge, EmptyState,
+  ConfirmDialog, FeedbackBanner, graphiques SVG autonomes).
+- Modales et tiroirs découplés des données statiques (SpaceModals.tsx,
+  TransferWizardModal.tsx, ModuleActionModals.tsx, DetailDrawers.tsx) :
+  Ces composants communiquent proprement par props/callbacks (onSave,
+  onCreateTransfer, onRequestCompensate, etc.), sans importer demoData.ts.
+- Modélisation métier financière rigoureuse (src/shared/types.ts,
+  src/utils/format.ts, DetailDrawers.tsx) :
+  * Séparation stricte Personnel / Professionnel / Activité et non-mélange des
+    devises (groupBalancesByCurrency dans src/utils/format.ts).
+  * Principes comptables sains déjà reflétés dans l'UI : écritures immuables
+    avec correction par écriture compensatoire, distinction OPENING_BALANCE /
+    TRANSFER / INCOME / EXPENSE, distinction paiement Confirmé vs En attente,
+    factures verrouillées corrigées par avoir, et transparence sur les
+    connexions Mobile Money (saisie manuelle).
+- Gestion asynchrone locale soignée dans les modales de ledger
+  (SpaceModals.tsx, TransferWizardModal.tsx) :
+  États submitting et affichage local d'erreurs déjà prévus.
+- Appels Gemini déjà isolés côté serveur (AssistantPanel.tsx,
+  VisualStudioPanel.tsx -> /api/ai/*) :
+  GEMINI_API_KEY n'apparaît jamais côté navigateur.
+
+
+--------------------------------------------------------------------------------
+3. PROBLÈMES TECHNIQUES IDENTIFIÉS
+--------------------------------------------------------------------------------
+
+[A. Architecture et organisation]
+
+1. Composant racine monolithique
+   Fichier : src/App.tsx (2 115 lignes)
+   Pourquoi le corriger : App.tsx gère à la fois le layout, plus de 20 useState,
+   les appels réseau fetch, le recalcul optimiste des soldes, la logique de
+   création de factures/avoirs/devis/budgets et le rendu de la navigation.
+   Toute intégration Supabase directe dans ce fichier multiplierait sa
+   complexité, provoquerait des re-rendus en cascade et rendrait les tests et
+   le débogage très fragiles.
+
+2. Vues géantes multi-écrans
+   Fichiers : src/components/PersonalViews.tsx (1 383 lignes),
+              src/components/BusinessViews.tsx (2 318 lignes)
+   Pourquoi les corriger : Chaque fichier encapsule 6 à 13 modules métier
+   complets via des blocs conditionnels (activeModule === '...') et reçoit
+   20 à 35 props depuis App.tsx (prop drilling massif). Cela empêche le
+   chargement paresseux (code splitting), complique la gestion d'états de
+   chargement/erreur par module lors des requêtes Supabase et alourdit chaque
+   évolution.
+
+3. Absence de routeur URL
+   Fichiers : package.json, src/App.tsx
+   Pourquoi le corriger : Sans URL réelles (ex. /pro/factures, /perso/comptes),
+   un rechargement de page ramène l'utilisateur sur le tableau de bord
+   personnel, les boutons Précédent/Suivant du navigateur sont inopérants et
+   les redirections OAuth / Magic Link / confirmation d'email Supabase Auth
+   perdront le contexte de navigation.
+
+[B. Couplage aux données fictives et incohérences d'état]
+
+4. Hybridation critique données réelles + données DEMO_* en mode connecté
+   Fichier : src/App.tsx (lignes 164-194, 240-306, 1844-1880)
+   Pourquoi le corriger : loadCloudData() ne charge que /api/spaces/overview et
+   /api/ledger/transactions. Tous les autres modules (budgets, projectBudgets,
+   savingsGoals, clients, quotes, invoices, payments, expenses, suppliers,
+   recurringExpenses, reminderLogs, notifications, ainsi que DEMO_TEAM,
+   DEMO_SUBSCRIPTIONS, DEMO_TAX_CALENDAR, DEMO_SYNC_PROVIDERS,
+   DEMO_PERSONAL_EVOLUTION, DEMO_BUSINESS_EVOLUTION) restent peuplés avec
+   DEMO_* même lorsque isDemoMode === false. Un utilisateur connecté voit donc
+   ses vraies données mélangées à de fausses factures et de faux clients.
+
+5. Mutations purement locales en mémoire sur 13 modules
+   Fichier : src/App.tsx (lignes 905-1258)
+   Pourquoi le corriger : handleToggleArchiveAccount, handleAddBudget,
+   handleAddSavingsGoal, handleAddSavingsContribution, handleSwitchSavingsMode,
+   handleAddContact, handleUpdateContactPipeline, handleConvertProspect,
+   handleAddQuote, handleConvertQuoteToInvoice, handleCreateCreditNote,
+   handleAddBusinessPayment, handleAddBusinessExpense, handlePaySupplierPartial
+   et handleApproveReminder ne déclenchent aucun appel serveur, même
+   authentifié. Toute saisie utilisateur dans ces modules est perdue au
+   rafraîchissement.
+
+6. Couplage direct à des identifiants/libellés démo et textes codés en dur
+   Fichiers : src/App.tsx (lignes 1153 et 1207),
+              src/components/PersonalViews.tsx (ligne 474)
+   Pourquoi le corriger : App.tsx utilise 'act-demo-1' comme fallback
+   d'activité, et PersonalViews.tsx affiche en dur "Seuil d'alerte proche sur
+   Énergie SONABEL & Eau ONEA." quel que soit l'état réel des budgets de
+   l'utilisateur.
+
+7. Absence totale d'état de chargement initial
+   Fichier : src/App.tsx (lignes 144, 240-280, 1762)
+   Pourquoi le corriger : authLoading n'est utilisé que pour masquer le bouton
+   Google dans le header, et loadCloudData() n'a aucun état isLoading. À
+   l'ouverture avec une session active, l'interface affiche brièvement les
+   données DEMO_* (flash visuel), puis bascule vers les données distantes. Avec
+   Supabase, cela expose temporairement de fausses données financières avant
+   l'hydratation réelle.
+
+8. Contrôles UI partiellement non raccordés
+   Fichiers : src/components/PersonalViews.tsx (ligne 114),
+              src/components/BusinessViews.tsx (lignes 175, 1982-2164)
+   Pourquoi le corriger : Le filtre period (PeriodFilterBar) change son état
+   local sans filtrer ni les métriques ni les graphiques ; les graphiques
+   d'évolution reçoivent des tableaux statiques ; l'onglet Collaborateurs
+   (team) est en lecture seule (aucun formulaire d'invitation ni d'édition de
+   permissions), tout comme les budgets par projet et dépenses récurrentes.
+
+[C. Préparation Supabase, écart de schéma et couplage Firebase]
+
+9. Aucun client, SDK ni configuration Supabase présent
+   Fichiers : package.json, .env.example, src/lib/
+   Pourquoi le corriger : Le projet ne contient ni @supabase/supabase-js, ni
+   client typé, ni variables VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY. Il
+   est actuellement câblé sur Firebase Auth et un backend Express/Drizzle
+   intermédiaire.
+
+10. Couche d'accès aux données absente côté frontend
+    Fichiers : src/App.tsx, src/components/AssistantPanel.tsx,
+               src/components/VisualStudioPanel.tsx
+    Pourquoi le corriger : Les appels fetch('/api/...') et les headers
+    Authorization: Bearer sont écrits en dur dans App.tsx (sans couche
+    services/ ni repositories/). Basculer vers Supabase obligerait à réécrire
+    la logique métier et les composants UI en même temps.
+
+11. Écart entre les types frontend et le schéma réel Supabase
+    Fichier : src/shared/types.ts
+    Pourquoi le corriger :
+    - Le frontend modélise séparément PersonalSpace et BusinessSpace (+
+      Activity imbriqué), alors que la base réelle repose sur une table unifiée
+      workspaces (avec un champ type) et la table business_activities.
+    - Le frontend modélise un objet transactionnel plat (TransactionEntry avec
+      transferGroupId / reversalOfId / accountName dénormalisé), alors que la
+      base réelle repose sur transactions + transaction_entries + relations de
+      correction et fonctions SQL de validation/annulation.
+    - Le frontend modélise TeamMember avec un tableau plat
+      customDeniedModules, alors que la base réelle utilise workspace_members,
+      activity_members et permission_overrides en JSONB.
+    - Les types mélangent énumérations anglaises ('VALIDATED', 'INCOME') et
+      libellés français d'affichage ('Émis', 'Payée', 'Confirmé').
+    Sans couche de mappers ni types database.types.ts générés depuis la base
+    réelle, le frontend ne peut pas dialoguer proprement avec Supabase.
+
+12. Calculs comptables et références générés côté client
+    Fichiers : src/App.tsx (lignes 422-439, 1083, 1111, 1161),
+               src/components/ModuleActionModals.tsx (ligne 519),
+               src/components/TransferWizardModal.tsx (ligne 154)
+    Pourquoi le corriger : Le recalcul des soldes (recomputeBalancesFromEntries),
+    la génération de références et la mise à jour d'une facture après paiement
+    se font côté client. En environnement multi-utilisateurs Supabase, le
+    frontend doit s'appuyer sur les transactions/fonctions de validation et
+    d'annulation existantes en base et sur les agrégations côté serveur.
+
+[D. Formulaires, validation et sécurité frontend]
+
+13. Validation basique sans schéma centralisé
+    Fichiers : src/components/SpaceModals.tsx,
+               src/components/ModuleActionModals.tsx,
+               src/components/TransferWizardModal.tsx
+    Pourquoi le corriger : Les formulaires reposent sur HTML5 (required, min)
+    et des conversions manuelles Number(...). Il n'existe pas de validation
+    structurée (ex. Zod) pour vérifier les formats IFU/RCCM, emails, téléphones
+    burkinabè, cohérence des dates d'échéance ou plafonds avant envoi vers
+    Supabase.
+
+14. Absence de gardes d'authentification et de contrôle d'accès RBAC
+    Fichiers : src/App.tsx, src/components/BusinessViews.tsx
+    Pourquoi le corriger : Même si le type TeamMember prévoit des rôles et
+    restrictions, ni la sidebar de App.tsx ni les vues de BusinessViews.tsx
+    n'évaluent de permissions. Le frontend devra appliquer les règles issues de
+    workspace_members, activity_members et permission_overrides (JSONB), en
+    cohérence avec les politiques RLS déjà côté Supabase.
+
+15. Dépendance active à Firebase Auth et gestion de session fragile
+    Fichiers : src/context/AuthContext.tsx, src/lib/firebase.ts,
+               firebase-applet-config.json, src/App.tsx (lignes 240-280)
+    Pourquoi le corriger : La base Supabase repose sur Supabase Auth (auth.uid()
+    et user_profiles), pas sur Firebase Auth. De plus, AuthContext.tsx utilise
+    uniquement signInWithPopup (sensible aux bloqueurs de popups / iframes), et
+    en cas d'erreur dans loadCloudData(), App.tsx laisse l'état précédent
+    visible à l'écran. La migration d'authentification doit être menée
+    proprement avant tout retrait de Firebase.
+
+16. Routes IA non authentifiées
+    Fichiers : src/components/AssistantPanel.tsx,
+               src/components/VisualStudioPanel.tsx
+    Pourquoi le corriger : AssistantPanel et VisualStudioPanel appellent
+    /api/ai/* sans transmettre de jeton d'authentification, ce qui permettrait à
+    n'importe quel client non authentifié de consommer le quota Gemini. Lors de
+    la migration vers Supabase Auth, le access_token Supabase devra être envoyé
+    et vérifié.
+
+
+--------------------------------------------------------------------------------
+4. ÉLÉMENTS À CORRIGER AVANT L'INTÉGRATION
+--------------------------------------------------------------------------------
+
+Avant de connecter les modules métier à la base Supabase réelle, 6 chantiers
+préparatoires sont indispensables pour éviter les régressions :
+
+1. Planifier la migration d'authentification Firebase Auth -> Supabase Auth :
+   Migrer AuthContext vers Supabase Auth (session, rafraîchissement de token,
+   lien avec user_profiles) et valider toutes les protections avant de
+   supprimer Firebase.
+2. Séparer strictement le mode Démo du mode Authentifié :
+   Ne jamais initialiser un utilisateur connecté avec DEMO_* (partir d'un état
+   vide typé + écrans EmptyState déjà existants, et isoler demoData.ts dans
+   un mode bac à sable explicite).
+3. Ajouter les états de chargement globaux et modulaires (authLoading,
+   workspaceLoading) :
+   Afficher un état d'attente propre tant que la session Supabase n'est pas
+   résolue afin d'éviter tout flash de données fictives.
+4. Introduire une couche repositories / mappers alignée sur le schéma réel :
+   Ne jamais modifier ou dupliquer les tables existantes : créer des mappers
+   propres entre les tables réelles (user_profiles, workspaces,
+   business_activities, transactions, transaction_entries, workspace_members,
+   activity_members, permission_overrides JSONB) et les ViewModels UI attendus
+   par les composants.
+5. Découper App.tsx, PersonalViews.tsx et BusinessViews.tsx :
+   Extraire des hooks/contextes par domaine et un fichier par sous-écran afin
+   de contenir la taille des composants et d'éliminer le prop drilling.
+6. Mettre en place un routeur URL (react-router-dom), une validation (zod) et
+   un garde RBAC exploitant permission_overrides (JSONB).
+
+
+--------------------------------------------------------------------------------
+5. ARCHITECTURE FRONTEND RECOMMANDÉE
+--------------------------------------------------------------------------------
+
+Sans modifier l'esthétique ni le kit UI existant
+(src/components/ui/FinancialComponents.tsx), et en respectant strictement la
+structure réelle de la base Supabase :
+
+src/
+├── app/
+│   ├── router.tsx                 # Routes URL (/login, /perso/*, /pro/:workspaceId/*)
+│   ├── guards/
+│   │   ├── AuthGuard.tsx          # Protection par session Supabase Auth + état loading
+│   │   └── PermissionGuard.tsx    # Évaluation RBAC depuis workspace_members, activity_members
+│   │                              # et permission_overrides (JSONB)
+│   └── providers/
+│       ├── AuthProvider.tsx       # Session Supabase Auth + chargement user_profiles
+│       ├── ThemeProvider.tsx      # Clair / Sombre + masquage des soldes
+│       └── WorkspaceProvider.tsx  # Workspace actif (workspaces.type = PERSONAL | BUSINESS)
+│                                  # et activité active (business_activities)
+├── lib/
+│   ├── supabase.ts                # Client unique createClient<Database>(VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY)
+│   └── queryClient.ts             # Cache, invalidation, états loading/error (TanStack Query)
+├── types/
+│   ├── database.types.ts          # Types générés directement depuis votre base Supabase réelle
+│   └── domain.ts                  # ViewModels UI normalisés
+├── mappers/
+│   ├── workspace.mapper.ts        # workspaces (type) + business_activities <-> UI
+│   ├── ledger.mapper.ts           # transactions + transaction_entries + corrections <-> UI
+│   ├── permissions.mapper.ts      # workspace_members + activity_members + permission_overrides (JSONB) <-> UI
+│   └── billing.mapper.ts          # Devis, factures, avoirs, paiements <-> UI
+├── repositories/                  # Appels directs aux tables et fonctions existantes Supabase
+│   ├── authProfile.repository.ts  # user_profiles
+│   ├── workspaces.repository.ts   # workspaces & business_activities
+│   ├── accounts.repository.ts     # Comptes rattachés aux workspaces / business_activities
+│   ├── ledger.repository.ts       # transactions, transaction_entries & fonctions validation/annulation
+│   ├── budgets.repository.ts
+│   ├── savings.repository.ts
+│   ├── crm.repository.ts
+│   ├── billing.repository.ts
+│   ├── expenses.repository.ts
+│   └── members.repository.ts      # workspace_members & activity_members
+├── schemas/                       # Schémas Zod réutilisables
+├── hooks/                         # Hooks métier par module (useWorkspaces, useLedger, useMembers, etc.)
+├── features/
+│   ├── auth/                      # Connexion, inscription, callback OAuth / Magic Link Supabase
+│   ├── shell/                     # Sidebar, Topbar, recherche globale, notifications, nav mobile
+│   ├── personal/                  # 1 fichier par écran perso (reprend le JSX de PersonalViews)
+│   ├── business/                  # 1 fichier par écran pro (reprend le JSX de BusinessViews)
+│   ├── ai/                        # AssistantPanel & VisualStudioPanel (avec JWT Supabase)
+│   └── settings/                  # SettingsAndOnboardingView (connecté à user_profiles)
+└── components/ui/                 # Conservé intact (FinancialComponents.tsx, BrandMark.tsx, Modals, Drawers)
+
+
+--------------------------------------------------------------------------------
+6. PLAN D'INTÉGRATION PROGRESSIF AVEC SUPABASE
+--------------------------------------------------------------------------------
+
+Étape 0 — Préparation frontend (sans casser l'UI)
+- Installer @supabase/supabase-js, react-router-dom, zod et
+  @tanstack/react-query.
+- Générer src/types/database.types.ts à partir du schéma Supabase réel
+  existant (sans créer aucune nouvelle table).
+- Isoler les états initiaux vides vs mode démo explicite, ajouter les états de
+  chargement et découper App.tsx / PersonalViews / BusinessViews en conservant
+  exactement le JSX et les styles actuels.
+
+Étape 1 — Migration propre de l'authentification (Firebase Auth -> Supabase Auth)
+- Configurer VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY et src/lib/supabase.ts.
+- Migrer AuthContext.tsx vers Supabase Auth (supabase.auth.getSession,
+  onAuthStateChange, signInWithPassword, signInWithOAuth, signOut,
+  access_token).
+- Connecter user_profiles à auth.uid() et vérifier les redirections / sessions
+  avant de débrancher Firebase.
+- Tant que l'Étape 6 n'est pas finalisée sur l'IA, conserver une transition
+  maîtrisée avant suppression définitive des fichiers Firebase.
+
+Étape 2 — Espaces et activités (workspaces & business_activities)
+- Brancher workspaces.repository.ts et workspace.mapper.ts sur les tables
+  existantes workspaces (filtrage via le champ type : personnel vs
+  professionnel) et business_activities.
+- Adapter SpaceModals.tsx et WorkspaceProvider.tsx pour créer/sélectionner un
+  workspace et ses activités sans supposer deux tables personal_spaces /
+  business_spaces distinctes.
+
+Étape 3 — Comptes & Grand livre existant (transactions & transaction_entries)
+- Brancher accounts.repository.ts et ledger.repository.ts sur vos tables
+  existantes de comptes, transactions et transaction_entries.
+- Adapter les formulaires et tiroirs (SpaceModals, TransferWizardModal,
+  DetailDrawers) pour utiliser vos relations de correction existantes ainsi que
+  vos fonctions existantes de validation et d'annulation côté base (aucun
+  transfer_group_id / reversal_of_id ni recalcul local de solde).
+- Brancher le filtrage réel de période (PeriodFilterBar) et les graphiques
+  d'évolution sur les agrégats issus de transaction_entries validées.
+
+Étape 4 — Budgets & Épargne (Espace Personnel)
+- Connecter les modules Budgets et Épargne aux tables existantes correspondantes
+  et remplacer l'alerte codée en dur de PersonalViews par un calcul réel.
+
+Étape 5 — CRM, Facturation, Dépenses, Fournisseurs & Trésorerie (Espace Pro)
+- Connecter clients/prospects, devis, factures, avoirs, encaissements,
+  dépenses, fournisseurs et relances via leurs repositories et mappers dédiés.
+- Alimenter TreasuryForecastChart à partir des données réelles.
+
+Étape 6 — Collaborateurs, Permissions JSONB & Sécurisation IA
+- Brancher members.repository.ts sur workspace_members et activity_members.
+- Implémenter permissions.mapper.ts et PermissionGuard.tsx en exploitant le
+  champ permission_overrides (JSONB) pour contrôler l'accès aux modules et aux
+  activités (en miroir du RLS côté base).
+- Ajouter la gestion d'invitation / modification des droits dans TeamView.
+- Transmettre le JWT Supabase dans AssistantPanel.tsx et VisualStudioPanel.tsx
+  et valider ce JWT côté serveur / Edge Function.
+
+Étape 7 — Suppression définitive de Firebase et assainissement final
+- Une fois la migration Supabase Auth + données 100 % validée :
+  * Supprimer firebase, firebase-admin, src/lib/firebase.ts,
+    src/lib/firebase-admin.ts, firebase-applet-config.json et les anciens
+    middlewares/routeurs Express remplacés.
+  * Isoler ou retirer src/shared/demoData.ts de l'environnement de production.
+
+
+--------------------------------------------------------------------------------
+7. LISTE DES FICHIERS À CRÉER OU MODIFIER À CHAQUE ÉTAPE
+--------------------------------------------------------------------------------
+
+Étape 0 — Préparation & refactoring structurel
+- À modifier :
+  * package.json (ajout de @supabase/supabase-js, react-router-dom, zod,
+    @tanstack/react-query)
+  * src/App.tsx (allègement : délégation au routeur et aux providers)
+  * src/components/PersonalViews.tsx (éclatement progressif par écran)
+  * src/components/BusinessViews.tsx (éclatement progressif par écran)
+  * src/shared/types.ts (alignement progressif vers types/domain.ts)
+- À créer :
+  * src/types/database.types.ts (généré depuis votre base Supabase réelle)
+  * src/types/domain.ts
+  * src/app/router.tsx
+  * src/app/providers/WorkspaceProvider.tsx
+  * src/app/providers/ThemeProvider.tsx
+  * src/lib/queryClient.ts
+  * src/schemas/*.schema.ts
+  * src/features/shell/AppShell.tsx
+  * src/features/personal/* et src/features/business/*
+
+Étape 1 — Migration Firebase Auth -> Supabase Auth & user_profiles
+- À modifier :
+  * .env.example (ajout VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY)
+  * src/context/AuthContext.tsx (ou migration vers
+    src/app/providers/AuthProvider.tsx sous Supabase Auth)
+  * src/components/SettingsAndOnboardingView.tsx (lecture/édition via
+    user_profiles)
+- À créer :
+  * src/lib/supabase.ts
+  * src/app/guards/AuthGuard.tsx
+  * src/repositories/authProfile.repository.ts (user_profiles)
+  * src/features/auth/LoginView.tsx
+
+Étape 2 — Espaces & activités (workspaces + business_activities)
+- À modifier :
+  * src/components/SpaceModals.tsx (création workspace avec champ type +
+    business_activities)
+  * src/app/providers/WorkspaceProvider.tsx
+- À créer :
+  * src/repositories/workspaces.repository.ts (workspaces & business_activities)
+  * src/mappers/workspace.mapper.ts
+  * src/hooks/useWorkspaces.ts
+
+Étape 3 — Comptes & Grand livre (transactions + transaction_entries)
+- À modifier :
+  * src/components/SpaceModals.tsx (validation Zod + soumission comptes/opérations)
+  * src/components/TransferWizardModal.tsx (appel du mécanisme existant
+    transactions / transaction_entries côté Supabase)
+  * src/components/DetailDrawers.tsx (AccountDetailDrawer,
+    TransactionDetailDrawer raccordés aux fonctions de validation/annulation et
+    relations de correction existantes)
+  * src/utils/format.ts (helpers de filtrage par période)
+- À créer :
+  * src/repositories/accounts.repository.ts
+  * src/repositories/ledger.repository.ts
+  * src/mappers/ledger.mapper.ts
+  * src/hooks/useAccounts.ts
+  * src/hooks/useLedger.ts
+
+Étape 4 — Budgets & Épargne
+- À modifier :
+  * src/components/ModuleActionModals.tsx (BudgetModal, SavingsGoalModal,
+    SavingsModeSwitchDialog)
+  * Vues extraites BudgetsView et SavingsView (suppression du texte d'alerte
+    codé en dur)
+- À créer :
+  * src/repositories/budgets.repository.ts
+  * src/repositories/savings.repository.ts
+  * src/hooks/useBudgets.ts
+  * src/hooks/useSavings.ts
+
+Étape 5 — CRM, Facturation, Dépenses, Fournisseurs & Trésorerie
+- À modifier :
+  * src/components/ModuleActionModals.tsx (ContactModal, QuoteWizardModal,
+    BusinessPaymentModal, BusinessExpenseModal)
+  * src/components/DetailDrawers.tsx (ContactDetailDrawer, InvoiceDetailDrawer
+    par identifiants relationnels)
+  * Vues extraites ExpensesView, TreasuryView, AccountingView
+- À créer :
+  * src/repositories/crm.repository.ts
+  * src/repositories/billing.repository.ts
+  * src/repositories/expenses.repository.ts
+  * src/repositories/reminders.repository.ts
+  * src/mappers/billing.mapper.ts
+  * src/hooks/useClients.ts, src/hooks/useBilling.ts, src/hooks/useExpenses.ts
+
+Étape 6 — Collaborateurs (workspace_members, activity_members,
+          permission_overrides JSONB) & IA sécurisée
+- À modifier :
+  * src/components/AssistantPanel.tsx et src/components/VisualStudioPanel.tsx
+    (envoi du access_token Supabase dans Authorization: Bearer)
+  * src/server/modules/ai/gemini.router.ts (ou Edge Function Supabase
+    vérifiant le JWT Supabase)
+  * Vue extraite TeamView (invitation, affectation activité et édition de
+    permission_overrides JSONB)
+- À créer :
+  * src/app/guards/PermissionGuard.tsx
+  * src/mappers/permissions.mapper.ts (décodage JSONB permission_overrides)
+  * src/repositories/members.repository.ts (workspace_members & activity_members)
+  * src/repositories/notifications.repository.ts
+  * src/hooks/usePermissions.ts
+  * src/hooks/useNotifications.ts
+
+Étape 7 — Suppression définitive de Firebase & nettoyage final
+- À modifier :
+  * package.json, .env.example (retrait complet de firebase et firebase-admin)
+  * src/shared/demoData.ts (isolation stricte en mode bac à sable ou retrait)
+- À supprimer (uniquement après validation complète de l'Étape 1 à 6) :
+  * src/lib/firebase.ts, src/lib/firebase-admin.ts, firebase-applet-config.json,
+    src/middleware/auth.ts (si migré vers Edge Functions) et les anciens routeurs
+    Express remplacés par Supabase.
+
+
+--------------------------------------------------------------------------------
+CONCLUSION
+--------------------------------------------------------------------------------
+
+Le frontend n'est pas prêt en l'état pour un branchement direct sur votre base
+Supabase réelle et nécessite une phase de préparation préalable ciblée.
+
+Les fondations visuelles (design system, composants financiers réutilisables,
+modales et tiroirs découplés) sont solides et doivent être conservées telles
+quelles. En revanche, avant d'activer la connexion complète :
+1. Le frontend doit migrer proprement de Firebase Auth vers Supabase Auth
+   (avant de supprimer Firebase).
+2. L'architecture doit découper src/App.tsx, PersonalViews.tsx et
+   BusinessViews.tsx, isoler strictement DEMO_* des comptes connectés et
+   ajouter les états de chargement et le routage URL.
+3. Une couche mappers / repositories dédiée doit adapter le frontend au modèle
+   réel déjà en place dans votre base (user_profiles, workspaces avec champ
+   type, business_activities, transactions et transaction_entries avec
+   validation/annulation/correction existantes, ainsi que workspace_members,
+   activity_members et permission_overrides en JSONB), sans créer aucune table
+   ni champ redondant côté Supabase.

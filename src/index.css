@@ -1,0 +1,71 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: 'Satoshi', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: 'Manrope', 'Satoshi', -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  :root {
+    --nw-bg-primary: #f8fafc;
+    --nw-bg-secondary: #ffffff;
+    --nw-bg-tertiary: #f9ebe0;
+    --nw-text-primary: #172a3a;
+    --nw-text-secondary: #667085;
+    --nw-border: #e4e7ec;
+    --nw-action-primary: #176c89;
+    --nw-brand-accent: #208aae;
+    --nw-success: #21845b;
+    --nw-danger: #b9314f;
+    --nw-warning: #b7791f;
+  }
+
+  .dark {
+    --nw-bg-primary: #101c2b;
+    --nw-bg-secondary: #172a3a;
+    --nw-bg-tertiary: #1c2b3d;
+    --nw-text-primary: #f8fafc;
+    --nw-text-secondary: #aab6c5;
+    --nw-border: #29384a;
+    --nw-action-primary: #208aae;
+    --nw-brand-accent: #48a9c9;
+    --nw-success: #55c99a;
+    --nw-danger: #f07891;
+    --nw-warning: #e8b75d;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--nw-bg-primary);
+    color: var(--nw-text-primary);
+    line-height: 1.5;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+
+  .font-mono-code {
+    font-family: var(--font-mono);
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Nka Wari",
+  "description": "Votre argent. Votre maîtrise. Application professionnelle de gestion financière personnelle et multi-activités pour le marché burkinabè.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

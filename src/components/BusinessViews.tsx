@@ -1,0 +1,725 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import type {
+  AccountSyncProviderStatus,
+  Activity,
+  BusinessModuleKey,
+  BusinessPayment,
+  BusinessSpace,
+  ClientProspect,
+  ExpenseItem,
+  FinancialAccount,
+  InvoiceItem,
+  MonthlyEvolutionPoint,
+  PeriodFilter,
+  PipelineStatus,
+  ProjectBudget,
+  QuoteItem,
+  RecurringExpenseTemplate,
+  ReminderLogEntry,
+  SubscriptionPlan,
+  SupplierProfile,
+  TaxCalendarItem,
+  TeamMember,
+  TransactionChannel,
+  TransactionEntry,
+} from '../shared/types.ts';
+import { useAsyncAction } from '../hooks/useAsyncAction.ts';
+import type { ModuleLoadMap, WorkspaceModuleKey } from '../hooks/useWorkspaceController.ts';
+import type { ModalKind } from './SpaceModals.tsx';
+import {
+  EmptyState,
+  ModuleErrorState,
+  ModuleLoadingState,
+} from './ui/FinancialComponents.tsx';
+import {
+  AccountDetailDrawer,
+  ContactDetailDrawer,
+  InvoiceDetailDrawer,
+  TransactionDetailDrawer,
+} from './DetailDrawers.tsx';
+import {
+  BusinessExpenseModal,
+  BusinessPaymentModal,
+  ContactModal,
+  QuoteWizardModal,
+} from './ModuleActionModals.tsx';
+import { ActivityScopeBanner } from './business/ActivityScopeBanner.tsx';
+import { BusinessAccountingSection } from './business/BusinessAccountingSection.tsx';
+import { BusinessAccountsSection } from './business/BusinessAccountsSection.tsx';
+import { BusinessActivitiesSection } from './business/BusinessActivitiesSection.tsx';
+import {
+  BusinessClientsSection,
+  type BusinessClientTab,
+} from './business/BusinessClientsSection.tsx';
+import {
+  BusinessExpensesSection,
+  type BusinessExpenseSubTab,
+} from './business/BusinessExpensesSection.tsx';
+import { BusinessInvoicesSection } from './business/BusinessInvoicesSection.tsx';
+import { BusinessOverviewSection } from './business/BusinessOverviewSection.tsx';
+import {
+  BusinessPaymentsSection,
+  type BusinessPaymentSubTab,
+} from './business/BusinessPaymentsSection.tsx';
+import { BusinessQuotesSection } from './business/BusinessQuotesSection.tsx';
+import { BusinessSubscriptionsSection } from './business/BusinessSubscriptionsSection.tsx';
+import { BusinessTeamSection } from './business/BusinessTeamSection.tsx';
+import { BusinessTransactionsSection } from './business/BusinessTransactionsSection.tsx';
+import {
+  BusinessTreasurySection,
+  type BusinessForecastScenario,
+  type BusinessReportSubTab,
+} from './business/BusinessTreasurySection.tsx';
+import {
+  buildBusinessTransactionsCsv,
+  computeBilledTotalXof,
+  computeBusinessCurrencySummary,
+  computeBusinessExpenseCategorySlices,
+  computeCollectedCashXof,
+  computePaidExpensesXof,
+  computePendingQuotesXof,
+  computeSupplierDebtsXof,
+  computeUnpaidReceivablesXof,
+  filterOverdueInvoices,
+  filterScopedAccounts,
+  filterScopedClients,
+  filterScopedExpenses,
+  filterScopedInvoices,
+  filterScopedPayments,
+  filterScopedProjectBudgets,
+  filterScopedQuotes,
+  filterScopedRecurringExpenses,
+  filterScopedSuppliers,
+  filterScopedTransactions,
+} from './business/businessMetrics.ts';
+
+interface BusinessViewsProps {
+  activeModule: BusinessModuleKey;
+  business: BusinessSpace | null;
+  selectedActivityId: string | 'ALL';
+  onSelectActivity: (activityId: string | 'ALL') => void;
+  accounts: FinancialAccount[];
+  transactions: TransactionEntry[];
+  clients: ClientProspect[];
+  quotes: QuoteItem[];
+  invoices: InvoiceItem[];
+  payments: BusinessPayment[];
+  expenses: ExpenseItem[];
+  suppliers: SupplierProfile[];
+  recurringExpenses: RecurringExpenseTemplate[];
+  projectBudgets: ProjectBudget[];
+  taxCalendar: TaxCalendarItem[];
+  reminderLogs: ReminderLogEntry[];
+  syncProviders: AccountSyncProviderStatus[];
+  evolutionData: MonthlyEvolutionPoint[];
+  team: TeamMember[];
+  subscriptions: SubscriptionPlan[];
+  hideBalances: boolean;
+  onToggleHideBalances: () => void;
+  onOpenModal: (modal: ModalKind) => void;
+  onRequestCompensate: (tx: TransactionEntry) => void;
+  onToggleArchiveAccount: (accountId: string) => Promise<void> | void;
+  onAddContact: (contact: Omit<ClientProspect, 'id'>) => Promise<void> | void;
+  onUpdateContactPipeline: (contactId: string, stage: PipelineStatus) => Promise<void> | void;
+  onConvertProspect: (clientId: string) => Promise<void> | void;
+  onAddQuote: (quote: Omit<QuoteItem, 'id'>) => Promise<void> | void;
+  onConvertQuoteToInvoice: (quote: QuoteItem) => Promise<void> | void;
+  onCreateCreditNote: (invoice: InvoiceItem) => Promise<void> | void;
+  onAddBusinessPayment: (payload: {
+    invoiceRef: string;
+    amount: number;
+    fees: number;
+    method: string;
+    destinationAccount: string;
+    status: 'Confirmé' | 'En attente';
+  }) => Promise<void> | void;
+  onAddBusinessExpense: (payload: {
+    label: string;
+    vendor: string;
+    category: string;
+    amount: number;
+    stage: 'Payée' | 'Dette fournisseur' | 'Engagée';
+    channel: TransactionChannel;
+  }) => Promise<void> | void;
+  onPaySupplierPartial: (supplierId: string, amount: number) => Promise<void> | void;
+  onApproveReminder: (invoiceRef: string, stage: string) => Promise<void> | void;
+  onNavigateModule: (module: BusinessModuleKey) => void;
+  moduleStates?: ModuleLoadMap;
+  onRetryModule?: (moduleKey: WorkspaceModuleKey) => Promise<void> | void;
+}
+
+export const BusinessViews: React.FC<BusinessViewsProps> = ({
+  activeModule,
+  business,
+  selectedActivityId,
+  onSelectActivity,
+  accounts,
+  transactions,
+  clients,
+  quotes,
+  invoices,
+  payments,
+  expenses,
+  suppliers,
+  recurringExpenses,
+  projectBudgets,
+  taxCalendar,
+  reminderLogs,
+  syncProviders,
+  evolutionData,
+  team,
+  subscriptions,
+  hideBalances,
+  onToggleHideBalances,
+  onOpenModal,
+  onRequestCompensate,
+  onToggleArchiveAccount,
+  onAddContact,
+  onUpdateContactPipeline,
+  onConvertProspect,
+  onAddQuote,
+  onConvertQuoteToInvoice,
+  onCreateCreditNote,
+  onAddBusinessPayment,
+  onAddBusinessExpense,
+  onPaySupplierPartial,
+  onApproveReminder,
+  onNavigateModule,
+  moduleStates,
+  onRetryModule,
+}) => {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [period, setPeriod] = useState<PeriodFilter>('MONTH');
+  const [forecastScenario, setForecastScenario] = useState<BusinessForecastScenario>('Certain');
+  const [delayTwoWeeks, setDelayTwoWeeks] = useState(false);
+
+  // Sub-views & filters
+  const [clientTab, setClientTab] = useState<BusinessClientTab>('ALL');
+  const [quoteFilter, setQuoteFilter] = useState<string>('ALL');
+  const [invoiceFilter, setInvoiceFilter] = useState<string>('ALL');
+  const [paymentSubTab, setPaymentSubTab] = useState<BusinessPaymentSubTab>('payments');
+  const [expenseSubTab, setExpenseSubTab] = useState<BusinessExpenseSubTab>('expenses');
+  const [reportSubTab, setReportSubTab] = useState<BusinessReportSubTab>('overview');
+
+  // Drawers & Modals
+  const [selectedAccount, setSelectedAccount] = useState<FinancialAccount | null>(null);
+  const [selectedTx, setSelectedTx] = useState<TransactionEntry | null>(null);
+  const [selectedContact, setSelectedContact] = useState<ClientProspect | null>(null);
+  const [selectedInvoice, setSelectedInvoice] = useState<InvoiceItem | null>(null);
+  const [contactModalOpen, setContactModalOpen] = useState(false);
+  const [quoteModalOpen, setQuoteModalOpen] = useState(false);
+  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+  const [expenseModalOpen, setExpenseModalOpen] = useState(false);
+  const [busyActionId, setBusyActionId] = useState<string | null>(null);
+
+  const inlineAction = useAsyncAction({
+    fallbackError: "Impossible d'effectuer cette opération.",
+  });
+
+  useEffect(() => {
+    inlineAction.clearError();
+  }, [activeModule, business?.id, inlineAction.clearError]);
+
+  const runInlineAction = async (actionId: string, fn: () => Promise<void> | void) => {
+    setBusyActionId(actionId);
+    try {
+      await inlineAction.run(async () => {
+        await fn();
+      });
+    } finally {
+      setBusyActionId((prev) => (prev === actionId ? null : prev));
+    }
+  };
+
+  const activities: Activity[] = business?.activities ?? [];
+  const defaultActivityId =
+    selectedActivityId === 'ALL' ? activities[0]?.id ?? '' : selectedActivityId;
+
+  const scopedAccounts = useMemo(
+    () => filterScopedAccounts(accounts, business?.id, selectedActivityId),
+    [accounts, business, selectedActivityId]
+  );
+
+  const scopedTransactions = useMemo(
+    () => filterScopedTransactions(transactions, business?.id, selectedActivityId),
+    [transactions, business, selectedActivityId]
+  );
+
+  const scopedClients = useMemo(
+    () => filterScopedClients(clients, business?.id, selectedActivityId),
+    [clients, business, selectedActivityId]
+  );
+
+  const scopedQuotes = useMemo(
+    () => filterScopedQuotes(quotes, business?.id, selectedActivityId),
+    [quotes, business, selectedActivityId]
+  );
+
+  const scopedInvoices = useMemo(
+    () => filterScopedInvoices(invoices, business?.id, selectedActivityId),
+    [invoices, business, selectedActivityId]
+  );
+
+  const scopedPayments = useMemo(
+    () => filterScopedPayments(payments, business?.id, selectedActivityId),
+    [payments, business, selectedActivityId]
+  );
+
+  const scopedExpenses = useMemo(
+    () => filterScopedExpenses(expenses, business?.id, selectedActivityId),
+    [expenses, business, selectedActivityId]
+  );
+
+  const scopedSuppliers = useMemo(
+    () => filterScopedSuppliers(suppliers, business?.id),
+    [suppliers, business]
+  );
+
+  const scopedRecurring = useMemo(
+    () => filterScopedRecurringExpenses(recurringExpenses, business?.id),
+    [recurringExpenses, business]
+  );
+
+  const scopedProjectBudgets = useMemo(
+    () => filterScopedProjectBudgets(projectBudgets, business?.id, selectedActivityId),
+    [projectBudgets, business, selectedActivityId]
+  );
+
+  const { currencyTotals, treasuryXof } = useMemo(
+    () => computeBusinessCurrencySummary(scopedAccounts),
+    [scopedAccounts]
+  );
+
+  const collectedCashXof = useMemo(
+    () => computeCollectedCashXof(scopedTransactions),
+    [scopedTransactions]
+  );
+
+  const paidExpensesXof = useMemo(
+    () => computePaidExpensesXof(scopedTransactions),
+    [scopedTransactions]
+  );
+
+  const billedTotalXof = useMemo(
+    () => computeBilledTotalXof(scopedInvoices),
+    [scopedInvoices]
+  );
+
+  const unpaidReceivablesXof = useMemo(
+    () => computeUnpaidReceivablesXof(scopedInvoices),
+    [scopedInvoices]
+  );
+
+  const overdueInvoices = useMemo(
+    () => filterOverdueInvoices(scopedInvoices),
+    [scopedInvoices]
+  );
+
+  const supplierDebtsXof = useMemo(
+    () => computeSupplierDebtsXof(scopedExpenses, scopedSuppliers),
+    [scopedExpenses, scopedSuppliers]
+  );
+
+  const pendingQuotesXof = useMemo(
+    () => computePendingQuotesXof(scopedQuotes),
+    [scopedQuotes]
+  );
+
+  const expenseCategorySlices = useMemo(
+    () => computeBusinessExpenseCategorySlices(scopedExpenses),
+    [scopedExpenses]
+  );
+
+  const handleExportCsv = () => {
+    const csvContent = buildBusinessTransactionsCsv(scopedTransactions);
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `nka-wari-tresorerie-${business?.id ?? 'pro'}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  if (!business) {
+    if (moduleStates?.spaces.status === 'loading') {
+      return <ModuleLoadingState label="Chargement de vos espaces professionnels..." rows={3} />;
+    }
+    if (moduleStates?.spaces.status === 'error') {
+      return (
+        <ModuleErrorState
+          title="Impossible de charger vos espaces professionnels"
+          message={moduleStates.spaces.error ?? 'Une erreur est survenue lors du chargement.'}
+          onRetry={onRetryModule ? () => void onRetryModule('spaces') : undefined}
+        />
+      );
+    }
+    return (
+      <EmptyState
+        title="Aucun espace professionnel sélectionné"
+        description="Créez votre premier espace professionnel pour gérer une ou plusieurs activités avec une séparation stricte des comptes, factures et écritures."
+        actionLabel="Créer un espace professionnel"
+        onAction={() => onOpenModal('new_business')}
+      />
+    );
+  }
+
+  const liveSelectedAccount = selectedAccount
+    ? accounts.find((a) => a.id === selectedAccount.id) ?? selectedAccount
+    : null;
+  const liveSelectedContact = selectedContact
+    ? clients.find((c) => c.id === selectedContact.id) ?? selectedContact
+    : null;
+  const liveSelectedInvoice = selectedInvoice
+    ? invoices.find((i) => i.id === selectedInvoice.id) ?? selectedInvoice
+    : null;
+
+  return (
+    <div className="space-y-6">
+      <ActivityScopeBanner
+        activities={activities}
+        selectedActivityId={selectedActivityId}
+        onSelectActivity={onSelectActivity}
+      />
+
+      {inlineAction.error && (
+        <div
+          role="alert"
+          className="rounded-xl border border-[#B9314F]/30 bg-[#B9314F]/10 px-4 py-2.5 flex items-center justify-between gap-3 text-xs font-medium text-[#B9314F] dark:text-[#F07891]"
+        >
+          <span>{inlineAction.error}</span>
+          <button
+            type="button"
+            onClick={inlineAction.clearError}
+            className="text-[11px] font-semibold underline shrink-0"
+          >
+            Fermer
+          </button>
+        </div>
+      )}
+
+      {/* 1. TABLEAU DE BORD PROFESSIONNEL (PDF Page 23) */}
+      {activeModule === 'overview' && (
+        <BusinessOverviewSection
+          business={business}
+          activities={activities}
+          selectedActivityId={selectedActivityId}
+          onSelectActivity={onSelectActivity}
+          accounts={accounts}
+          scopedAccounts={scopedAccounts}
+          scopedTransactions={scopedTransactions}
+          scopedInvoices={scopedInvoices}
+          scopedQuotes={scopedQuotes}
+          scopedSuppliers={scopedSuppliers}
+          evolutionData={evolutionData}
+          treasuryXof={treasuryXof}
+          collectedCashXof={collectedCashXof}
+          paidExpensesXof={paidExpensesXof}
+          billedTotalXof={billedTotalXof}
+          unpaidReceivablesXof={unpaidReceivablesXof}
+          overdueInvoices={overdueInvoices}
+          supplierDebtsXof={supplierDebtsXof}
+          hideBalances={hideBalances}
+          onToggleHideBalances={onToggleHideBalances}
+          period={period}
+          onPeriodChange={setPeriod}
+          moduleStates={moduleStates}
+          onRetryModule={onRetryModule}
+          onOpenModal={onOpenModal}
+          onNavigateModule={onNavigateModule}
+          onNavigateToSuppliers={() => {
+            onNavigateModule('expenses');
+            setExpenseSubTab('suppliers');
+          }}
+          onSelectTransaction={setSelectedTx}
+          onOpenQuoteModal={() => setQuoteModalOpen(true)}
+          onOpenExpenseModal={() => setExpenseModalOpen(true)}
+          onOpenPaymentModal={() => setPaymentModalOpen(true)}
+        />
+      )}
+
+      {/* 2. ACTIVITÉS */}
+      {activeModule === 'activities' && (
+        <BusinessActivitiesSection
+          businessName={business.name}
+          activities={activities}
+          accounts={accounts}
+          moduleStates={moduleStates}
+          onRetryModule={onRetryModule}
+          onOpenModal={onOpenModal}
+          onSelectActivity={onSelectActivity}
+          onNavigateModule={onNavigateModule}
+        />
+      )}
+
+      {/* 3. COMPTES PRO + SYNC MOBILE MONEY */}
+      {activeModule === 'accounts' && (
+        <BusinessAccountsSection
+          scopedAccounts={scopedAccounts}
+          syncProviders={syncProviders}
+          hideBalances={hideBalances}
+          moduleStates={moduleStates}
+          onRetryModule={onRetryModule}
+          onOpenModal={onOpenModal}
+          onSelectAccount={setSelectedAccount}
+        />
+      )}
+
+      {/* 4. TRANSACTIONS PRO */}
+      {activeModule === 'transactions' && (
+        <BusinessTransactionsSection
+          scopedTransactions={scopedTransactions}
+          hideBalances={hideBalances}
+          searchQuery={searchQuery}
+          onSearchQueryChange={setSearchQuery}
+          moduleStates={moduleStates}
+          onRetryModule={onRetryModule}
+          onOpenModal={onOpenModal}
+          onSelectTransaction={setSelectedTx}
+          onRequestCompensate={onRequestCompensate}
+        />
+      )}
+
+      {/* 5. CLIENTS ET PROSPECTS + PIPELINE VISUEL 5 ÉTAPES (PDF Pages 24–27) */}
+      {activeModule === 'clients' && (
+        <BusinessClientsSection
+          scopedClients={scopedClients}
+          hideBalances={hideBalances}
+          clientTab={clientTab}
+          onClientTabChange={setClientTab}
+          isActionLoading={inlineAction.loading}
+          busyActionId={busyActionId}
+          moduleStates={moduleStates}
+          onRetryModule={onRetryModule}
+          onOpenContactModal={() => setContactModalOpen(true)}
+          onSelectContact={setSelectedContact}
+          onConvertProspect={(clientId) =>
+            void runInlineAction(`convert-client-${clientId}`, () =>
+              onConvertProspect(clientId)
+            )
+          }
+        />
+      )}
+
+      {/* 6. DEVIS 4 ÉTAPES (PDF Page 28) */}
+      {activeModule === 'quotes' && (
+        <BusinessQuotesSection
+          scopedQuotes={scopedQuotes}
+          pendingQuotesXof={pendingQuotesXof}
+          hideBalances={hideBalances}
+          quoteFilter={quoteFilter}
+          onQuoteFilterChange={setQuoteFilter}
+          isActionLoading={inlineAction.loading}
+          busyActionId={busyActionId}
+          moduleStates={moduleStates}
+          onRetryModule={onRetryModule}
+          onOpenQuoteModal={() => setQuoteModalOpen(true)}
+          onConvertQuoteToInvoice={(quote) =>
+            void runInlineAction(`convert-quote-${quote.id}`, () =>
+              onConvertQuoteToInvoice(quote)
+            )
+          }
+        />
+      )}
+
+      {/* 7. FACTURES + TIROIR MULTI-PAIEMENTS + AVOIRS (PDF Pages 29–30) */}
+      {activeModule === 'invoices' && (
+        <BusinessInvoicesSection
+          scopedInvoices={scopedInvoices}
+          billedTotalXof={billedTotalXof}
+          unpaidReceivablesXof={unpaidReceivablesXof}
+          overdueInvoices={overdueInvoices}
+          hideBalances={hideBalances}
+          invoiceFilter={invoiceFilter}
+          onInvoiceFilterChange={setInvoiceFilter}
+          moduleStates={moduleStates}
+          onRetryModule={onRetryModule}
+          onSelectInvoice={setSelectedInvoice}
+        />
+      )}
+
+      {/* 8. PAIEMENTS, MOYENS & RELANCES (PDF Pages 31–33) */}
+      {activeModule === 'payments' && (
+        <BusinessPaymentsSection
+          scopedPayments={scopedPayments}
+          overdueInvoices={overdueInvoices}
+          reminderLogs={reminderLogs}
+          hideBalances={hideBalances}
+          paymentSubTab={paymentSubTab}
+          onPaymentSubTabChange={setPaymentSubTab}
+          isActionLoading={inlineAction.loading}
+          busyActionId={busyActionId}
+          moduleStates={moduleStates}
+          onRetryModule={onRetryModule}
+          onOpenPaymentModal={() => setPaymentModalOpen(true)}
+          onApproveReminder={(actionId, invoiceRef, stage) =>
+            void runInlineAction(actionId, () => onApproveReminder(invoiceRef, stage))
+          }
+        />
+      )}
+
+      {/* 9. DÉPENSES PRO, FOURNISSEURS & RÉCURRENTES (PDF Pages 34–36) */}
+      {activeModule === 'expenses' && (
+        <BusinessExpensesSection
+          scopedExpenses={scopedExpenses}
+          scopedSuppliers={scopedSuppliers}
+          scopedRecurring={scopedRecurring}
+          supplierDebtsXof={supplierDebtsXof}
+          hideBalances={hideBalances}
+          expenseSubTab={expenseSubTab}
+          onExpenseSubTabChange={setExpenseSubTab}
+          isActionLoading={inlineAction.loading}
+          busyActionId={busyActionId}
+          moduleStates={moduleStates}
+          onRetryModule={onRetryModule}
+          onOpenExpenseModal={() => setExpenseModalOpen(true)}
+          onPaySupplierPartial={(supplierId, amount) =>
+            void runInlineAction(`pay-sup-${supplierId}`, () =>
+              onPaySupplierPartial(supplierId, amount)
+            )
+          }
+        />
+      )}
+
+      {/* 10. RAPPORTS ET TRÉSORERIE — 5 SOUS-VUES (PDF Pages 37–40) */}
+      {activeModule === 'treasury' && (
+        <BusinessTreasurySection
+          evolutionData={evolutionData}
+          treasuryXof={treasuryXof}
+          collectedCashXof={collectedCashXof}
+          paidExpensesXof={paidExpensesXof}
+          billedTotalXof={billedTotalXof}
+          unpaidReceivablesXof={unpaidReceivablesXof}
+          pendingQuotesXof={pendingQuotesXof}
+          supplierDebtsXof={supplierDebtsXof}
+          overdueInvoices={overdueInvoices}
+          expenseCategorySlices={expenseCategorySlices}
+          scopedProjectBudgets={scopedProjectBudgets}
+          hideBalances={hideBalances}
+          reportSubTab={reportSubTab}
+          onReportSubTabChange={setReportSubTab}
+          forecastScenario={forecastScenario}
+          onForecastScenarioChange={setForecastScenario}
+          delayTwoWeeks={delayTwoWeeks}
+          onDelayTwoWeeksChange={setDelayTwoWeeks}
+          onExportCsv={handleExportCsv}
+          moduleStates={moduleStates}
+          onRetryModule={onRetryModule}
+        />
+      )}
+
+      {/* 11. COMPTABILITÉ ET FISCALITÉ BF (PDF Pages 41–42) */}
+      {activeModule === 'accounting' && (
+        <BusinessAccountingSection
+          business={business}
+          taxCalendar={taxCalendar}
+          moduleStates={moduleStates}
+          onRetryModule={onRetryModule}
+        />
+      )}
+
+      {/* 12. COLLABORATEURS ET PERMISSIONS (§7) */}
+      {activeModule === 'team' && (
+        <BusinessTeamSection
+          businessId={business.id}
+          team={team}
+          moduleStates={moduleStates}
+          onRetryModule={onRetryModule}
+        />
+      )}
+
+      {/* 13. ABONNEMENTS (§8) */}
+      {activeModule === 'subscriptions' && (
+        <BusinessSubscriptionsSection
+          businessId={business.id}
+          subscriptions={subscriptions}
+          hideBalances={hideBalances}
+          moduleStates={moduleStates}
+          onRetryModule={onRetryModule}
+        />
+      )}
+
+      {/* Drawers & Action Modals */}
+      <AccountDetailDrawer
+        account={liveSelectedAccount}
+        transactions={scopedTransactions}
+        hideBalances={hideBalances}
+        onClose={() => setSelectedAccount(null)}
+        onQuickAddTransaction={() => {
+          setSelectedAccount(null);
+          onOpenModal('new_transaction');
+        }}
+        onQuickTransfer={() => {
+          setSelectedAccount(null);
+          onOpenModal('new_transfer');
+        }}
+        onToggleArchive={onToggleArchiveAccount}
+        onSelectTransaction={(tx) => {
+          setSelectedAccount(null);
+          setSelectedTx(tx);
+        }}
+      />
+
+      <TransactionDetailDrawer
+        transaction={selectedTx}
+        allTransactions={scopedTransactions}
+        hideBalances={hideBalances}
+        onClose={() => setSelectedTx(null)}
+        onRequestCompensate={onRequestCompensate}
+      />
+
+      <ContactDetailDrawer
+        contact={liveSelectedContact}
+        quotes={scopedQuotes}
+        invoices={scopedInvoices}
+        payments={scopedPayments}
+        hideBalances={hideBalances}
+        onClose={() => setSelectedContact(null)}
+        onUpdatePipeline={onUpdateContactPipeline}
+        onConvertProspect={onConvertProspect}
+        onCreateQuoteForContact={() => setQuoteModalOpen(true)}
+      />
+
+      <InvoiceDetailDrawer
+        invoice={liveSelectedInvoice}
+        payments={scopedPayments}
+        hideBalances={hideBalances}
+        onClose={() => setSelectedInvoice(null)}
+        onRecordPayment={() => setPaymentModalOpen(true)}
+        onCreateCreditNote={onCreateCreditNote}
+      />
+
+      <ContactModal
+        open={contactModalOpen}
+        onClose={() => setContactModalOpen(false)}
+        businessSpaceId={business.id}
+        activityId={defaultActivityId}
+        onSave={onAddContact}
+      />
+
+      <QuoteWizardModal
+        open={quoteModalOpen}
+        onClose={() => setQuoteModalOpen(false)}
+        businessSpaceId={business.id}
+        activityId={defaultActivityId}
+        clients={scopedClients}
+        onSave={onAddQuote}
+      />
+
+      <BusinessPaymentModal
+        open={paymentModalOpen}
+        onClose={() => setPaymentModalOpen(false)}
+        invoices={scopedInvoices}
+        accounts={scopedAccounts}
+        onSave={onAddBusinessPayment}
+      />
+
+      <BusinessExpenseModal
+        open={expenseModalOpen}
+        onClose={() => setExpenseModalOpen(false)}
+        onSave={onAddBusinessExpense}
+      />
+    </div>
+  );
+};
+

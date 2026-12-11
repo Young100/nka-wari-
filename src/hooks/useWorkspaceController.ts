@@ -1,0 +1,1955 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useAuth } from '../context/AuthContext.tsx';
+import {
+  DEMO_BUDGETS,
+  DEMO_CLIENTS,
+  DEMO_EXPENSES,
+  DEMO_INVOICES,
+  DEMO_NOTIFICATIONS,
+  DEMO_PAYMENTS,
+  DEMO_PERSONAL_EVOLUTION,
+  DEMO_PROJECT_BUDGETS,
+  DEMO_QUOTES,
+  DEMO_RECURRING_EXPENSES,
+  DEMO_REMINDER_LOGS,
+  DEMO_SAVINGS_GOALS,
+  DEMO_SUBSCRIPTIONS,
+  DEMO_SUPPLIERS,
+  DEMO_SYNC_PROVIDERS,
+  DEMO_TAX_CALENDAR,
+  DEMO_TEAM,
+} from '../shared/demoData.ts';
+import type {
+  AccountKind,
+  Activity,
+  AppNotification,
+  BudgetItem,
+  BusinessPayment,
+  BusinessSpace,
+  ClientProspect,
+  CurrencyCode,
+  ExpenseItem,
+  FinancialAccount,
+  InvoiceItem,
+  MonthlyEvolutionPoint,
+  PersonalSpace,
+  PipelineStatus,
+  ProjectBudget,
+  QuoteItem,
+  RecurringExpenseTemplate,
+  ReminderLogEntry,
+  SavingsGoal,
+  SpaceKind,
+  SupplierProfile,
+  TransactionChannel,
+  TransactionDirection,
+  TransactionEntry,
+} from '../shared/types.ts';
+import {
+  createDemoWorkspaceStore,
+  createWorkspaceRepositories,
+  resolveDataSourceMode,
+} from '../services/data-source.service.ts';
+import type { DemoWorkspaceStore } from '../types/repositories.ts';
+import type { CreateTransferDto, TransferExecutionResult } from '../types/dto.ts';
+import { createAccountSchema } from '../schemas/accounts.schema.ts';
+import { validateWithZod } from '../schemas/common.schema.ts';
+import {
+  createActivitySchema,
+  createBusinessSpaceSchema,
+  createPersonalSpaceSchema,
+} from '../schemas/spaces.schema.ts';
+import {
+  createCompensationSchema,
+  createTransactionSchema,
+  validateTransferWithAccounts,
+} from '../schemas/transactions.schema.ts';
+import { AppError, normalizeAppError } from '../utils/errors.ts';
+import { buildMonthlyEvolutionFromTransactions } from '../utils/format.ts';
+import { createTechnicalId } from '../utils/ids.ts';
+import { isValidBusinessReference } from '../utils/references.ts';
+
+export type WorkspaceModuleKey =
+  | 'spaces'
+  | 'accounts'
+  | 'transactions'
+  | 'budgets'
+  | 'savings'
+  | 'businessOps';
+
+export type AsyncModuleStatus = 'idle' | 'loading' | 'ready' | 'error';
+
+export interface ModuleLoadState {
+  status: AsyncModuleStatus;
+  error: string | null;
+  retryable: boolean;
+  updatedAt: number | null;
+}
+
+export type ModuleLoadMap = Record<WorkspaceModuleKey, ModuleLoadState>;
+
+export interface FeedbackState {
+  kind: 'success' | 'error' | 'warning';
+  message: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}
+
+const createDefaultModuleMap = (status: AsyncModuleStatus = 'idle'): ModuleLoadMap => ({
+  spaces: { status, error: null, retryable: true, updatedAt: null },
+  accounts: { status, error: null, retryable: true, updatedAt: null },
+  transactions: { status, error: null, retryable: true, updatedAt: null },
+  budgets: { status, error: null, retryable: true, updatedAt: null },
+  savings: { status, error: null, retryable: true, updatedAt: null },
+  businessOps: { status, error: null, retryable: true, updatedAt: null },
+});
+
+export function resolveBusinessWorkspaceById(
+  businessSpaces: BusinessSpace[],
+  workspaceId: string | null | undefined
+): BusinessSpace | null {
+  const normalized = typeof workspaceId === 'string' ? workspaceId.trim() : '';
+  if (!normalized || normalized === 'undefined' || normalized === 'null') {
+    return null;
+  }
+  return businessSpaces.find((b) => b.id === normalized) ?? null;
+}
+
+export function assertAccessibleBusinessWorkspace(
+  businessSpaces: BusinessSpace[],
+  workspaceId: string | null | undefined
+): BusinessSpace {
+  const found = resolveBusinessWorkspaceById(businessSpaces, workspaceId);
+  if (!found) {
+    throw new AppError('Espace professionnel introuvable ou inaccessible.', {
+      code: 'VALIDATION',
+    });
+  }
+  return found;
+}
+
+export function resolveValidActivityForWorkspace(
+  business: BusinessSpace,
+  activityId: string | 'ALL' | null | undefined
+): Activity | null {
+  if (!activityId || activityId === 'ALL') return null;
+  const normalized = typeof activityId === 'string' ? activityId.trim() : '';
+  if (!normalized || normalized === 'undefined' || normalized === 'null') {
+    return null;
+  }
+  return business.activities.find((a) => a.id === normalized) ?? null;
+}
+
+export function assertValidActivityIdForWorkspace(
+  business: BusinessSpace,
+  activityId: string | 'ALL' | null | undefined,
+  options: { allowNull?: boolean } = {}
+): string | null {
+  if (
+    activityId === null ||
+    activityId === undefined ||
+    activityId === '' ||
+    activityId === 'ALL'
+  ) {
+    if (options.allowNull) return null;
+    const fallback = business.activities[0]?.id ?? null;
+    if (!fallback) {
+      throw new AppError(
+        'Aucune activité disponible dans cet espace professionnel.',
+        { code: 'VALIDATION' }
+      );
+    }
+    return fallback;
+  }
+  const matched = resolveValidActivityForWorkspace(business, activityId);
+  if (!matched) {
+    throw new AppError(
+      'L’activité sélectionnée n’appartient pas à cet espace professionnel.',
+      { code: 'VALIDATION' }
+    );
+  }
+  return matched.id;
+}
+
+export function computeBusinessEvolutionData(
+  resolvedBusiness: BusinessSpace | null,
+  transactions: TransactionEntry[],
+  effectiveActivityId: string | 'ALL'
+): MonthlyEvolutionPoint[] {
+  if (!resolvedBusiness) return [];
+  if (
+    effectiveActivityId !== 'ALL' &&
+    !resolveValidActivityForWorkspace(resolvedBusiness, effectiveActivityId)
+  ) {
+    return [];
+  }
+  const scoped = transactions.filter(
+    (t) =>
+      t.spaceType === 'BUSINESS' &&
+      t.businessSpaceId === resolvedBusiness.id &&
+      (effectiveActivityId === 'ALL' || t.activityId === effectiveActivityId)
+  );
+  return buildMonthlyEvolutionFromTransactions(scoped, 'XOF', 6);
+}
+
+export function prepareScopedActivityInput(params: {
+  businessSpaces: BusinessSpace[];
+  workspaceId: string | null | undefined;
+  code: string;
+  name: string;
+  sector: string;
+}) {
+  const targetBusiness = assertAccessibleBusinessWorkspace(
+    params.businessSpaces,
+    params.workspaceId
+  );
+  const validation = validateWithZod(createActivitySchema, {
+    businessSpaceId: targetBusiness.id,
+    code: params.code,
+    name: params.name,
+    sector: params.sector,
+  });
+  if (!validation.ok) {
+    throw new AppError(validation.message, { code: 'VALIDATION' });
+  }
+  return { targetBusiness, data: validation.data };
+}
+
+export function validateCreatedActivityForWorkspace(
+  created: Activity | null | undefined,
+  expectedWorkspaceId: string
+): Activity {
+  const validId = typeof created?.id === 'string' ? created.id.trim() : '';
+  if (!created || !validId || validId === 'undefined' || validId === 'null') {
+    throw new AppError(
+      'La création de l’activité n’a pas retourné d’identifiant valide.',
+      { code: 'SERVER', retryable: true }
+    );
+  }
+  if (created.businessSpaceId !== expectedWorkspaceId) {
+    throw new AppError(
+      'L’activité retournée n’appartient pas à l’espace professionnel ciblé.',
+      { code: 'SERVER', retryable: true }
+    );
+  }
+  return validId === created.id ? created : { ...created, id: validId };
+}
+
+export function prepareScopedAccountInput(params: {
+  businessSpaces: BusinessSpace[];
+  personalSpaceId: string | null;
+  payload: {
+    spaceType: SpaceKind;
+    workspaceId?: string | null;
+    name: string;
+    accountKind: AccountKind;
+    providerName: string;
+    currency: CurrencyCode;
+    openingBalance: number;
+    activityId?: string | null;
+  };
+}) {
+  const { businessSpaces, personalSpaceId, payload } = params;
+  if (payload.spaceType === 'BUSINESS') {
+    const targetBusiness = assertAccessibleBusinessWorkspace(
+      businessSpaces,
+      payload.workspaceId
+    );
+    const validActivityId = assertValidActivityIdForWorkspace(
+      targetBusiness,
+      payload.activityId ?? null,
+      { allowNull: true }
+    );
+    const validation = validateWithZod(createAccountSchema, {
+      name: payload.name,
+      accountKind: payload.accountKind,
+      providerName: payload.providerName,
+      currency: payload.currency,
+      openingBalance: payload.openingBalance,
+      spaceType: 'BUSINESS',
+      personalSpaceId: null,
+      businessSpaceId: targetBusiness.id,
+      activityId: validActivityId,
+    });
+    if (!validation.ok) {
+      throw new AppError(validation.message, { code: 'VALIDATION' });
+    }
+    return validation.data;
+  }
+
+  const validation = validateWithZod(createAccountSchema, {
+    name: payload.name,
+    accountKind: payload.accountKind,
+    providerName: payload.providerName,
+    currency: payload.currency,
+    openingBalance: payload.openingBalance,
+    spaceType: 'PERSONAL',
+    personalSpaceId,
+    businessSpaceId: null,
+    activityId: null,
+  });
+  if (!validation.ok) {
+    throw new AppError(validation.message, { code: 'VALIDATION' });
+  }
+  return validation.data;
+}
+
+export function buildBusinessPaymentRecord(params: {
+  businessSpaces: BusinessSpace[];
+  workspaceId: string | null | undefined;
+  activityId?: string | 'ALL' | null;
+  invoiceId?: string;
+  invoiceRef: string;
+  referenceCode?: string;
+  amount: number;
+  fees: number;
+  method: string;
+  destinationAccount: string;
+  status: 'Confirmé' | 'En attente';
+  paidAt?: string;
+  existingCount?: number;
+}): BusinessPayment {
+  const targetBusiness = assertAccessibleBusinessWorkspace(
+    params.businessSpaces,
+    params.workspaceId
+  );
+  const actId = assertValidActivityIdForWorkspace(
+    targetBusiness,
+    params.activityId
+  ) as string;
+  const paidAt = params.paidAt ?? new Date().toISOString().slice(0, 10);
+  return {
+    id: createTechnicalId('pay'),
+    businessSpaceId: targetBusiness.id,
+    activityId: actId,
+    invoiceId: params.invoiceId,
+    invoiceRef: params.invoiceRef,
+    referenceCode: params.referenceCode,
+    method: params.method,
+    destinationAccount: params.destinationAccount,
+    amount: params.amount,
+    fees: params.fees,
+    currency: targetBusiness.primaryCurrency,
+    status: params.status,
+    paidAt,
+  };
+}
+
+export function buildBusinessExpenseRecord(params: {
+  businessSpaces: BusinessSpace[];
+  workspaceId: string | null | undefined;
+  activityId?: string | 'ALL' | null;
+  label: string;
+  vendor: string;
+  category: string;
+  amount: number;
+  stage: 'Payée' | 'Dette fournisseur' | 'Engagée';
+  channel: TransactionChannel;
+}): ExpenseItem {
+  const targetBusiness = assertAccessibleBusinessWorkspace(
+    params.businessSpaces,
+    params.workspaceId
+  );
+  const actId = assertValidActivityIdForWorkspace(
+    targetBusiness,
+    params.activityId
+  ) as string;
+  const today = new Date().toISOString().slice(0, 10);
+  return {
+    id: createTechnicalId('exp'),
+    businessSpaceId: targetBusiness.id,
+    activityId: actId,
+    label: params.label,
+    vendor: params.vendor,
+    category: params.category,
+    stage: params.stage,
+    amount: params.amount,
+    currency: targetBusiness.primaryCurrency,
+    channel: params.channel,
+    date: today,
+    status: params.stage === 'Payée' ? 'VALIDÉE' : 'EN_ATTENTE',
+  };
+}
+
+export async function executeTransferWithSync(params: {
+  payload: CreateTransferDto;
+  accounts: FinancialAccount[];
+  mode: 'DEMO' | 'AUTHENTICATED';
+  createTransfer: (
+    input: CreateTransferDto
+  ) => Promise<{
+    transferGroupId: string;
+    entriesCount: number;
+    transferReference?: string | null;
+    debitReferenceCode?: string | null;
+    creditReferenceCode?: string | null;
+  }>;
+  syncAfterTransfer: () => Promise<{
+    ok: boolean;
+    accounts: FinancialAccount[];
+    transactions?: TransactionEntry[];
+  }>;
+}): Promise<TransferExecutionResult> {
+  const validation = validateTransferWithAccounts(params.payload, params.accounts, {
+    checkClientBalance: true,
+  });
+  if (!validation.ok) {
+    throw new AppError(validation.message, { code: 'VALIDATION' });
+  }
+
+  const transferResult = await params.createTransfer(validation.data);
+  const transferGroupId =
+    typeof transferResult?.transferGroupId === 'string'
+      ? transferResult.transferGroupId.trim()
+      : '';
+  if (!transferGroupId) {
+    throw new AppError(
+      'Le transfert a été traité sans référence de groupe valide.',
+      { code: 'SERVER', retryable: false }
+    );
+  }
+  const entriesCount =
+    typeof transferResult?.entriesCount === 'number' &&
+    Number.isFinite(transferResult.entriesCount)
+      ? transferResult.entriesCount
+      : 2;
+
+  let syncedAccounts: FinancialAccount[] = [];
+  let syncedTransactions: TransactionEntry[] = [];
+  let syncOk = false;
+  try {
+    const syncResult = await params.syncAfterTransfer();
+    syncOk = Boolean(syncResult?.ok);
+    syncedAccounts = Array.isArray(syncResult?.accounts) ? syncResult.accounts : [];
+    syncedTransactions = Array.isArray(syncResult?.transactions)
+      ? syncResult.transactions
+      : [];
+  } catch {
+    syncOk = false;
+    syncedAccounts = [];
+    syncedTransactions = [];
+  }
+
+  const syncedSource = syncOk
+    ? syncedAccounts.find((a) => a.id === validation.data.sourceAccountId)
+    : undefined;
+  const syncedTarget = syncOk
+    ? syncedAccounts.find((a) => a.id === validation.data.targetAccountId)
+    : undefined;
+  const hasPersistedBalances = Boolean(
+    syncOk &&
+      syncedSource &&
+      syncedTarget &&
+      Number.isFinite(syncedSource.computedBalance) &&
+      Number.isFinite(syncedTarget.computedBalance)
+  );
+
+  const syncedDebitTx = syncedTransactions.find(
+    (t) => t.transferGroupId === transferGroupId && t.direction === 'DEBIT'
+  );
+  const syncedCreditTx = syncedTransactions.find(
+    (t) => t.transferGroupId === transferGroupId && t.direction === 'CREDIT'
+  );
+
+  return {
+    transferGroupId,
+    entriesCount,
+    transferReference:
+      typeof transferResult?.transferReference === 'string' &&
+      transferResult.transferReference.trim()
+        ? transferResult.transferReference.trim()
+        : null,
+    debitReferenceCode:
+      typeof transferResult?.debitReferenceCode === 'string' &&
+      transferResult.debitReferenceCode.trim()
+        ? transferResult.debitReferenceCode.trim()
+        : syncedDebitTx?.referenceCode ?? null,
+    creditReferenceCode:
+      typeof transferResult?.creditReferenceCode === 'string' &&
+      transferResult.creditReferenceCode.trim()
+        ? transferResult.creditReferenceCode.trim()
+        : syncedCreditTx?.referenceCode ?? null,
+    balancesSynced: hasPersistedBalances,
+    sourceBalanceAfter: hasPersistedBalances ? syncedSource!.computedBalance : null,
+    targetBalanceAfter: hasPersistedBalances ? syncedTarget!.computedBalance : null,
+  };
+}
+
+export function useWorkspaceController(spaceKind: SpaceKind) {
+  const {
+    user,
+    loading: authLoading,
+    authError: rawAuthError,
+    signInWithGoogle,
+    logout,
+    getIdToken,
+  } = useAuth();
+
+  const [isDemoMode, setIsDemoMode] = useState(false);
+  const [workspaceReady, setWorkspaceReady] = useState(false);
+  const [globalSyncing, setGlobalSyncing] = useState(false);
+  const [moduleStates, setModuleStates] = useState<ModuleLoadMap>(() =>
+    createDefaultModuleMap('idle')
+  );
+
+  const [personalSpace, setPersonalSpace] = useState<PersonalSpace | null>(null);
+  const [businessSpaces, setBusinessSpaces] = useState<BusinessSpace[]>([]);
+  const [selectedBusinessId, setSelectedBusinessId] = useState<string | null>(null);
+  const [selectedActivityId, setSelectedActivityId] = useState<string | 'ALL'>('ALL');
+  const [accounts, setAccounts] = useState<FinancialAccount[]>([]);
+  const [transactions, setTransactions] = useState<TransactionEntry[]>([]);
+  const [budgets, setBudgets] = useState<BudgetItem[]>([]);
+  const [projectBudgets, setProjectBudgets] = useState<ProjectBudget[]>([]);
+  const [savingsGoals, setSavingsGoals] = useState<SavingsGoal[]>([]);
+  const [clients, setClients] = useState<ClientProspect[]>([]);
+  const [quotes, setQuotes] = useState<QuoteItem[]>([]);
+  const [invoices, setInvoices] = useState<InvoiceItem[]>([]);
+  const [payments, setPayments] = useState<BusinessPayment[]>([]);
+  const [expenses, setExpenses] = useState<ExpenseItem[]>([]);
+  const [suppliers, setSuppliers] = useState<SupplierProfile[]>([]);
+  const [recurringExpenses, setRecurringExpenses] = useState<RecurringExpenseTemplate[]>([]);
+  const [reminderLogs, setReminderLogs] = useState<ReminderLogEntry[]>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<FeedbackState | null>(null);
+  const [pendingCompensationTx, setPendingCompensationTx] =
+    useState<TransactionEntry | null>(null);
+
+  const [creatingPersonalSpace, setCreatingPersonalSpace] = useState(false);
+  const [compensating, setCompensating] = useState(false);
+  const [compensationError, setCompensationError] = useState<string | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
+  const [authActionPending, setAuthActionPending] = useState(false);
+
+  // Protège contre les réponses obsolètes (race conditions lors de changements d'utilisateur/déconnexion)
+  const sessionEpochRef = useRef(0);
+  const prevUserUidRef = useRef<string | null>(null);
+  const moduleStatesRef = useRef<ModuleLoadMap>(moduleStates);
+  moduleStatesRef.current = moduleStates;
+  const creatingPersonalRef = useRef(false);
+  const compensatingRef = useRef(false);
+  const logoutRef = useRef(false);
+  const signInRef = useRef(false);
+  const convertingQuoteIdsRef = useRef<Set<string>>(new Set());
+  const creditNotePendingIdsRef = useRef<Set<string>>(new Set());
+
+  const demoStoreRef = useRef<DemoWorkspaceStore | null>(null);
+  if (!demoStoreRef.current) {
+    demoStoreRef.current = createDemoWorkspaceStore();
+  }
+
+  const dataSourceMode = resolveDataSourceMode(user);
+  const repositories = useMemo(
+    () =>
+      createWorkspaceRepositories({
+        mode: dataSourceMode,
+        getAuthToken: getIdToken,
+        demoStore: demoStoreRef.current ?? undefined,
+      }),
+    [dataSourceMode, getIdToken]
+  );
+
+  const authError = useMemo(
+    () => (rawAuthError ? normalizeAppError(rawAuthError).message : null),
+    [rawAuthError]
+  );
+
+  const resetToEmptyWorkspaceState = useCallback(() => {
+    setPersonalSpace(null);
+    setBusinessSpaces([]);
+    setSelectedBusinessId(null);
+    setSelectedActivityId('ALL');
+    setAccounts([]);
+    setTransactions([]);
+    setBudgets([]);
+    setProjectBudgets([]);
+    setSavingsGoals([]);
+    setClients([]);
+    setQuotes([]);
+    setInvoices([]);
+    setPayments([]);
+    setExpenses([]);
+    setSuppliers([]);
+    setRecurringExpenses([]);
+    setReminderLogs([]);
+    setNotifications([]);
+  }, []);
+
+  const syncDemoRepositoriesToState = useCallback(async () => {
+    const [overview, txList] = await Promise.all([
+      repositories.spaces.getOverview(),
+      repositories.ledger.getTransactions(),
+    ]);
+    setPersonalSpace(overview.personalSpace);
+    setBusinessSpaces(overview.businessSpaces);
+    setAccounts(overview.accounts);
+    setTransactions(txList);
+    return { ...overview, transactions: txList };
+  }, [repositories]);
+
+  const applyDemoWorkspaceState = useCallback(() => {
+    const now = Date.now();
+    demoStoreRef.current?.reset();
+    const store = demoStoreRef.current!;
+
+    setIsDemoMode(true);
+    setPersonalSpace(store.personalSpace ? { ...store.personalSpace } : null);
+    setBusinessSpaces(
+      store.businessSpaces.map((b) => ({
+        ...b,
+        activities: b.activities.map((a) => ({ ...a })),
+      }))
+    );
+    setSelectedBusinessId(null);
+    setSelectedActivityId('ALL');
+    setAccounts(store.accounts.map((a) => ({ ...a })));
+    setTransactions(store.transactions.map((t) => ({ ...t })));
+    setBudgets(DEMO_BUDGETS);
+    setProjectBudgets(DEMO_PROJECT_BUDGETS);
+    setSavingsGoals(DEMO_SAVINGS_GOALS);
+    setClients(DEMO_CLIENTS);
+    setQuotes(DEMO_QUOTES);
+    setInvoices(DEMO_INVOICES);
+    setPayments(DEMO_PAYMENTS);
+    setExpenses(DEMO_EXPENSES);
+    setSuppliers(DEMO_SUPPLIERS);
+    setRecurringExpenses(DEMO_RECURRING_EXPENSES);
+    setReminderLogs(DEMO_REMINDER_LOGS);
+    setNotifications(DEMO_NOTIFICATIONS);
+    setModuleStates({
+      spaces: { status: 'ready', error: null, retryable: true, updatedAt: now },
+      accounts: { status: 'ready', error: null, retryable: true, updatedAt: now },
+      transactions: { status: 'ready', error: null, retryable: true, updatedAt: now },
+      budgets: { status: 'ready', error: null, retryable: true, updatedAt: now },
+      savings: { status: 'ready', error: null, retryable: true, updatedAt: now },
+      businessOps: { status: 'ready', error: null, retryable: true, updatedAt: now },
+    });
+  }, []);
+
+  const setModuleLoading = useCallback((keys: WorkspaceModuleKey[]) => {
+    setModuleStates((prev) => {
+      const next = { ...prev };
+      for (const k of keys) {
+        next[k] = {
+          ...prev[k],
+          status: 'loading',
+          error: null,
+        };
+      }
+      return next;
+    });
+  }, []);
+
+  const loadOverviewModule = useCallback(
+    async (
+      epoch: number
+    ): Promise<{ ok: boolean; error: string | null; accounts?: FinancialAccount[] }> => {
+      setModuleLoading(['spaces', 'accounts']);
+      try {
+        const overview = await repositories.spaces.getOverview();
+
+        if (epoch !== sessionEpochRef.current) {
+          return { ok: false, error: null };
+        }
+
+        const nextBusinesses = overview.businessSpaces;
+        const nextAccounts = overview.accounts;
+        const now = Date.now();
+
+        setIsDemoMode(false);
+        setPersonalSpace(overview.personalSpace);
+        setBusinessSpaces(nextBusinesses);
+        setAccounts(nextAccounts);
+        setSelectedBusinessId((prev) =>
+          prev && nextBusinesses.some((b) => b.id === prev) ? prev : null
+        );
+        setSelectedActivityId((prev) => {
+          if (prev === 'ALL') return 'ALL';
+          const activeExists = nextBusinesses.some((b) =>
+            b.activities.some((a) => a.id === prev)
+          );
+          return activeExists ? prev : 'ALL';
+        });
+
+        setModuleStates((prev) => ({
+          ...prev,
+          spaces: { status: 'ready', error: null, retryable: true, updatedAt: now },
+          accounts: { status: 'ready', error: null, retryable: true, updatedAt: now },
+        }));
+
+        return { ok: true, error: null, accounts: nextAccounts };
+      } catch (err: unknown) {
+        if (epoch !== sessionEpochRef.current) {
+          return { ok: false, error: null };
+        }
+        const appErr = normalizeAppError(
+          err,
+          'Impossible de charger vos espaces et comptes financiers.'
+        );
+        // En mode authentifié, ne jamais substituer par DEMO_* en cas d'erreur
+        setIsDemoMode(false);
+        setModuleStates((prev) => ({
+          ...prev,
+          spaces: {
+            status: 'error',
+            error: appErr.message,
+            retryable: appErr.retryable,
+            updatedAt: prev.spaces.updatedAt,
+          },
+          accounts: {
+            status: 'error',
+            error: appErr.message,
+            retryable: appErr.retryable,
+            updatedAt: prev.accounts.updatedAt,
+          },
+        }));
+        return { ok: false, error: appErr.message };
+      }
+    },
+    [repositories, setModuleLoading]
+  );
+
+  const loadAccountsModule = useCallback(
+    async (epoch: number): Promise<{ ok: boolean; error: string | null }> => {
+      setModuleLoading(['accounts']);
+      try {
+        const nextAccounts = await repositories.accounts.getAccounts();
+        if (epoch !== sessionEpochRef.current) {
+          return { ok: false, error: null };
+        }
+        const now = Date.now();
+        setIsDemoMode(false);
+        setAccounts(nextAccounts);
+        setModuleStates((prev) => ({
+          ...prev,
+          accounts: { status: 'ready', error: null, retryable: true, updatedAt: now },
+        }));
+        return { ok: true, error: null };
+      } catch (err: unknown) {
+        if (epoch !== sessionEpochRef.current) {
+          return { ok: false, error: null };
+        }
+        const appErr = normalizeAppError(
+          err,
+          'Impossible de charger vos comptes financiers.'
+        );
+        setIsDemoMode(false);
+        setModuleStates((prev) => ({
+          ...prev,
+          accounts: {
+            status: 'error',
+            error: appErr.message,
+            retryable: appErr.retryable,
+            updatedAt: prev.accounts.updatedAt,
+          },
+        }));
+        return { ok: false, error: appErr.message };
+      }
+    },
+    [repositories, setModuleLoading]
+  );
+
+  const loadTransactionsModule = useCallback(
+    async (epoch: number): Promise<{ ok: boolean; error: string | null }> => {
+      setModuleLoading(['transactions']);
+      try {
+        const txList = await repositories.ledger.getTransactions();
+
+        if (epoch !== sessionEpochRef.current) {
+          return { ok: false, error: null };
+        }
+
+        const now = Date.now();
+        setIsDemoMode(false);
+        setTransactions(txList);
+        setModuleStates((prev) => ({
+          ...prev,
+          transactions: { status: 'ready', error: null, retryable: true, updatedAt: now },
+        }));
+        return { ok: true, error: null };
+      } catch (err: unknown) {
+        if (epoch !== sessionEpochRef.current) {
+          return { ok: false, error: null };
+        }
+        const appErr = normalizeAppError(
+          err,
+          'Impossible de charger le journal des transactions.'
+        );
+        setIsDemoMode(false);
+        setModuleStates((prev) => ({
+          ...prev,
+          transactions: {
+            status: 'error',
+            error: appErr.message,
+            retryable: appErr.retryable,
+            updatedAt: prev.transactions.updatedAt,
+          },
+        }));
+        return { ok: false, error: appErr.message };
+      }
+    },
+    [repositories, setModuleLoading]
+  );
+
+  const loadCloudData = useCallback(
+    async (options?: {
+      clearStaleFirst?: boolean;
+    }): Promise<{ overviewOk: boolean; accounts: FinancialAccount[] }> => {
+      const epoch = sessionEpochRef.current;
+      if (options?.clearStaleFirst) {
+        resetToEmptyWorkspaceState();
+      }
+      setGlobalSyncing(true);
+      setIsDemoMode(false);
+      setSyncError(null);
+
+      try {
+        // Modules locaux en attente du Lot Supabase : marqués prêts avec état vide propre en session authentifiée
+        const now = Date.now();
+        setModuleStates((prev) => ({
+          ...prev,
+          budgets: { status: 'ready', error: null, retryable: true, updatedAt: now },
+          savings: { status: 'ready', error: null, retryable: true, updatedAt: now },
+          businessOps: { status: 'ready', error: null, retryable: true, updatedAt: now },
+        }));
+
+        const [overviewResult, txResult] = await Promise.all([
+          loadOverviewModule(epoch),
+          loadTransactionsModule(epoch),
+        ]);
+
+        if (epoch !== sessionEpochRef.current) {
+          return { overviewOk: false, accounts: [] };
+        }
+
+        const errors = [overviewResult.error, txResult.error].filter(
+          (msg): msg is string => Boolean(msg)
+        );
+        if (errors.length > 0) {
+          setSyncError(errors[0]);
+        } else {
+          setSyncError(null);
+        }
+
+        return {
+          overviewOk: overviewResult.ok,
+          accounts: overviewResult.accounts ?? [],
+        };
+      } catch (err: unknown) {
+        if (epoch !== sessionEpochRef.current) {
+          return { overviewOk: false, accounts: [] };
+        }
+        const appErr = normalizeAppError(
+          err,
+          'Erreur lors de la synchronisation de votre espace.'
+        );
+        setSyncError(appErr.message);
+        setModuleStates((prev) => ({
+          ...prev,
+          spaces: { status: 'error', error: appErr.message, retryable: appErr.retryable, updatedAt: prev.spaces.updatedAt },
+          accounts: { status: 'error', error: appErr.message, retryable: appErr.retryable, updatedAt: prev.accounts.updatedAt },
+          transactions: { status: 'error', error: appErr.message, retryable: appErr.retryable, updatedAt: prev.transactions.updatedAt },
+        }));
+        return { overviewOk: false, accounts: [] };
+      } finally {
+        if (epoch === sessionEpochRef.current) {
+          setGlobalSyncing(false);
+          setWorkspaceReady(true);
+        }
+      }
+    },
+    [loadOverviewModule, loadTransactionsModule, resetToEmptyWorkspaceState]
+  );
+
+  const retryModule = useCallback(
+    async (moduleKey: WorkspaceModuleKey) => {
+      if (isDemoMode || !user) return;
+      const epoch = sessionEpochRef.current;
+
+      if (moduleKey === 'spaces') {
+        const res = await loadOverviewModule(epoch);
+        if (epoch !== sessionEpochRef.current) return;
+        if (res.ok) {
+          setSyncError((prev) =>
+            moduleStatesRef.current.transactions.status === 'error' ? prev : null
+          );
+        } else if (res.error) {
+          setSyncError(res.error);
+        }
+        return;
+      }
+
+      if (moduleKey === 'accounts') {
+        const res =
+          moduleStatesRef.current.spaces.status === 'error'
+            ? await loadOverviewModule(epoch)
+            : await loadAccountsModule(epoch);
+        if (epoch !== sessionEpochRef.current) return;
+        if (res.ok) {
+          setSyncError((prev) =>
+            moduleStatesRef.current.transactions.status === 'error' ||
+            moduleStatesRef.current.spaces.status === 'error'
+              ? prev
+              : null
+          );
+        } else if (res.error) {
+          setSyncError(res.error);
+        }
+        return;
+      }
+
+      if (moduleKey === 'transactions') {
+        const res = await loadTransactionsModule(epoch);
+        if (epoch !== sessionEpochRef.current) return;
+        if (res.ok) {
+          setSyncError((prev) =>
+            moduleStatesRef.current.accounts.status === 'error' ||
+            moduleStatesRef.current.spaces.status === 'error'
+              ? prev
+              : null
+          );
+        } else if (res.error) {
+          setSyncError(res.error);
+        }
+        return;
+      }
+
+      // Pour les modules préparés avant connexion Supabase (budgets, savings, businessOps)
+      const now = Date.now();
+      setModuleStates((prev) => ({
+        ...prev,
+        [moduleKey]: { status: 'ready', error: null, retryable: true, updatedAt: now },
+      }));
+    },
+    [
+      isDemoMode,
+      loadAccountsModule,
+      loadOverviewModule,
+      loadTransactionsModule,
+      user,
+    ]
+  );
+
+  useEffect(() => {
+    if (authLoading) return;
+    sessionEpochRef.current += 1;
+    const prevUid = prevUserUidRef.current;
+    prevUserUidRef.current = user?.uid ?? null;
+
+    if (user) {
+      setIsDemoMode(false);
+      setWorkspaceReady(false);
+      setFeedback(null);
+      setSyncError(null);
+      setModuleStates(createDefaultModuleMap('loading'));
+      resetToEmptyWorkspaceState();
+      void loadCloudData({ clearStaleFirst: false });
+    } else {
+      setSyncError(null);
+      if (!prevUid) {
+        setFeedback(null);
+      }
+      setGlobalSyncing(false);
+      applyDemoWorkspaceState();
+      setWorkspaceReady(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.uid, authLoading]);
+
+  const activeBusiness = useMemo(
+    () =>
+      selectedBusinessId
+        ? businessSpaces.find((b) => b.id === selectedBusinessId) ?? null
+        : null,
+    [businessSpaces, selectedBusinessId]
+  );
+
+  const personalAccounts = useMemo(
+    () => accounts.filter((a) => a.spaceType === 'PERSONAL'),
+    [accounts]
+  );
+
+  const personalTransactions = useMemo(
+    () => transactions.filter((t) => t.spaceType === 'PERSONAL'),
+    [transactions]
+  );
+
+  const personalEvolutionData = useMemo(
+    () =>
+      isDemoMode
+        ? DEMO_PERSONAL_EVOLUTION
+        : buildMonthlyEvolutionFromTransactions(personalTransactions, 'XOF', 6),
+    [isDemoMode, personalTransactions]
+  );
+
+  const businessEvolutionData = useMemo(
+    () =>
+      computeBusinessEvolutionData(
+        activeBusiness,
+        transactions,
+        selectedActivityId
+      ),
+    [activeBusiness, transactions, selectedActivityId]
+  );
+
+  const unreadNotifCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
+
+  const handleSignInWithGoogle = useCallback(async () => {
+    if (signInRef.current) return;
+    signInRef.current = true;
+    setAuthActionPending(true);
+    try {
+      await signInWithGoogle();
+    } finally {
+      signInRef.current = false;
+      setAuthActionPending(false);
+    }
+  }, [signInWithGoogle]);
+
+  const clearLogoutError = useCallback(() => {
+    setLogoutError(null);
+  }, []);
+
+  const handleLogoutConfirm = useCallback(async (): Promise<boolean> => {
+    if (logoutRef.current) return false;
+    logoutRef.current = true;
+    setLoggingOut(true);
+    setLogoutError(null);
+    try {
+      await logout();
+      setLogoutError(null);
+      setFeedback({
+        kind: 'success',
+        message: 'Vous êtes déconnecté. Le mode démonstration local reste accessible.',
+      });
+      return true;
+    } catch (err: unknown) {
+      const appErr = normalizeAppError(err, 'Impossible de fermer la session.');
+      setLogoutError(appErr.message);
+      return false;
+    } finally {
+      logoutRef.current = false;
+      setLoggingOut(false);
+    }
+  }, [logout]);
+
+  const handleCreatePersonalSpace = useCallback(async () => {
+    if (creatingPersonalRef.current) return;
+    creatingPersonalRef.current = true;
+    setCreatingPersonalSpace(true);
+    try {
+      const validation = validateWithZod(createPersonalSpaceSchema, {
+        label: 'Mon Espace Personnel',
+      });
+      if (!validation.ok) {
+        throw new AppError(validation.message, { code: 'VALIDATION' });
+      }
+      await repositories.spaces.createPersonalSpace({
+        label: validation.data.label ?? 'Mon Espace Personnel',
+      });
+      if (repositories.mode === 'DEMO') {
+        await syncDemoRepositoriesToState();
+        setFeedback({
+          kind: 'success',
+          message: 'Votre espace personnel a bien été activé.',
+        });
+      } else {
+        await loadCloudData();
+        setFeedback({
+          kind: 'success',
+          message: 'Votre espace personnel a bien été créé.',
+        });
+      }
+    } catch (err: unknown) {
+      const appErr = normalizeAppError(err, 'Impossible de créer votre espace personnel.');
+      setFeedback({
+        kind: 'error',
+        message: appErr.message,
+        actionLabel: appErr.retryable ? 'Réessayer' : undefined,
+        onAction: appErr.retryable ? () => void handleCreatePersonalSpace() : undefined,
+      });
+    } finally {
+      creatingPersonalRef.current = false;
+      setCreatingPersonalSpace(false);
+    }
+  }, [loadCloudData, repositories, syncDemoRepositoriesToState]);
+
+  const handleCreateBusiness = useCallback(
+    async (payload: {
+      name: string;
+      legalForm: string;
+      ifuNumber: string;
+      rccmNumber: string;
+      activityName: string;
+      sector: string;
+    }) => {
+      const validation = validateWithZod(createBusinessSpaceSchema, payload);
+      if (!validation.ok) {
+        throw new AppError(validation.message, { code: 'VALIDATION' });
+      }
+      const created = await repositories.spaces.createBusinessSpace(validation.data);
+      const validId = typeof created?.id === 'string' ? created.id.trim() : '';
+      if (!created || !validId || validId === 'undefined' || validId === 'null') {
+        throw new AppError(
+          'La création de l’espace professionnel n’a pas retourné d’identifiant valide.',
+          { code: 'SERVER', retryable: true }
+        );
+      }
+      const normalizedCreated = validId === created.id ? created : { ...created, id: validId };
+      if (repositories.mode === 'DEMO') {
+        await syncDemoRepositoriesToState();
+        setSelectedBusinessId(normalizedCreated.id);
+      } else {
+        await loadCloudData();
+        setSelectedBusinessId(normalizedCreated.id);
+      }
+      setFeedback({
+        kind: 'success',
+        message: 'Votre espace professionnel a bien été créé.',
+      });
+      return normalizedCreated;
+    },
+    [loadCloudData, repositories, syncDemoRepositoriesToState]
+  );
+
+  const handleCreateActivity = useCallback(
+    async (payload: {
+      workspaceId: string;
+      code: string;
+      name: string;
+      sector: string;
+    }): Promise<Activity> => {
+      const { targetBusiness, data } = prepareScopedActivityInput({
+        businessSpaces,
+        workspaceId: payload.workspaceId,
+        code: payload.code,
+        name: payload.name,
+        sector: payload.sector,
+      });
+      const created = await repositories.spaces.createActivity(data);
+      const normalizedCreated = validateCreatedActivityForWorkspace(
+        created,
+        targetBusiness.id
+      );
+      if (repositories.mode === 'DEMO') {
+        await syncDemoRepositoriesToState();
+      } else {
+        await loadCloudData();
+      }
+      setBusinessSpaces((prev) =>
+        prev.map((b) => {
+          if (b.id !== targetBusiness.id) return b;
+          if (b.activities.some((a) => a.id === normalizedCreated.id)) return b;
+          return { ...b, activities: [...b.activities, normalizedCreated] };
+        })
+      );
+      setFeedback({
+        kind: 'success',
+        message: 'Votre activité a bien été ajoutée.',
+      });
+      return normalizedCreated;
+    },
+    [businessSpaces, loadCloudData, repositories, syncDemoRepositoriesToState]
+  );
+
+  const handleCreateAccount = useCallback(
+    async (payload: {
+      spaceType: SpaceKind;
+      workspaceId?: string | null;
+      name: string;
+      accountKind: AccountKind;
+      providerName: string;
+      currency: CurrencyCode;
+      openingBalance: number;
+      activityId?: string | null;
+    }) => {
+      const validatedData = prepareScopedAccountInput({
+        businessSpaces,
+        personalSpaceId: personalSpace?.id ?? null,
+        payload,
+      });
+      await repositories.accounts.createAccount(validatedData);
+      if (repositories.mode === 'DEMO') {
+        await syncDemoRepositoriesToState();
+      } else {
+        await loadCloudData();
+      }
+      setFeedback({
+        kind: 'success',
+        message: 'Votre compte a bien été enregistré.',
+      });
+    },
+    [
+      businessSpaces,
+      loadCloudData,
+      personalSpace?.id,
+      repositories,
+      syncDemoRepositoriesToState,
+    ]
+  );
+
+  const handleCreateTransaction = useCallback(
+    async (payload: {
+      accountId: string;
+      direction: TransactionDirection;
+      amount: number;
+      category: string;
+      label: string;
+      channel: TransactionChannel;
+      occurredAt?: string;
+      attachmentName?: string;
+    }) => {
+      const validation = validateWithZod(createTransactionSchema, payload);
+      if (!validation.ok) {
+        throw new AppError(validation.message, { code: 'VALIDATION' });
+      }
+      await repositories.ledger.createTransaction(validation.data);
+      if (repositories.mode === 'DEMO') {
+        await syncDemoRepositoriesToState();
+      } else {
+        await loadCloudData();
+      }
+      setFeedback({
+        kind: 'success',
+        message: 'Votre opération a bien été enregistrée.',
+      });
+    },
+    [loadCloudData, repositories, syncDemoRepositoriesToState]
+  );
+
+  const handleCreateTransfer = useCallback(
+    async (payload: CreateTransferDto): Promise<TransferExecutionResult> => {
+      const result = await executeTransferWithSync({
+        payload,
+        accounts,
+        mode: repositories.mode,
+        createTransfer: (input) => repositories.ledger.createTransfer(input),
+        syncAfterTransfer: async () => {
+          if (repositories.mode === 'DEMO') {
+            const overview = await syncDemoRepositoriesToState();
+            return {
+              ok: true,
+              accounts: overview.accounts,
+              transactions: overview.transactions,
+            };
+          }
+          const cloudSync = await loadCloudData();
+          return { ok: cloudSync.overviewOk, accounts: cloudSync.accounts };
+        },
+      });
+
+      setFeedback({
+        kind: result.balancesSynced ? 'success' : 'warning',
+        message: result.balancesSynced
+          ? 'Le transfert lié a bien été enregistré.'
+          : 'Le transfert lié a bien été enregistré. La mise à jour des soldes est en cours de synchronisation.',
+      });
+
+      return result;
+    },
+    [accounts, loadCloudData, repositories, syncDemoRepositoriesToState]
+  );
+
+  useEffect(() => {
+    setCompensationError(null);
+  }, [pendingCompensationTx?.id]);
+
+  const clearCompensationError = useCallback(() => {
+    setCompensationError(null);
+  }, []);
+
+  const executeCompensation = useCallback(async () => {
+    const orig = pendingCompensationTx;
+    if (!orig || compensatingRef.current) return;
+
+    compensatingRef.current = true;
+    setCompensating(true);
+    setCompensationError(null);
+    try {
+      const validation = validateWithZod(createCompensationSchema, {
+        originalTransactionId: orig.id,
+      });
+      if (!validation.ok) {
+        throw new AppError(validation.message, { code: 'VALIDATION' });
+      }
+      await repositories.ledger.createCompensation(validation.data);
+      if (repositories.mode === 'DEMO') {
+        await syncDemoRepositoriesToState();
+      } else {
+        await loadCloudData();
+      }
+      setCompensationError(null);
+      setPendingCompensationTx(null);
+      setFeedback({
+        kind: 'success',
+        message: 'L’écriture compensatoire a bien été enregistrée.',
+      });
+    } catch (err: unknown) {
+      const appErr = normalizeAppError(
+        err,
+        'Nous n’avons pas pu enregistrer cette écriture compensatoire.'
+      );
+      setCompensationError(appErr.message);
+    } finally {
+      compensatingRef.current = false;
+      setCompensating(false);
+    }
+  }, [
+    loadCloudData,
+    pendingCompensationTx,
+    repositories,
+    syncDemoRepositoriesToState,
+  ]);
+
+  /* ---------- Handlers interactifs UI Kit (Budgets, Épargne, CRM, Facturation, Fournisseurs) ---------- */
+  const handleToggleArchiveAccount = useCallback(
+    (accountId: string) => {
+      if (repositories.mode === 'DEMO' && repositories.accounts.capabilities.canArchive) {
+        void repositories.accounts.toggleArchiveAccount(accountId);
+      }
+      let nextLabel = 'ARCHIVÉ';
+      setAccounts((prev) =>
+        prev.map((a) => {
+          if (a.id !== accountId) return a;
+          const nextStatus = a.status === 'ARCHIVÉ' ? 'ACTIF' : 'ARCHIVÉ';
+          nextLabel = nextStatus;
+          return { ...a, status: nextStatus };
+        })
+      );
+      setFeedback({
+        kind: 'success',
+        message:
+          nextLabel === 'ARCHIVÉ'
+            ? 'Le compte a été archivé. Son historique immuable reste consultable.'
+            : 'Le compte a été réactivé.',
+      });
+    },
+    [repositories]
+  );
+
+  const handleAddBudget = useCallback(
+    (budget: Omit<BudgetItem, 'id' | 'spent'>) => {
+      const created: BudgetItem = {
+        ...budget,
+        id: createTechnicalId('bud'),
+        spent: 0,
+      };
+      setBudgets((prev) => [created, ...prev]);
+      setFeedback({
+        kind: 'success',
+        message: `Le budget « ${created.name || created.category} » a bien été créé.`,
+      });
+    },
+    []
+  );
+
+  const handleAddSavingsGoal = useCallback(
+    (goal: Omit<SavingsGoal, 'id' | 'currentAmount' | 'contributions'>) => {
+      const linkedAcc = goal.linkedAccountId
+        ? accounts.find((a) => a.id === goal.linkedAccountId)
+        : undefined;
+      const created: SavingsGoal = {
+        ...goal,
+        id: createTechnicalId('sav'),
+        linkedAccountName: linkedAcc?.name ?? goal.linkedAccountName,
+        currentAmount:
+          goal.mode === 'LINKED_ACCOUNT' && linkedAcc
+            ? Math.max(0, linkedAcc.computedBalance)
+            : 0,
+        contributions: [],
+      };
+      setSavingsGoals((prev) => [created, ...prev]);
+      setFeedback({
+        kind: 'success',
+        message: `L’objectif d’épargne « ${created.title} » a bien été créé.`,
+      });
+    },
+    [accounts]
+  );
+
+  const handleAddSavingsContribution = useCallback(
+    (goalId: string, amount: number, note: string) => {
+      const today = new Date().toISOString().slice(0, 10);
+      setSavingsGoals((prev) =>
+        prev.map((g) => {
+          if (g.id !== goalId) return g;
+          const contrib = {
+            id: createTechnicalId('contrib'),
+            goalId,
+            amount,
+            currency: g.currency,
+            date: today,
+            note,
+          };
+          return {
+            ...g,
+            currentAmount: g.currentAmount + amount,
+            contributions: [contrib, ...(g.contributions ?? [])],
+          };
+        })
+      );
+      setFeedback({
+        kind: 'success',
+        message: 'Votre versement d’épargne a bien été enregistré.',
+      });
+    },
+    []
+  );
+
+  const handleSwitchSavingsMode = useCallback(
+    (
+      goalId: string,
+      nextMode: 'VIRTUAL_ENVELOPE' | 'LINKED_ACCOUNT',
+      accountId?: string
+    ) => {
+      const linkedAcc = accountId
+        ? accounts.find((a) => a.id === accountId)
+        : undefined;
+      setSavingsGoals((prev) =>
+        prev.map((g) => {
+          if (g.id !== goalId) return g;
+          return {
+            ...g,
+            mode: nextMode,
+            linkedAccountId:
+              nextMode === 'LINKED_ACCOUNT' ? linkedAcc?.id : undefined,
+            linkedAccountName:
+              nextMode === 'LINKED_ACCOUNT' ? linkedAcc?.name : undefined,
+          };
+        })
+      );
+      setFeedback({
+        kind: 'success',
+        message:
+          nextMode === 'LINKED_ACCOUNT'
+            ? 'L’objectif est désormais associé à un compte réel sans double comptage.'
+            : 'L’objectif est repassé en enveloppe virtuelle flexible.',
+      });
+    },
+    [accounts]
+  );
+
+  const handleAddContact = useCallback((contact: Omit<ClientProspect, 'id'>) => {
+    const created: ClientProspect = {
+      ...contact,
+      id: createTechnicalId('cl'),
+    };
+    setClients((prev) => [created, ...prev]);
+    setFeedback({
+      kind: 'success',
+      message: `Le contact « ${created.name} » a bien été ajouté.`,
+    });
+  }, []);
+
+  const handleUpdateContactPipeline = useCallback(
+    (contactId: string, stage: PipelineStatus) => {
+      setClients((prev) =>
+        prev.map((c) =>
+          c.id === contactId
+            ? {
+                ...c,
+                pipelineStatus: stage,
+                type: stage === 'Gagné' || stage === 'Client' ? 'CLIENT' : c.type,
+              }
+            : c
+        )
+      );
+      setFeedback({
+        kind: 'success',
+        message: `Le statut du pipeline a été mis à jour vers « ${stage} ».`,
+      });
+    },
+    []
+  );
+
+  const handleConvertProspect = useCallback((clientId: string) => {
+    setClients((prev) =>
+      prev.map((c) =>
+        c.id === clientId
+          ? { ...c, type: 'CLIENT', pipelineStatus: 'Client' }
+          : c
+      )
+    );
+    setFeedback({
+      kind: 'success',
+      message:
+        'Le prospect a été converti en client en conservant tout son historique.',
+    });
+  }, []);
+
+  const handleAddQuote = useCallback(
+    (quote: Omit<QuoteItem, 'id'>) => {
+      let nextReference = quote.reference;
+      if (repositories.mode === 'DEMO') {
+        const counterRegistry = demoStoreRef.current!.referenceCounters;
+        const scope = { kind: 'BUSINESS' as const, spaceId: quote.businessSpaceId };
+        const existingSpaceQuoteRefs = quotes
+          .filter((q) => q.businessSpaceId === quote.businessSpaceId)
+          .map((q) => q.reference);
+        if (
+          nextReference &&
+          isValidBusinessReference(nextReference, 'DEV') &&
+          !existingSpaceQuoteRefs.some(
+            (r) => r?.trim().toUpperCase() === nextReference!.trim().toUpperCase()
+          )
+        ) {
+          counterRegistry.seedDocumentReference(scope, nextReference);
+        } else {
+          nextReference = counterRegistry.allocateNext(
+            scope,
+            'DEV',
+            quote.issuedAt,
+            existingSpaceQuoteRefs
+          );
+        }
+      } else {
+        // En mode AUTHENTICATED, la référence séquentielle ne doit jamais être fabriquée côté client
+        nextReference =
+          quote.reference && isValidBusinessReference(quote.reference, 'DEV')
+            ? quote.reference
+            : undefined;
+      }
+
+      const created: QuoteItem = {
+        ...quote,
+        id: createTechnicalId('qt'),
+        reference: nextReference,
+      };
+      setQuotes((prev) => [created, ...prev]);
+      setFeedback({
+        kind: 'success',
+        message: created.reference
+          ? `Le devis ${created.reference} a bien été enregistré.`
+          : 'Le devis a bien été enregistré.',
+      });
+    },
+    [quotes, repositories.mode]
+  );
+
+  const handleConvertQuoteToInvoice = useCallback(
+    (quote: QuoteItem) => {
+      const liveQuote = quotes.find((q) => q.id === quote.id) ?? quote;
+      if (liveQuote.status === 'Converti') {
+        throw new AppError('Ce devis a déjà été converti en facture.', {
+          code: 'VALIDATION',
+        });
+      }
+      if (
+        invoices.some(
+          (inv) =>
+            inv.businessSpaceId === liveQuote.businessSpaceId &&
+            inv.sourceQuoteId === liveQuote.id
+        )
+      ) {
+        throw new AppError('Une facture existe déjà pour ce devis.', {
+          code: 'VALIDATION',
+        });
+      }
+      if (convertingQuoteIdsRef.current.has(liveQuote.id)) {
+        throw new AppError('Une conversion est déjà en cours pour ce devis.', {
+          code: 'VALIDATION',
+        });
+      }
+
+      convertingQuoteIdsRef.current.add(liveQuote.id);
+      try {
+        const today = new Date().toISOString().slice(0, 10);
+        const due = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+        const invRef =
+          repositories.mode === 'DEMO'
+            ? demoStoreRef.current!.referenceCounters.allocateNext(
+                { kind: 'BUSINESS', spaceId: liveQuote.businessSpaceId },
+                'FAC',
+                today,
+                invoices
+                  .filter((i) => i.businessSpaceId === liveQuote.businessSpaceId)
+                  .map((i) => i.reference)
+              )
+            : undefined;
+
+        const newInv: InvoiceItem = {
+          id: createTechnicalId('inv'),
+          businessSpaceId: liveQuote.businessSpaceId,
+          activityId: liveQuote.activityId,
+          reference: invRef,
+          sourceQuoteId: liveQuote.id,
+          quoteRef: liveQuote.reference,
+          invoiceType: 'Facture standard',
+          clientName: liveQuote.clientName,
+          amount: liveQuote.amount,
+          paidAmount: 0,
+          currency: liveQuote.currency,
+          status: 'ÉMISE',
+          locked: true,
+          issuedAt: today,
+          dueDate: due,
+        };
+        setInvoices((prev) => [newInv, ...prev]);
+        setQuotes((prev) =>
+          prev.map((q) => (q.id === liveQuote.id ? { ...q, status: 'Converti' } : q))
+        );
+        setFeedback({
+          kind: 'success',
+          message: invRef
+            ? `Le devis ${liveQuote.reference ?? ''} a été converti en facture verrouillée ${invRef}.`.replace(/\s+/g, ' ').trim()
+            : 'Le devis a été converti en facture verrouillée.',
+        });
+      } finally {
+        convertingQuoteIdsRef.current.delete(liveQuote.id);
+      }
+    },
+    [invoices, quotes, repositories.mode]
+  );
+
+  const handleCreateCreditNote = useCallback(
+    (invoice: InvoiceItem) => {
+      const liveInvoice = invoices.find((inv) => inv.id === invoice.id) ?? invoice;
+      if (liveInvoice.invoiceType === 'Avoir') {
+        throw new AppError(
+          'Impossible d’émettre un avoir sur un avoir existant.',
+          { code: 'VALIDATION' }
+        );
+      }
+      if (liveInvoice.status === 'ANNULÉE') {
+        throw new AppError('Cette facture est déjà annulée.', {
+          code: 'VALIDATION',
+        });
+      }
+      if (
+        Boolean(liveInvoice.creditNoteRef) ||
+        invoices.some(
+          (inv) =>
+            inv.businessSpaceId === liveInvoice.businessSpaceId &&
+            inv.linkedInvoiceId === liveInvoice.id
+        )
+      ) {
+        throw new AppError(
+          'Un avoir d’annulation existe déjà pour cette facture.',
+          { code: 'VALIDATION' }
+        );
+      }
+      if (creditNotePendingIdsRef.current.has(liveInvoice.id)) {
+        throw new AppError(
+          'L’émission d’un avoir est déjà en cours pour cette facture.',
+          { code: 'VALIDATION' }
+        );
+      }
+
+      creditNotePendingIdsRef.current.add(liveInvoice.id);
+      try {
+        const today = new Date().toISOString().slice(0, 10);
+        const creditRef =
+          repositories.mode === 'DEMO'
+            ? demoStoreRef.current!.referenceCounters.allocateNext(
+                { kind: 'BUSINESS', spaceId: liveInvoice.businessSpaceId },
+                'AVO',
+                today,
+                invoices
+                  .filter((i) => i.businessSpaceId === liveInvoice.businessSpaceId)
+                  .map((i) => i.reference)
+              )
+            : undefined;
+
+        const creditNote: InvoiceItem = {
+          id: createTechnicalId('avo'),
+          businessSpaceId: liveInvoice.businessSpaceId,
+          activityId: liveInvoice.activityId,
+          reference: creditRef,
+          invoiceType: 'Avoir',
+          clientName: liveInvoice.clientName,
+          amount: liveInvoice.amount,
+          paidAmount: liveInvoice.amount,
+          currency: liveInvoice.currency,
+          status: 'PAYÉE',
+          locked: true,
+          issuedAt: today,
+          dueDate: today,
+          linkedInvoiceId: liveInvoice.id,
+          linkedInvoiceRef: liveInvoice.reference,
+          creditNoteRef: liveInvoice.reference,
+        };
+        setInvoices((prev) => [
+          creditNote,
+          ...prev.map((inv) =>
+            inv.id === liveInvoice.id
+              ? { ...inv, status: 'ANNULÉE' as const, creditNoteRef: creditRef }
+              : inv
+          ),
+        ]);
+        setFeedback({
+          kind: 'success',
+          message: creditRef
+            ? `L’avoir d’annulation ${creditRef} a bien été émis pour ${liveInvoice.reference ?? 'la facture'}.`
+            : 'L’avoir d’annulation a bien été émis.',
+        });
+      } finally {
+        creditNotePendingIdsRef.current.delete(liveInvoice.id);
+      }
+    },
+    [invoices, repositories.mode]
+  );
+
+  const handleAddBusinessPayment = useCallback(
+    (payload: {
+      workspaceId: string;
+      activityId?: string | 'ALL' | null;
+      invoiceRef: string;
+      amount: number;
+      fees: number;
+      method: string;
+      destinationAccount: string;
+      status: 'Confirmé' | 'En attente';
+    }) => {
+      const targetBusiness = assertAccessibleBusinessWorkspace(
+        businessSpaces,
+        payload.workspaceId
+      );
+      const matchedInvoice = invoices.find(
+        (inv) =>
+          inv.businessSpaceId === targetBusiness.id &&
+          inv.reference === payload.invoiceRef
+      );
+      const paidAt = new Date().toISOString().slice(0, 10);
+      const paymentRefCode =
+        repositories.mode === 'DEMO'
+          ? demoStoreRef.current!.referenceCounters.allocateNext(
+              { kind: 'BUSINESS', spaceId: targetBusiness.id },
+              'PAY',
+              paidAt,
+              payments
+                .filter((p) => p.businessSpaceId === targetBusiness.id)
+                .map((p) => p.referenceCode)
+            )
+          : undefined;
+
+      const newPay = buildBusinessPaymentRecord({
+        businessSpaces,
+        workspaceId: payload.workspaceId,
+        activityId: payload.activityId,
+        invoiceId: matchedInvoice?.id,
+        invoiceRef: payload.invoiceRef,
+        referenceCode: paymentRefCode,
+        amount: payload.amount,
+        fees: payload.fees,
+        method: payload.method,
+        destinationAccount: payload.destinationAccount,
+        status: payload.status,
+        paidAt,
+      });
+      setPayments((prev) => [newPay, ...prev]);
+
+      if (payload.status === 'Confirmé') {
+        setInvoices((prev) =>
+          prev.map((inv) => {
+            if (
+              inv.businessSpaceId !== newPay.businessSpaceId ||
+              (newPay.invoiceId
+                ? inv.id !== newPay.invoiceId
+                : inv.reference !== payload.invoiceRef)
+            ) {
+              return inv;
+            }
+            const nextPaid = Math.min(inv.amount, inv.paidAmount + payload.amount);
+            return {
+              ...inv,
+              paidAmount: nextPaid,
+              status: nextPaid >= inv.amount ? 'PAYÉE' : 'PARTIELLE',
+            };
+          })
+        );
+        setFeedback({
+          kind: 'success',
+          message: paymentRefCode
+            ? `Encaissement confirmé ${paymentRefCode} enregistré pour la facture ${payload.invoiceRef}.`
+            : `Encaissement confirmé enregistré pour la facture ${payload.invoiceRef}.`,
+        });
+      } else {
+        setFeedback({
+          kind: 'warning',
+          message: `Paiement en attente enregistré : les créances sur ${payload.invoiceRef} restent inchangées jusqu’à confirmation.`,
+        });
+      }
+    },
+    [businessSpaces, invoices, payments, repositories.mode]
+  );
+
+  const handleAddBusinessExpense = useCallback(
+    (payload: {
+      workspaceId: string;
+      activityId?: string | 'ALL' | null;
+      label: string;
+      vendor: string;
+      category: string;
+      amount: number;
+      stage: 'Payée' | 'Dette fournisseur' | 'Engagée';
+      channel: TransactionChannel;
+    }) => {
+      const newExp = buildBusinessExpenseRecord({
+        businessSpaces,
+        workspaceId: payload.workspaceId,
+        activityId: payload.activityId,
+        label: payload.label,
+        vendor: payload.vendor,
+        category: payload.category,
+        amount: payload.amount,
+        stage: payload.stage,
+        channel: payload.channel,
+      });
+      setExpenses((prev) => [newExp, ...prev]);
+      setFeedback({
+        kind: 'success',
+        message: `La dépense « ${payload.label} » (${payload.stage}) a bien été enregistrée.`,
+      });
+    },
+    [businessSpaces]
+  );
+
+  const handlePaySupplierPartial = useCallback(
+    (supplierId: string, amount: number) => {
+      setSuppliers((prev) =>
+        prev.map((s) =>
+          s.id === supplierId
+            ? { ...s, paidAmount: Math.min(s.totalAmount, s.paidAmount + amount) }
+            : s
+        )
+      );
+      setFeedback({
+        kind: 'success',
+        message: 'Le règlement partiel fournisseur a bien été enregistré.',
+      });
+    },
+    []
+  );
+
+  const handleApproveReminder = useCallback(
+    (invoiceRef: string, stage: string) => {
+      const today = new Date().toISOString().slice(0, 10);
+      setReminderLogs((prev) =>
+        prev.map((r) =>
+          r.invoiceRef === invoiceRef && r.stage === stage
+            ? { ...r, status: 'Journalisé (manuel)', loggedAt: today }
+            : r
+        )
+      );
+      setFeedback({
+        kind: 'success',
+        message: `Relance ${stage} pour la facture ${invoiceRef} validée manuellement (simulation locale uniquement).`,
+      });
+    },
+    []
+  );
+
+  const markAllNotificationsRead = useCallback(() => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+  }, []);
+
+  const markNotificationRead = useCallback((id: string) => {
+    setNotifications((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, read: true } : item))
+    );
+  }, []);
+
+  const initialBootstrapLoading =
+    authLoading ||
+    !workspaceReady ||
+    (Boolean(user) &&
+      globalSyncing &&
+      moduleStates.spaces.status === 'loading' &&
+      accounts.length === 0 &&
+      !personalSpace &&
+      businessSpaces.length === 0);
+
+  return {
+    // Auth & Session
+    user,
+    authLoading,
+    authError,
+    authActionPending,
+    loggingOut,
+    handleSignInWithGoogle,
+    handleLogoutConfirm,
+
+    // Sync & Loading States
+    isDemoMode,
+    workspaceReady,
+    globalSyncing,
+    initialBootstrapLoading,
+    moduleStates,
+    syncError,
+    feedback,
+    setFeedback,
+    loadCloudData,
+    retryModule,
+
+    // Space Data
+    personalSpace,
+    businessSpaces,
+    activeBusiness,
+    selectedBusinessId,
+    setSelectedBusinessId,
+    selectedActivityId,
+    setSelectedActivityId,
+    accounts,
+    personalAccounts,
+    transactions,
+    personalTransactions,
+    personalEvolutionData,
+    businessEvolutionData,
+    budgets,
+    projectBudgets,
+    savingsGoals,
+    clients,
+    quotes,
+    invoices,
+    payments,
+    expenses,
+    suppliers,
+    recurringExpenses,
+    reminderLogs,
+    notifications,
+    unreadNotifCount,
+    markAllNotificationsRead,
+    markNotificationRead,
+    syncProviders: isDemoMode ? DEMO_SYNC_PROVIDERS : [],
+    taxCalendar: isDemoMode ? DEMO_TAX_CALENDAR : [],
+    team: isDemoMode ? DEMO_TEAM : [],
+    subscriptions: isDemoMode ? DEMO_SUBSCRIPTIONS : [],
+
+    // Mutations & Action states
+    creatingPersonalSpace,
+    compensating,
+    compensationError,
+    clearCompensationError,
+    logoutError,
+    clearLogoutError,
+    pendingCompensationTx,
+    setPendingCompensationTx,
+    handleCreatePersonalSpace,
+    handleCreateBusiness,
+    handleCreateActivity,
+    handleCreateAccount,
+    handleCreateTransaction,
+    handleCreateTransfer,
+    executeCompensation,
+    handleToggleArchiveAccount,
+    handleAddBudget,
+    handleAddSavingsGoal,
+    handleAddSavingsContribution,
+    handleSwitchSavingsMode,
+    handleAddContact,
+    handleUpdateContactPipeline,
+    handleConvertProspect,
+    handleAddQuote,
+    handleConvertQuoteToInvoice,
+    handleCreateCreditNote,
+    handleAddBusinessPayment,
+    handleAddBusinessExpense,
+    handlePaySupplierPartial,
+    handleApproveReminder,
+  };
+}
