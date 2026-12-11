@@ -32,7 +32,12 @@ DECLARE
   v_fk_count         INTEGER;
   v_fk_name          TEXT;
   v_fk_deltype       "char";
+  v_fk_conkey        TEXT[];
+  v_fk_confkey       TEXT[];
   v_tbl              TEXT;
+  v_col              TEXT;
+  v_parent           TEXT;
+  v_spec             TEXT[];
   v_idx_rec          RECORD;
   v_idx_pred         TEXT;
   v_sql              TEXT;
@@ -206,6 +211,72 @@ BEGIN
     END IF;
     IF v_fk_deltype NOT IN ('c', 'r') THEN
       RAISE EXCEPTION 'Précontrôle FK user_id 1.0 : confdeltype inattendu (%) sur %',
+        v_fk_deltype, v_fk_name;
+    END IF;
+  END LOOP;
+
+  -- Pré-vérification d'identité certaine des 3 clés étrangères espaces (ordre enfant -> parent)
+  FOREACH v_spec SLICE 1 IN ARRAY ARRAY[
+    ARRAY['transactions', 'business_space_id', 'business_spaces'],
+    ARRAY['financial_accounts', 'business_space_id', 'business_spaces'],
+    ARRAY['financial_accounts', 'personal_space_id', 'personal_spaces']
+  ] LOOP
+    v_tbl    := v_spec[1];
+    v_col    := v_spec[2];
+    v_parent := v_spec[3];
+
+    SELECT
+      COUNT(*)::INTEGER,
+      MIN(con.conname),
+      MIN(con.confdeltype::TEXT)::char,
+      (ARRAY_AGG(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      ))[1],
+      (ARRAY_AGG(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      ))[1]
+    INTO v_fk_count, v_fk_name, v_fk_deltype, v_fk_conkey, v_fk_confkey
+    FROM pg_catalog.pg_constraint con
+    JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relname = v_tbl
+      AND con.contype = 'f'
+      AND con.confrelid = ('public.' || v_parent)::regclass
+      AND v_col = ANY(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      );
+
+    IF v_fk_count <> 1 THEN
+      RAISE EXCEPTION 'Précontrôle FK espace 1.0 : %.% -> %(id) doit avoir exactement 1 contrainte identifiable (trouvé: %)',
+        v_tbl, v_col, v_parent, v_fk_count;
+    END IF;
+    IF v_fk_conkey IS DISTINCT FROM ARRAY[v_col]::TEXT[]
+       OR v_fk_confkey IS DISTINCT FROM ARRAY['id']::TEXT[] THEN
+      RAISE EXCEPTION 'Précontrôle FK espace 1.0 : colonnes inattendues sur % (%.% -> % ; conkey=%, confkey=%)',
+        v_fk_name, v_tbl, v_col, v_parent, v_fk_conkey, v_fk_confkey;
+    END IF;
+    IF v_fk_name NOT IN (v_tbl || '_' || v_col || '_' || v_parent || '_id_fk', v_tbl || '_' || v_col || '_fkey') THEN
+      RAISE EXCEPTION 'Précontrôle FK espace 1.0 : contrainte non reconnue sur %.% (%) — blocage de sécurité',
+        v_tbl, v_col, v_fk_name;
+    END IF;
+    IF v_fk_deltype NOT IN ('c', 'r') THEN
+      RAISE EXCEPTION 'Précontrôle FK espace 1.0 : confdeltype inattendu (%) sur %',
         v_fk_deltype, v_fk_name;
     END IF;
   END LOOP;
@@ -591,15 +662,23 @@ ALTER TABLE public.transactions
   ADD CONSTRAINT uq_transactions_id_user UNIQUE (id, user_id);
 
 -- =============================================================================
--- 4b. REMPLACEMENT VÉRIFIÉ DES 4 CLÉS ÉTRANGÈRES user_id (CASCADE -> RESTRICT)
+-- 4b. REMPLACEMENT VÉRIFIÉ DES CLÉS ÉTRANGÈRES user_id ET ESPACES (CASCADE -> RESTRICT)
 -- =============================================================================
 DO $$
 DECLARE
-  v_tbl       TEXT;
-  v_canonical TEXT;
-  v_con_count INTEGER;
-  v_con_name  TEXT;
-  v_deltype   "char";
+  v_tbl          TEXT;
+  v_col          TEXT;
+  v_parent       TEXT;
+  v_spec         TEXT[];
+  v_canonical    TEXT;
+  v_alt_name     TEXT;
+  v_tmp_name     TEXT;
+  v_con_count    INTEGER;
+  v_con_name     TEXT;
+  v_deltype      "char";
+  v_convalidated BOOLEAN;
+  v_conkey       TEXT[];
+  v_confkey      TEXT[];
 BEGIN
   FOREACH v_tbl IN ARRAY ARRAY['personal_spaces', 'business_spaces', 'financial_accounts', 'transactions'] LOOP
     v_canonical := v_tbl || '_user_id_users_id_fk';
@@ -655,6 +734,179 @@ BEGIN
       AND con.confdeltype <> 'r'
   ) THEN
     RAISE EXCEPTION 'Étape 4b : une contrainte user_id -> users(id) conserve un comportement non-RESTRICT';
+  END IF;
+
+  -- Remplacement contrôlé et sans fenêtre non protégée des 3 relations espaces
+  -- Ordre topologique enfant -> parent : transactions -> financial_accounts -> spaces
+  FOREACH v_spec SLICE 1 IN ARRAY ARRAY[
+    ARRAY['transactions', 'business_space_id', 'business_spaces'],
+    ARRAY['financial_accounts', 'business_space_id', 'business_spaces'],
+    ARRAY['financial_accounts', 'personal_space_id', 'personal_spaces']
+  ] LOOP
+    v_tbl       := v_spec[1];
+    v_col       := v_spec[2];
+    v_parent    := v_spec[3];
+    v_canonical := v_tbl || '_' || v_col || '_' || v_parent || '_id_fk';
+    v_alt_name  := v_tbl || '_' || v_col || '_fkey';
+    v_tmp_name  := 'tmp_restrict_' || v_tbl || '_' || v_col;
+
+    SELECT
+      COUNT(*)::INTEGER,
+      MIN(con.conname),
+      MIN(con.confdeltype::TEXT)::char,
+      BOOL_AND(con.convalidated),
+      (ARRAY_AGG(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      ))[1],
+      (ARRAY_AGG(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      ))[1]
+    INTO v_con_count, v_con_name, v_deltype, v_convalidated, v_conkey, v_confkey
+    FROM pg_catalog.pg_constraint con
+    JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relname = v_tbl
+      AND con.contype = 'f'
+      AND con.confrelid = ('public.' || v_parent)::regclass
+      AND v_col = ANY(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      );
+
+    IF v_con_count <> 1 THEN
+      RAISE EXCEPTION 'Étape 4b : nombre de contraintes FK ambigu sur %.% -> % (trouvé: %)',
+        v_tbl, v_col, v_parent, v_con_count;
+    END IF;
+    IF v_conkey IS DISTINCT FROM ARRAY[v_col]::TEXT[]
+       OR v_confkey IS DISTINCT FROM ARRAY['id']::TEXT[] THEN
+      RAISE EXCEPTION 'Étape 4b : signature de colonnes inattendue sur % (%.% -> % ; conkey=%, confkey=%)',
+        v_con_name, v_tbl, v_col, v_parent, v_conkey, v_confkey;
+    END IF;
+    IF v_con_name NOT IN (v_canonical, v_alt_name) THEN
+      RAISE EXCEPTION 'Étape 4b : nom de contrainte non autorisé sur %.% (%) — suppression refusée',
+        v_tbl, v_col, v_con_name;
+    END IF;
+    IF v_deltype NOT IN ('c', 'r') THEN
+      RAISE EXCEPTION 'Étape 4b : action ON DELETE inattendue (%) sur contrainte %',
+        v_deltype, v_con_name;
+    END IF;
+
+    IF EXISTS (
+      SELECT 1
+      FROM pg_catalog.pg_constraint con
+      JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+      JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public'
+        AND c.relname = v_tbl
+        AND con.conname = v_tmp_name
+    ) THEN
+      RAISE EXCEPTION 'Étape 4b : nom temporaire % déjà présent sur %', v_tmp_name, v_tbl;
+    END IF;
+
+    -- Ajout de la protection ON DELETE RESTRICT AVANT suppression de l'ancienne contrainte
+    IF v_deltype = 'r' AND v_con_name = v_canonical THEN
+      IF NOT v_convalidated THEN
+        EXECUTE pg_catalog.format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', v_tbl, v_canonical);
+      END IF;
+    ELSIF v_deltype = 'r' AND v_con_name <> v_canonical THEN
+      EXECUTE pg_catalog.format('ALTER TABLE public.%I RENAME CONSTRAINT %I TO %I', v_tbl, v_con_name, v_canonical);
+      IF NOT v_convalidated THEN
+        EXECUTE pg_catalog.format('ALTER TABLE public.%I VALIDATE CONSTRAINT %I', v_tbl, v_canonical);
+      END IF;
+    ELSIF v_con_name <> v_canonical THEN
+      EXECUTE pg_catalog.format(
+        'ALTER TABLE public.%I ADD CONSTRAINT %I FOREIGN KEY (%I) REFERENCES public.%I(id) ON DELETE RESTRICT',
+        v_tbl, v_canonical, v_col, v_parent
+      );
+      EXECUTE pg_catalog.format('ALTER TABLE public.%I DROP CONSTRAINT %I', v_tbl, v_con_name);
+    ELSE
+      EXECUTE pg_catalog.format(
+        'ALTER TABLE public.%I ADD CONSTRAINT %I FOREIGN KEY (%I) REFERENCES public.%I(id) ON DELETE RESTRICT',
+        v_tbl, v_tmp_name, v_col, v_parent
+      );
+      EXECUTE pg_catalog.format('ALTER TABLE public.%I DROP CONSTRAINT %I', v_tbl, v_con_name);
+      EXECUTE pg_catalog.format('ALTER TABLE public.%I RENAME CONSTRAINT %I TO %I', v_tbl, v_tmp_name, v_canonical);
+    END IF;
+
+    -- Assertion immédiate post-remplacement pour la relation traitée
+    SELECT
+      COUNT(*)::INTEGER,
+      MIN(con.conname),
+      MIN(con.confdeltype::TEXT)::char,
+      BOOL_AND(con.convalidated),
+      (ARRAY_AGG(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      ))[1],
+      (ARRAY_AGG(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      ))[1]
+    INTO v_con_count, v_con_name, v_deltype, v_convalidated, v_conkey, v_confkey
+    FROM pg_catalog.pg_constraint con
+    JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relname = v_tbl
+      AND con.contype = 'f'
+      AND con.confrelid = ('public.' || v_parent)::regclass
+      AND v_col = ANY(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      );
+
+    IF v_con_count <> 1
+       OR v_con_name <> v_canonical
+       OR v_deltype <> 'r'
+       OR NOT v_convalidated
+       OR v_conkey IS DISTINCT FROM ARRAY[v_col]::TEXT[]
+       OR v_confkey IS DISTINCT FROM ARRAY['id']::TEXT[] THEN
+      RAISE EXCEPTION 'Étape 4b post-contrôle : échec de protection ON DELETE RESTRICT sur %.% (count=%, name=%, deltype=%, validated=%)',
+        v_tbl, v_col, v_con_count, v_con_name, v_deltype, v_convalidated;
+    END IF;
+  END LOOP;
+
+  IF EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_constraint con
+    JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND con.contype = 'f'
+      AND con.confdeltype <> 'r'
+      AND (
+        (c.relname = 'financial_accounts' AND con.confrelid IN ('public.personal_spaces'::regclass, 'public.business_spaces'::regclass))
+        OR (c.relname = 'transactions' AND con.confrelid = 'public.business_spaces'::regclass)
+      )
+  ) THEN
+    RAISE EXCEPTION 'Étape 4b post-contrôle : une contrainte espace conserve un comportement non-RESTRICT';
   END IF;
 END $$;
 

@@ -31,10 +31,20 @@ DECLARE
   v_has_dc_table     BOOLEAN;
   v_has_trf_table    BOOLEAN;
   v_has_phase2       BOOLEAN;
+  v_has_p2_fa_chk    BOOLEAN;
+  v_has_p2_ref_chk   BOOLEAN;
+  v_migration_state  TEXT;
   v_fk_count         INTEGER;
   v_fk_name          TEXT;
   v_fk_deltype       "char";
+  v_fk_validated     BOOLEAN;
+  v_fk_conkey        TEXT[];
+  v_fk_confkey       TEXT[];
   v_tbl              TEXT;
+  v_col              TEXT;
+  v_parent           TEXT;
+  v_p2_name          TEXT;
+  v_spec             TEXT[];
   v_idx_rec          RECORD;
   v_idx_pred         TEXT;
   v_idx_key1         TEXT;
@@ -123,7 +133,7 @@ BEGIN
     RAISE EXCEPTION 'Précontrôle schéma 0.4 : artefacts obsolètes de 001_financial_constraints_and_rls.sql détectés';
   END IF;
 
-  -- Détection préalable d'état Phase 1 / Phase 2
+  -- Détection préalable d'état de migration (PRE_PHASE1 / POST_PHASE1 / POST_PHASE2)
   SELECT EXISTS (
     SELECT 1 FROM pg_catalog.pg_class c
     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -141,6 +151,29 @@ BEGIN
     JOIN pg_catalog.pg_namespace n ON n.oid = con.connamespace
     WHERE n.nspname = 'public' AND con.conname = 'chk_transactions_space_scope'
   ) INTO v_has_phase2;
+
+  SELECT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_constraint con
+    JOIN pg_catalog.pg_namespace n ON n.oid = con.connamespace
+    WHERE n.nspname = 'public' AND con.conname = 'chk_financial_accounts_space_scope'
+  ) INTO v_has_p2_fa_chk;
+
+  SELECT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_constraint con
+    JOIN pg_catalog.pg_namespace n ON n.oid = con.connamespace
+    WHERE n.nspname = 'public' AND con.conname = 'chk_transactions_reference_strict'
+  ) INTO v_has_p2_ref_chk;
+
+  IF NOT v_has_dc_table AND NOT v_has_trf_table AND NOT v_has_phase2 AND NOT v_has_p2_fa_chk AND NOT v_has_p2_ref_chk THEN
+    v_migration_state := 'PRE_PHASE1';
+  ELSIF v_has_dc_table AND v_has_trf_table AND NOT v_has_phase2 AND NOT v_has_p2_fa_chk AND NOT v_has_p2_ref_chk THEN
+    v_migration_state := 'POST_PHASE1';
+  ELSIF v_has_dc_table AND v_has_trf_table AND v_has_phase2 AND v_has_p2_fa_chk AND v_has_p2_ref_chk THEN
+    v_migration_state := 'POST_PHASE2';
+  ELSE
+    RAISE EXCEPTION 'Précontrôle 0.4 : état de migration incohérent ou partiel (dc=%, trf=%, p2_tx=%, p2_fa=%, p2_ref=%)',
+      v_has_dc_table, v_has_trf_table, v_has_phase2, v_has_p2_fa_chk, v_has_p2_ref_chk;
+  END IF;
 
   -- Vérification structurelle bloquante de l'index uq_transactions_reversal_of_id (catalogue PG)
   SELECT
@@ -250,13 +283,121 @@ BEGIN
       RAISE EXCEPTION 'Précontrôle FK user_id 0.4 : action ON DELETE inattendue (%) sur contrainte %',
         v_fk_deltype, v_fk_name;
     END IF;
-    IF (v_has_dc_table OR v_has_trf_table OR v_has_phase2) AND v_fk_deltype <> 'r' THEN
-      RAISE EXCEPTION 'Précontrôle FK user_id 0.4 : la contrainte % (%.user_id) conserve confdeltype=% (ON DELETE RESTRICT requis)',
-        v_fk_name, v_tbl, v_fk_deltype;
+    IF v_migration_state <> 'PRE_PHASE1' AND v_fk_deltype <> 'r' THEN
+      RAISE EXCEPTION 'Précontrôle FK user_id 0.4 [%]: la contrainte % (%.user_id) conserve confdeltype=% (ON DELETE RESTRICT requis)',
+        v_migration_state, v_fk_name, v_tbl, v_fk_deltype;
     END IF;
-    IF NOT (v_has_dc_table OR v_has_trf_table OR v_has_phase2) AND v_fk_deltype = 'c' THEN
-      RAISE NOTICE 'Information FK user_id 0.4 : % (%.user_id) est actuellement en ON DELETE CASCADE et sera convertie en ON DELETE RESTRICT en Phase 1.',
+    IF v_migration_state = 'PRE_PHASE1' AND v_fk_deltype = 'c' THEN
+      RAISE NOTICE 'Information FK user_id 0.4 [pré-Phase 1] : % (%.user_id) est actuellement en ON DELETE CASCADE et sera convertie en ON DELETE RESTRICT en Phase 1.',
         v_fk_name, v_tbl;
+    END IF;
+  END LOOP;
+
+  -- Vérification des 3 clés étrangères espaces selon l'état (PRE_PHASE1 / POST_PHASE1 / POST_PHASE2)
+  FOREACH v_spec SLICE 1 IN ARRAY ARRAY[
+    ARRAY['financial_accounts', 'personal_space_id', 'personal_spaces', 'fk_fa_personal_restrict'],
+    ARRAY['financial_accounts', 'business_space_id', 'business_spaces', 'fk_fa_business_restrict'],
+    ARRAY['transactions', 'business_space_id', 'business_spaces', 'fk_tx_business_restrict']
+  ] LOOP
+    v_tbl     := v_spec[1];
+    v_col     := v_spec[2];
+    v_parent  := v_spec[3];
+    v_p2_name := v_spec[4];
+
+    SELECT
+      COUNT(*)::INTEGER,
+      MIN(con.conname),
+      MIN(con.confdeltype::TEXT)::char,
+      BOOL_AND(con.convalidated),
+      (ARRAY_AGG(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      ))[1],
+      (ARRAY_AGG(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      ))[1]
+    INTO v_fk_count, v_fk_name, v_fk_deltype, v_fk_validated, v_fk_conkey, v_fk_confkey
+    FROM pg_catalog.pg_constraint con
+    JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relname = v_tbl
+      AND con.contype = 'f'
+      AND con.confrelid = ('public.' || v_parent)::regclass
+      AND v_col = ANY(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      );
+
+    IF v_fk_count <> 1 THEN
+      RAISE EXCEPTION 'Précontrôle FK espace 0.4 [%]: %.% -> % doit avoir exactement 1 contrainte identifiable (trouvé: %)',
+        v_migration_state, v_tbl, v_col, v_parent, v_fk_count;
+    END IF;
+    IF NOT v_fk_validated THEN
+      RAISE EXCEPTION 'Précontrôle FK espace 0.4 [%]: la contrainte % (%.%) n''est pas validée (convalidated=false)',
+        v_migration_state, v_fk_name, v_tbl, v_col;
+    END IF;
+
+    IF v_migration_state = 'PRE_PHASE1' THEN
+      IF v_fk_conkey IS DISTINCT FROM ARRAY[v_col]::TEXT[]
+         OR v_fk_confkey IS DISTINCT FROM ARRAY['id']::TEXT[] THEN
+        RAISE EXCEPTION 'Précontrôle FK espace 0.4 [pré-Phase 1] : structure inattendue sur % (%.% -> % ; conkey=%, confkey=%)',
+          v_fk_name, v_tbl, v_col, v_parent, v_fk_conkey, v_fk_confkey;
+      END IF;
+      IF v_fk_name NOT IN (v_tbl || '_' || v_col || '_' || v_parent || '_id_fk', v_tbl || '_' || v_col || '_fkey') THEN
+        RAISE EXCEPTION 'Précontrôle FK espace 0.4 [pré-Phase 1] : nom de contrainte inattendu (%) sur %.%',
+          v_fk_name, v_tbl, v_col;
+      END IF;
+      IF v_fk_deltype NOT IN ('c', 'r') THEN
+        RAISE EXCEPTION 'Précontrôle FK espace 0.4 [pré-Phase 1] : action ON DELETE inattendue (%) sur %',
+          v_fk_deltype, v_fk_name;
+      END IF;
+      IF v_fk_deltype = 'c' THEN
+        RAISE NOTICE 'Information FK espace 0.4 [pré-Phase 1] : % (%.%) est actuellement en ON DELETE CASCADE et sera convertie en ON DELETE RESTRICT en Phase 1.',
+          v_fk_name, v_tbl, v_col;
+      END IF;
+    ELSIF v_migration_state = 'POST_PHASE1' THEN
+      IF v_fk_conkey IS DISTINCT FROM ARRAY[v_col]::TEXT[]
+         OR v_fk_confkey IS DISTINCT FROM ARRAY['id']::TEXT[] THEN
+        RAISE EXCEPTION 'Précontrôle FK espace 0.4 [post-Phase 1] : structure inattendue sur % (%.% -> % ; conkey=%, confkey=%)',
+          v_fk_name, v_tbl, v_col, v_parent, v_fk_conkey, v_fk_confkey;
+      END IF;
+      IF v_fk_name <> (v_tbl || '_' || v_col || '_' || v_parent || '_id_fk') THEN
+        RAISE EXCEPTION 'Précontrôle FK espace 0.4 [post-Phase 1] : nom canonique attendu (%) non respecté (actuel: %)',
+          v_tbl || '_' || v_col || '_' || v_parent || '_id_fk', v_fk_name;
+      END IF;
+      IF v_fk_deltype <> 'r' THEN
+        RAISE EXCEPTION 'Précontrôle FK espace 0.4 [post-Phase 1] : la contrainte % (%.%) conserve confdeltype=% (ON DELETE RESTRICT requis dès la Phase 1)',
+          v_fk_name, v_tbl, v_col, v_fk_deltype;
+      END IF;
+    ELSE
+      -- POST_PHASE2 : structure finale composite (col, user_id) -> (id, user_id) ON DELETE RESTRICT
+      IF v_fk_conkey IS DISTINCT FROM ARRAY[v_col, 'user_id']::TEXT[]
+         OR v_fk_confkey IS DISTINCT FROM ARRAY['id', 'user_id']::TEXT[] THEN
+        RAISE EXCEPTION 'Précontrôle FK espace 0.4 [post-Phase 2] : structure composite attendue sur % (%.% -> % ; conkey=%, confkey=%)',
+          v_fk_name, v_tbl, v_col, v_parent, v_fk_conkey, v_fk_confkey;
+      END IF;
+      IF v_fk_name <> v_p2_name THEN
+        RAISE EXCEPTION 'Précontrôle FK espace 0.4 [post-Phase 2] : nom final attendu (%) non respecté (actuel: %)',
+          v_p2_name, v_fk_name;
+      END IF;
+      IF v_fk_deltype <> 'r' THEN
+        RAISE EXCEPTION 'Précontrôle FK espace 0.4 [post-Phase 2] : la contrainte % (%.%) conserve confdeltype=% (ON DELETE RESTRICT requis)',
+          v_fk_name, v_tbl, v_col, v_fk_deltype;
+      END IF;
     END IF;
   END LOOP;
 
@@ -770,8 +911,8 @@ BEGIN
     RAISE EXCEPTION 'Précontrôle capacité 1.4c (ACT) : plafond 999999 dépassé (max=%)', v_max_seq;
   END IF;
 
-  RAISE NOTICE 'PREFLIGHT READONLY OK : version_num=%, ref_col=%, scope_col=%, dc_table=%, trf_table=%',
-    v_pg_ver_num, v_has_ref_col, v_has_scope_col, v_has_dc_table, v_has_trf_table;
+  RAISE NOTICE 'PREFLIGHT READONLY OK : state=%, version_num=%, ref_col=%, scope_col=%, dc_table=%, trf_table=%',
+    v_migration_state, v_pg_ver_num, v_has_ref_col, v_has_scope_col, v_has_dc_table, v_has_trf_table;
 END $$;
 
 ROLLBACK;

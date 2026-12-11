@@ -43,16 +43,16 @@ Exécuter d'abord `000_preflight_readonly.sql` sous `BEGIN READ ONLY; ... ROLLBA
 
 Interrompre immédiatement la procédure (ne pas forcer, ne pas contourner par SQL manuel non revu) dans les cas suivants :
 
-1. **`000_preflight_readonly.sql` échoue** (quel que soit le motif : version PostgreSQL hors `[18.7..18.x]`, index `uq_transactions_reversal_of_id` absent/invalide/non-partiel, FK `user_id` non identifiable ou conservant `CASCADE` après Phase 1, index cible divergent, `occurred_at IS NULL`, année UTC hors `[2000..9999]`, `space_type IS NULL`, collision `ACT`, transfert à 1 ou >2 jambes, rôle `ai_studio_app_user` trop privilégié, artefact `001_financial_constraints_and_rls.sql` présent).
-   - *Action* : corriger explicitement le prérequis ou les données métier après décision ; ne jamais inventer de date `occurred_at`, ne jamais forcer une suppression de contrainte non identifiée ni modifier silencieusement une référence historique.
+1. **`000_preflight_readonly.sql` échoue** (quel que soit le motif : version PostgreSQL hors `[18.7..18.x]`, état de migration partiel/incohérent, index `uq_transactions_reversal_of_id` absent/invalide/non-partiel, FK `user_id` ou FK espace `financial_accounts.personal_space_id` / `financial_accounts.business_space_id` / `transactions.business_space_id` absente/ambiguë/non validée/divergente ou conservant `CASCADE` en `POST_PHASE1`/`POST_PHASE2`, index cible divergent, `occurred_at IS NULL`, année UTC hors `[2000..9999]`, `space_type IS NULL`, collision `ACT`, transfert à 1 ou >2 jambes, rôle `ai_studio_app_user` trop privilégié, artefact `001_financial_constraints_and_rls.sql` présent).
+   - *Action* : corriger explicitement le prérequis ou analyser la divergence structurelle avant toute reprise ; ne jamais inventer de date `occurred_at`, ne jamais forcer une suppression de contrainte non identifiée, ne jamais contourner `ON DELETE RESTRICT` par une suppression forcée d'espace ni modifier silencieusement une référence historique.
 2. **`001_phase1_foundation.sql` échoue pendant l'exécution** :
-   - Le `BEGIN; ... COMMIT;` annule automatiquement toute la transaction (y compris la conversion `ON DELETE RESTRICT` des 4 FK `user_id`).
-   - *Action* : confirmer qu'aucun objet Phase 1 partiel n'existe (`\dt public.document_counters`, `\dt public.transfers`), analyser l'erreur exacte et ne pas réessayer sans correction.
+   - Le `BEGIN; ... COMMIT;` annule automatiquement toute la transaction (y compris la conversion `ON DELETE RESTRICT` des 4 FK `user_id` et des 3 FK espaces).
+   - *Action* : confirmer qu'aucun objet Phase 1 partiel n'existe (`\dt public.document_counters`, `\dt public.transfers`), analyser l'erreur exacte (ex. contrainte FK absente, ambiguë ou divergente bloquée à l'Étape 1.0 ou 4b) et ne pas réessayer sans correction.
 3. **`002_phase2_backfill_and_constraints.sql` échoue pendant l'exécution** :
-   - Le `BEGIN; ... COMMIT;` annule automatiquement la Phase 2 (la base reste exactement en état Phase 1).
-   - *Action* : maintenir le gel d'écriture ou restaurer la version backend compatible Phase 1 si nécessaire ; ne jamais supprimer manuellement les contraintes pour contourner un rejet de `Bloc C`, des précontrôles FK `user_id` ou de `fn_verify_transfer_two_legs()`.
+   - Le `BEGIN; ... COMMIT;` annule automatiquement la Phase 2 (la base reste exactement en état Phase 1 avec les 4 FK `user_id` et les 3 FK espaces toujours protégées en `ON DELETE RESTRICT`).
+   - *Action* : maintenir le gel d'écriture ou restaurer la version backend compatible Phase 1 si nécessaire ; ne jamais supprimer manuellement les contraintes pour contourner un rejet de `Bloc C`, des précontrôles FK `user_id`/espaces, de l'Étape 3 ou de `fn_verify_transfer_two_legs()`.
 4. **Erreurs applicatives `23502`, `23514`, `42501` ou `500` après bascule** :
-   - *Action* : rebasculer immédiatement vers la fenêtre de repli (Section 4).
+   - *Action* : rebasculer immédiatement vers la fenêtre de repli (Section 4). En particulier, un rejet `23503` lors d'une tentative de suppression d'un espace possédant des comptes ou écritures traduit le fonctionnement nominal de `ON DELETE RESTRICT` : **ne jamais forcer la suppression de l'espace ni lever `RESTRICT` pour supprimer l'historique**.
 
 ---
 
@@ -70,9 +70,9 @@ Interrompre immédiatement la procédure (ne pas forcer, ne pas contourner par S
 Si `001_phase1_foundation.sql` vient d'être commitée dans une fenêtre fermée sans aucune nouvelle transaction/activité créée depuis le commit, la restauration de référence reste le **snapshot / PITR `pre-a2-2b-1-phase1-...`**.
 
 Un démontage SQL manuel ne doit être envisagé **qu'en environnement de test / staging jetable** ; il impose dans cet ordre exact :
-1. Rétablir `public.activities.code` depuis `nkawari_internal.activities_code_archive.raw_code_before` (sans supprimer aucune donnée historique financière ; conserver les FK `ON DELETE RESTRICT` sur `user_id` sauf réalignement vers le snapshot préalable).
+1. Rétablir `public.activities.code` depuis `nkawari_internal.activities_code_archive.raw_code_before` (sans supprimer aucune donnée historique financière ni forcer de suppression d'espace ; conserver les FK `ON DELETE RESTRICT` sur `user_id` et sur `financial_accounts.personal_space_id`, `financial_accounts.business_space_id` et `transactions.business_space_id` sauf restauration intégrale du snapshot préalable).
 2. Supprimer les triggers, fonctions (`fn_create_transfer_atomic`, `fn_protect_transfers_direct_write`, `fn_protect_document_counters`, `fn_allocate_document_reference`), contraintes/index Phase 1, tables (`public.transfers`, `public.document_counters`, `nkawari_internal.activities_code_archive`), schéma `nkawari_internal` et colonnes de transition.
-3. En production, **préférer systématiquement la restauration par snapshot / PITR** pour éviter toute dérive manuelle.
+3. En production, **préférer systématiquement la restauration par snapshot / PITR** pour éviter toute dérive manuelle ; ne jamais désactiver `ON DELETE RESTRICT` ni supprimer manuellement des espaces liés à des comptes ou écritures historiques comme opération de nettoyage.
 
 ---
 

@@ -93,10 +93,10 @@ export const financialAccounts = pgTable(
     // Phase 1 A2.2b-1 : nullable de transition ; Phase 2 : NOT NULL (= personal_space_id | business_space_id)
     scopeId: integer('scope_id'),
     personalSpaceId: integer('personal_space_id').references(() => personalSpaces.id, {
-      onDelete: 'cascade',
+      onDelete: 'restrict',
     }),
     businessSpaceId: integer('business_space_id').references(() => businessSpaces.id, {
-      onDelete: 'cascade',
+      onDelete: 'restrict',
     }),
     activityId: integer('activity_id').references(() => activities.id, {
       onDelete: 'set null',
@@ -219,7 +219,7 @@ export const transactions = pgTable(
       onDelete: 'restrict',
     }),
     businessSpaceId: integer('business_space_id').references(() => businessSpaces.id, {
-      onDelete: 'cascade',
+      onDelete: 'restrict',
     }),
     activityId: integer('activity_id').references(() => activities.id, {
       onDelete: 'restrict',

@@ -22,11 +22,17 @@ BEGIN;
 -- =============================================================================
 DO $$
 DECLARE
-  v_pg_ver_num INTEGER;
-  v_tbl        TEXT;
-  v_fk_count   INTEGER;
-  v_fk_name    TEXT;
-  v_fk_deltype "char";
+  v_pg_ver_num   INTEGER;
+  v_tbl          TEXT;
+  v_col          TEXT;
+  v_parent       TEXT;
+  v_spec         TEXT[];
+  v_fk_count     INTEGER;
+  v_fk_name      TEXT;
+  v_fk_deltype   "char";
+  v_fk_validated BOOLEAN;
+  v_fk_conkey    TEXT[];
+  v_fk_confkey   TEXT[];
 BEGIN
   v_pg_ver_num := pg_catalog.current_setting('server_version_num')::INTEGER;
   IF v_pg_ver_num < 180007 OR v_pg_ver_num >= 190000 THEN
@@ -152,6 +158,78 @@ BEGIN
     IF v_fk_deltype <> 'r' THEN
       RAISE EXCEPTION 'Phase 2 préflight FK user_id : la contrainte % (%.user_id) conserve confdeltype=% au lieu de ON DELETE RESTRICT (r)',
         v_fk_name, v_tbl, v_fk_deltype;
+    END IF;
+  END LOOP;
+
+  -- Précontrôle bloquant : les 3 relations espaces doivent déjà être en ON DELETE RESTRICT dès la Phase 1
+  FOREACH v_spec SLICE 1 IN ARRAY ARRAY[
+    ARRAY['financial_accounts', 'personal_space_id', 'personal_spaces', 'fk_fa_personal_restrict'],
+    ARRAY['financial_accounts', 'business_space_id', 'business_spaces', 'fk_fa_business_restrict'],
+    ARRAY['transactions', 'business_space_id', 'business_spaces', 'fk_tx_business_restrict']
+  ] LOOP
+    v_tbl    := v_spec[1];
+    v_col    := v_spec[2];
+    v_parent := v_spec[3];
+
+    SELECT
+      COUNT(*)::INTEGER,
+      MIN(con.conname),
+      MIN(con.confdeltype::TEXT)::char,
+      BOOL_AND(con.convalidated),
+      (ARRAY_AGG(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      ))[1],
+      (ARRAY_AGG(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      ))[1]
+    INTO v_fk_count, v_fk_name, v_fk_deltype, v_fk_validated, v_fk_conkey, v_fk_confkey
+    FROM pg_catalog.pg_constraint con
+    JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relname = v_tbl
+      AND con.contype = 'f'
+      AND con.confrelid = ('public.' || v_parent)::regclass
+      AND v_col = ANY(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      );
+
+    IF v_fk_count <> 1 THEN
+      RAISE EXCEPTION 'Phase 2 préflight FK espace : %.% -> % doit avoir exactement 1 contrainte identifiable (trouvé: %)',
+        v_tbl, v_col, v_parent, v_fk_count;
+    END IF;
+    IF NOT v_fk_validated THEN
+      RAISE EXCEPTION 'Phase 2 préflight FK espace : la contrainte % (%.%) n''est pas validée',
+        v_fk_name, v_tbl, v_col;
+    END IF;
+    IF v_fk_deltype <> 'r' THEN
+      RAISE EXCEPTION 'Phase 2 préflight FK espace : la contrainte % (%.%) conserve confdeltype=% au lieu de ON DELETE RESTRICT (r) — Phase 1 Lot 0.2 requise',
+        v_fk_name, v_tbl, v_col, v_fk_deltype;
+    END IF;
+    IF NOT (
+      (v_fk_conkey = ARRAY[v_col]::TEXT[] AND v_fk_confkey = ARRAY['id']::TEXT[]
+       AND v_fk_name IN (v_tbl || '_' || v_col || '_' || v_parent || '_id_fk', v_tbl || '_' || v_col || '_fkey'))
+      OR
+      (v_fk_conkey = ARRAY[v_col, 'user_id']::TEXT[] AND v_fk_confkey = ARRAY['id', 'user_id']::TEXT[]
+       AND v_fk_name = v_spec[4])
+    ) THEN
+      RAISE EXCEPTION 'Phase 2 préflight FK espace : structure ou nom de contrainte inattendu sur %.% (% ; conkey=%, confkey=%)',
+        v_tbl, v_col, v_fk_name, v_fk_conkey, v_fk_confkey;
     END IF;
   END LOOP;
 END $$;
@@ -854,13 +932,103 @@ END $$;
 -- =============================================================================
 -- 3. CLÉS ÉTRANGÈRES COMPOSITES & PROTECTION ON DELETE RESTRICT
 -- =============================================================================
-ALTER TABLE public.financial_accounts
-  DROP CONSTRAINT IF EXISTS financial_accounts_personal_space_id_personal_spaces_id_fk,
-  DROP CONSTRAINT IF EXISTS financial_accounts_business_space_id_business_spaces_id_fk,
-  ADD CONSTRAINT fk_fa_personal_restrict FOREIGN KEY (personal_space_id, user_id)
-    REFERENCES public.personal_spaces(id, user_id) ON DELETE RESTRICT,
-  ADD CONSTRAINT fk_fa_business_restrict FOREIGN KEY (business_space_id, user_id)
-    REFERENCES public.business_spaces(id, user_id) ON DELETE RESTRICT;
+-- 3a. Vérification structurelle et passage composite sans fenêtre non protégée
+--     des 3 relations espaces (évite tout remplacement inutile si déjà conforme)
+DO $$
+DECLARE
+  v_spec         TEXT[];
+  v_tbl          TEXT;
+  v_col          TEXT;
+  v_parent       TEXT;
+  v_p2_name      TEXT;
+  v_p1_canonical TEXT;
+  v_p1_alt       TEXT;
+  v_con_count    INTEGER;
+  v_con_name     TEXT;
+  v_deltype      "char";
+  v_convalidated BOOLEAN;
+  v_conkey       TEXT[];
+  v_confkey      TEXT[];
+BEGIN
+  FOREACH v_spec SLICE 1 IN ARRAY ARRAY[
+    ARRAY['transactions', 'business_space_id', 'business_spaces', 'fk_tx_business_restrict'],
+    ARRAY['financial_accounts', 'business_space_id', 'business_spaces', 'fk_fa_business_restrict'],
+    ARRAY['financial_accounts', 'personal_space_id', 'personal_spaces', 'fk_fa_personal_restrict']
+  ] LOOP
+    v_tbl          := v_spec[1];
+    v_col          := v_spec[2];
+    v_parent       := v_spec[3];
+    v_p2_name      := v_spec[4];
+    v_p1_canonical := v_tbl || '_' || v_col || '_' || v_parent || '_id_fk';
+    v_p1_alt       := v_tbl || '_' || v_col || '_fkey';
+
+    SELECT
+      COUNT(*)::INTEGER,
+      MIN(con.conname),
+      MIN(con.confdeltype::TEXT)::char,
+      BOOL_AND(con.convalidated),
+      (ARRAY_AGG(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      ))[1],
+      (ARRAY_AGG(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      ))[1]
+    INTO v_con_count, v_con_name, v_deltype, v_convalidated, v_conkey, v_confkey
+    FROM pg_catalog.pg_constraint con
+    JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relname = v_tbl
+      AND con.contype = 'f'
+      AND con.confrelid = ('public.' || v_parent)::regclass
+      AND v_col = ANY(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      );
+
+    IF v_con_count <> 1 THEN
+      RAISE EXCEPTION 'Phase 2 Étape 3 : contrainte FK absente ou ambiguë sur %.% -> % (trouvé: %)',
+        v_tbl, v_col, v_parent, v_con_count;
+    END IF;
+    IF v_deltype <> 'r' OR NOT v_convalidated THEN
+      RAISE EXCEPTION 'Phase 2 Étape 3 : la contrainte % (%.%) doit déjà être validée et ON DELETE RESTRICT (deltype=%, validated=%)',
+        v_con_name, v_tbl, v_col, v_deltype, v_convalidated;
+    END IF;
+
+    IF v_con_name = v_p2_name
+       AND v_conkey = ARRAY[v_col, 'user_id']::TEXT[]
+       AND v_confkey = ARRAY['id', 'user_id']::TEXT[] THEN
+      -- Déjà conforme en structure composite ON DELETE RESTRICT : aucun remplacement inutile
+      NULL;
+    ELSIF v_conkey = ARRAY[v_col]::TEXT[]
+          AND v_confkey = ARRAY['id']::TEXT[]
+          AND v_con_name IN (v_p1_canonical, v_p1_alt) THEN
+      -- Ajout de la contrainte composite ON DELETE RESTRICT AVANT suppression de la contrainte Phase 1 vérifiée
+      EXECUTE pg_catalog.format(
+        'ALTER TABLE public.%I ADD CONSTRAINT %I FOREIGN KEY (%I, user_id) REFERENCES public.%I(id, user_id) ON DELETE RESTRICT',
+        v_tbl, v_p2_name, v_col, v_parent
+      );
+      EXECUTE pg_catalog.format('ALTER TABLE public.%I DROP CONSTRAINT %I', v_tbl, v_con_name);
+    ELSE
+      RAISE EXCEPTION 'Phase 2 Étape 3 : identité structurelle non conforme sur % (%.% ; conkey=%, confkey=%)',
+        v_con_name, v_tbl, v_col, v_conkey, v_confkey;
+    END IF;
+  END LOOP;
+END $$;
 
 ALTER TABLE public.transfers
   ADD CONSTRAINT fk_transfers_user FOREIGN KEY (user_id)
@@ -875,21 +1043,25 @@ ALTER TABLE public.transfers
     REFERENCES public.financial_accounts(id, user_id) ON DELETE RESTRICT;
 
 ALTER TABLE public.transactions
-  DROP CONSTRAINT IF EXISTS transactions_business_space_id_business_spaces_id_fk,
   DROP CONSTRAINT IF EXISTS transactions_account_id_financial_accounts_id_fk,
   ADD CONSTRAINT fk_tx_personal_restrict FOREIGN KEY (personal_space_id, user_id)
     REFERENCES public.personal_spaces(id, user_id) ON DELETE RESTRICT,
-  ADD CONSTRAINT fk_tx_business_restrict FOREIGN KEY (business_space_id, user_id)
-    REFERENCES public.business_spaces(id, user_id) ON DELETE RESTRICT,
   ADD CONSTRAINT fk_tx_account_composite FOREIGN KEY (account_id, user_id, space_type, scope_id)
     REFERENCES public.financial_accounts(id, user_id, space_type, scope_id) ON DELETE RESTRICT,
   ADD CONSTRAINT fk_tx_transfer_composite FOREIGN KEY (transfer_id, transfer_group_id, user_id)
     REFERENCES public.transfers(id, transfer_group_id, user_id) ON DELETE RESTRICT;
 
--- Contrôle explicite qu'aucune FK résiduelle ON DELETE CASCADE ne subsiste sur ces relations
+-- Contrôle explicite qu'aucune FK résiduelle non-RESTRICT ne subsiste et que les 3 relations espaces sont présentes
 DO $$
 DECLARE
-  v_bad BIGINT;
+  v_bad          BIGINT;
+  v_spec         TEXT[];
+  v_con_count    INTEGER;
+  v_con_name     TEXT;
+  v_deltype      "char";
+  v_convalidated BOOLEAN;
+  v_conkey       TEXT[];
+  v_confkey      TEXT[];
 BEGIN
   SELECT COUNT(*) INTO v_bad
   FROM pg_catalog.pg_constraint con
@@ -909,6 +1081,61 @@ BEGIN
   IF v_bad > 0 THEN
     RAISE EXCEPTION 'Phase 2 : % clé(s) étrangère(s) non-RESTRICT résiduelle(s) détectée(s)', v_bad;
   END IF;
+
+  FOREACH v_spec SLICE 1 IN ARRAY ARRAY[
+    ARRAY['financial_accounts', 'personal_space_id', 'personal_spaces', 'fk_fa_personal_restrict'],
+    ARRAY['financial_accounts', 'business_space_id', 'business_spaces', 'fk_fa_business_restrict'],
+    ARRAY['transactions', 'business_space_id', 'business_spaces', 'fk_tx_business_restrict'],
+    ARRAY['transactions', 'personal_space_id', 'personal_spaces', 'fk_tx_personal_restrict']
+  ] LOOP
+    SELECT
+      COUNT(*)::INTEGER,
+      MIN(con.conname),
+      MIN(con.confdeltype::TEXT)::char,
+      BOOL_AND(con.convalidated),
+      (ARRAY_AGG(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      ))[1],
+      (ARRAY_AGG(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      ))[1]
+    INTO v_con_count, v_con_name, v_deltype, v_convalidated, v_conkey, v_confkey
+    FROM pg_catalog.pg_constraint con
+    JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relname = v_spec[1]
+      AND con.contype = 'f'
+      AND con.confrelid = ('public.' || v_spec[3])::regclass
+      AND v_spec[2] = ANY(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      );
+
+    IF v_con_count <> 1
+       OR v_con_name <> v_spec[4]
+       OR v_deltype <> 'r'
+       OR NOT v_convalidated
+       OR v_conkey IS DISTINCT FROM ARRAY[v_spec[2], 'user_id']::TEXT[]
+       OR v_confkey IS DISTINCT FROM ARRAY['id', 'user_id']::TEXT[] THEN
+      RAISE EXCEPTION 'Phase 2 Étape 3 assertion : contrainte finale %.% non conforme (count=%, name=%, deltype=%, validated=%)',
+        v_spec[1], v_spec[2], v_con_count, v_con_name, v_deltype, v_convalidated;
+    END IF;
+  END LOOP;
 END $$;
 
 -- =============================================================================
@@ -1354,7 +1581,14 @@ CREATE CONSTRAINT TRIGGER trg_transactions_verify_transfer_legs_del
 -- =============================================================================
 DO $$
 DECLARE
-  v_bad BIGINT;
+  v_bad          BIGINT;
+  v_spec         TEXT[];
+  v_con_count    INTEGER;
+  v_con_name     TEXT;
+  v_deltype      "char";
+  v_convalidated BOOLEAN;
+  v_conkey       TEXT[];
+  v_confkey      TEXT[];
 BEGIN
   SELECT COUNT(*) INTO v_bad
   FROM public.transactions
@@ -1369,6 +1603,80 @@ BEGIN
   IF v_bad > 0 THEN
     RAISE EXCEPTION 'Phase 2 post-contrôle : % compte(s) sans scope_id', v_bad;
   END IF;
+
+  SELECT COUNT(*) INTO v_bad
+  FROM pg_catalog.pg_constraint con
+  JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public'
+    AND con.contype = 'f'
+    AND con.confdeltype <> 'r'
+    AND (
+      (c.relname = 'personal_spaces' AND con.confrelid = 'public.users'::regclass)
+      OR (c.relname = 'business_spaces' AND con.confrelid = 'public.users'::regclass)
+      OR (c.relname = 'financial_accounts' AND con.confrelid IN ('public.users'::regclass, 'public.personal_spaces'::regclass, 'public.business_spaces'::regclass))
+      OR (c.relname = 'transactions' AND con.confrelid IN ('public.users'::regclass, 'public.personal_spaces'::regclass, 'public.business_spaces'::regclass, 'public.financial_accounts'::regclass, 'public.transfers'::regclass))
+      OR (c.relname = 'transfers')
+      OR (c.relname = 'document_counters')
+    );
+  IF v_bad > 0 THEN
+    RAISE EXCEPTION 'Phase 2 post-contrôle : % clé(s) étrangère(s) non-RESTRICT détectée(s)', v_bad;
+  END IF;
+
+  FOREACH v_spec SLICE 1 IN ARRAY ARRAY[
+    ARRAY['financial_accounts', 'personal_space_id', 'personal_spaces', 'fk_fa_personal_restrict'],
+    ARRAY['financial_accounts', 'business_space_id', 'business_spaces', 'fk_fa_business_restrict'],
+    ARRAY['transactions', 'business_space_id', 'business_spaces', 'fk_tx_business_restrict'],
+    ARRAY['transactions', 'personal_space_id', 'personal_spaces', 'fk_tx_personal_restrict']
+  ] LOOP
+    SELECT
+      COUNT(*)::INTEGER,
+      MIN(con.conname),
+      MIN(con.confdeltype::TEXT)::char,
+      BOOL_AND(con.convalidated),
+      (ARRAY_AGG(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      ))[1],
+      (ARRAY_AGG(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      ))[1]
+    INTO v_con_count, v_con_name, v_deltype, v_convalidated, v_conkey, v_confkey
+    FROM pg_catalog.pg_constraint con
+    JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relname = v_spec[1]
+      AND con.contype = 'f'
+      AND con.confrelid = ('public.' || v_spec[3])::regclass
+      AND v_spec[2] = ANY(
+        ARRAY(
+          SELECT a.attname::TEXT
+          FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+          ORDER BY k.ord
+        )
+      );
+
+    IF v_con_count <> 1
+       OR v_con_name <> v_spec[4]
+       OR v_deltype <> 'r'
+       OR NOT v_convalidated
+       OR v_conkey IS DISTINCT FROM ARRAY[v_spec[2], 'user_id']::TEXT[]
+       OR v_confkey IS DISTINCT FROM ARRAY['id', 'user_id']::TEXT[] THEN
+      RAISE EXCEPTION 'Phase 2 post-contrôle : protection FK finale %.% non conforme (count=%, name=%, deltype=%, validated=%)',
+        v_spec[1], v_spec[2], v_con_count, v_con_name, v_deltype, v_convalidated;
+    END IF;
+  END LOOP;
 END $$;
 
 ANALYZE public.personal_spaces, public.business_spaces, public.activities,
