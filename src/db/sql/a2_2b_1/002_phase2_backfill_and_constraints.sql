@@ -23,10 +23,15 @@ BEGIN;
 DO $$
 DECLARE
   v_pg_ver_num INTEGER;
+  v_tbl        TEXT;
+  v_fk_count   INTEGER;
+  v_fk_name    TEXT;
+  v_fk_deltype "char";
 BEGIN
   v_pg_ver_num := pg_catalog.current_setting('server_version_num')::INTEGER;
-  IF v_pg_ver_num < 180000 THEN
-    RAISE EXCEPTION 'Phase 2 : PostgreSQL >= 18 requis (détecté: %)', pg_catalog.version();
+  IF v_pg_ver_num < 180007 OR v_pg_ver_num >= 190000 THEN
+    RAISE EXCEPTION 'Phase 2 : PostgreSQL 18.7 minimum requis dans la branche 18.x (server_version_num attendu dans [180007..189999], détecté: %, server_version_num=%)',
+      pg_catalog.version(), v_pg_ver_num;
   END IF;
 
   IF CURRENT_USER <> 'ai_studio_admin' THEN
@@ -108,6 +113,47 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Phase 2 : contraintes strictes Phase 2 déjà présentes';
   END IF;
+
+  -- Précontrôle bloquant : aucune des 4 relations user_id -> users(id) ne doit conserver ON DELETE CASCADE
+  FOREACH v_tbl IN ARRAY ARRAY['personal_spaces', 'business_spaces', 'financial_accounts', 'transactions'] LOOP
+    SELECT
+      COUNT(*)::INTEGER,
+      MIN(con.conname),
+      MIN(con.confdeltype::TEXT)::char
+    INTO v_fk_count, v_fk_name, v_fk_deltype
+    FROM pg_catalog.pg_constraint con
+    JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relname = v_tbl
+      AND con.contype = 'f'
+      AND con.confrelid = 'public.users'::regclass
+      AND ARRAY(
+        SELECT a.attname::TEXT
+        FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+        ORDER BY k.ord
+      ) = ARRAY['user_id']::TEXT[]
+      AND ARRAY(
+        SELECT a.attname::TEXT
+        FROM pg_catalog.unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
+        ORDER BY k.ord
+      ) = ARRAY['id']::TEXT[];
+
+    IF v_fk_count <> 1 THEN
+      RAISE EXCEPTION 'Phase 2 préflight FK user_id : %.user_id -> users(id) doit avoir exactement 1 contrainte (trouvé: %)',
+        v_tbl, v_fk_count;
+    END IF;
+    IF v_fk_name <> v_tbl || '_user_id_users_id_fk' THEN
+      RAISE EXCEPTION 'Phase 2 préflight FK user_id : nom de contrainte inattendu (%) sur %.user_id',
+        v_fk_name, v_tbl;
+    END IF;
+    IF v_fk_deltype <> 'r' THEN
+      RAISE EXCEPTION 'Phase 2 préflight FK user_id : la contrainte % (%.user_id) conserve confdeltype=% au lieu de ON DELETE RESTRICT (r)',
+        v_fk_name, v_tbl, v_fk_deltype;
+    END IF;
+  END LOOP;
 END $$;
 
 -- =============================================================================
@@ -705,13 +751,105 @@ ALTER TABLE public.transactions
     (space_type = 'BUSINESS' AND business_space_id IS NOT NULL AND scope_id = business_space_id AND personal_space_id IS NULL)
   );
 
-DROP INDEX IF EXISTS public.uq_transactions_scope_reference_code;
-CREATE UNIQUE INDEX uq_transactions_scope_reference_code
-  ON public.transactions (user_id, space_type, scope_id, reference_code);
+DO $$
+DECLARE
+  v_idx_rec  RECORD;
+  v_idx_pred TEXT;
+BEGIN
+  -- 1. Index cible unifié uq_transactions_scope_reference_code (partiel WHERE reference_code IS NOT NULL)
+  SELECT
+    c_idx.oid, c_idx.relkind, c_tbl.relname AS table_name, am.amname AS am_name,
+    ix.indisunique, ix.indisvalid, ix.indisready, ix.indnatts, ix.indnkeyatts,
+    ix.indexprs IS NOT NULL AS has_exprs, ix.indpred IS NOT NULL AS has_pred,
+    pg_catalog.pg_get_expr(ix.indpred, ix.indrelid) AS raw_pred,
+    ARRAY(
+      SELECT a.attname::TEXT
+      FROM pg_catalog.unnest(ix.indkey::smallint[]) WITH ORDINALITY AS k(attnum, ord)
+      LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum AND NOT a.attisdropped
+      ORDER BY k.ord
+    ) AS col_names,
+    pg_catalog.pg_get_indexdef(c_idx.oid) AS index_def
+  INTO v_idx_rec
+  FROM pg_catalog.pg_class c_idx
+  JOIN pg_catalog.pg_namespace n ON n.oid = c_idx.relnamespace
+  LEFT JOIN pg_catalog.pg_index ix ON ix.indexrelid = c_idx.oid
+  LEFT JOIN pg_catalog.pg_class c_tbl ON c_tbl.oid = ix.indrelid
+  LEFT JOIN pg_catalog.pg_am am ON am.oid = c_idx.relam
+  WHERE n.nspname = 'public' AND c_idx.relname = 'uq_transactions_scope_reference_code';
 
-CREATE UNIQUE INDEX uq_transactions_transfer_group_direction
-  ON public.transactions (transfer_group_id, direction)
-  WHERE transfer_group_id IS NOT NULL;
+  IF NOT FOUND THEN
+    EXECUTE $sql$
+      CREATE UNIQUE INDEX uq_transactions_scope_reference_code
+        ON public.transactions (user_id, space_type, scope_id, reference_code)
+        WHERE reference_code IS NOT NULL
+    $sql$;
+  ELSE
+    IF v_idx_rec.relkind NOT IN ('i', 'I') THEN
+      RAISE EXCEPTION 'Phase 2 : public.uq_transactions_scope_reference_code existe mais n''est pas un index';
+    END IF;
+    v_idx_pred := CASE WHEN v_idx_rec.has_pred THEN pg_catalog.btrim(pg_catalog.regexp_replace(v_idx_rec.raw_pred, '\s+', ' ', 'g'), '() ') ELSE NULL END;
+    IF v_idx_rec.table_name IS DISTINCT FROM 'transactions'
+       OR v_idx_rec.am_name IS DISTINCT FROM 'btree'
+       OR v_idx_rec.indisunique IS DISTINCT FROM TRUE
+       OR v_idx_rec.indisvalid IS DISTINCT FROM TRUE
+       OR v_idx_rec.indisready IS DISTINCT FROM TRUE
+       OR v_idx_rec.indnatts IS DISTINCT FROM 4
+       OR v_idx_rec.indnkeyatts IS DISTINCT FROM 4
+       OR v_idx_rec.has_exprs IS DISTINCT FROM FALSE
+       OR v_idx_rec.col_names IS DISTINCT FROM ARRAY['user_id', 'space_type', 'scope_id', 'reference_code']::TEXT[]
+       OR v_idx_pred IS DISTINCT FROM 'reference_code IS NOT NULL' THEN
+      RAISE EXCEPTION 'Phase 2 : définition divergente de public.uq_transactions_scope_reference_code (attendu UNIQUE partiel WHERE reference_code IS NOT NULL ; actuel: %)',
+        COALESCE(v_idx_rec.index_def, '<inconnu>');
+    END IF;
+  END IF;
+
+  -- 2. Index uq_transactions_transfer_group_direction (vérification structurelle avant création)
+  SELECT
+    c_idx.oid, c_idx.relkind, c_tbl.relname AS table_name, am.amname AS am_name,
+    ix.indisunique, ix.indisvalid, ix.indisready, ix.indnatts, ix.indnkeyatts,
+    ix.indexprs IS NOT NULL AS has_exprs, ix.indpred IS NOT NULL AS has_pred,
+    pg_catalog.pg_get_expr(ix.indpred, ix.indrelid) AS raw_pred,
+    ARRAY(
+      SELECT a.attname::TEXT
+      FROM pg_catalog.unnest(ix.indkey::smallint[]) WITH ORDINALITY AS k(attnum, ord)
+      LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum AND NOT a.attisdropped
+      ORDER BY k.ord
+    ) AS col_names,
+    pg_catalog.pg_get_indexdef(c_idx.oid) AS index_def
+  INTO v_idx_rec
+  FROM pg_catalog.pg_class c_idx
+  JOIN pg_catalog.pg_namespace n ON n.oid = c_idx.relnamespace
+  LEFT JOIN pg_catalog.pg_index ix ON ix.indexrelid = c_idx.oid
+  LEFT JOIN pg_catalog.pg_class c_tbl ON c_tbl.oid = ix.indrelid
+  LEFT JOIN pg_catalog.pg_am am ON am.oid = c_idx.relam
+  WHERE n.nspname = 'public' AND c_idx.relname = 'uq_transactions_transfer_group_direction';
+
+  IF NOT FOUND THEN
+    EXECUTE $sql$
+      CREATE UNIQUE INDEX uq_transactions_transfer_group_direction
+        ON public.transactions (transfer_group_id, direction)
+        WHERE transfer_group_id IS NOT NULL
+    $sql$;
+  ELSE
+    IF v_idx_rec.relkind NOT IN ('i', 'I') THEN
+      RAISE EXCEPTION 'Phase 2 : public.uq_transactions_transfer_group_direction existe mais n''est pas un index';
+    END IF;
+    v_idx_pred := CASE WHEN v_idx_rec.has_pred THEN pg_catalog.btrim(pg_catalog.regexp_replace(v_idx_rec.raw_pred, '\s+', ' ', 'g'), '() ') ELSE NULL END;
+    IF v_idx_rec.table_name IS DISTINCT FROM 'transactions'
+       OR v_idx_rec.am_name IS DISTINCT FROM 'btree'
+       OR v_idx_rec.indisunique IS DISTINCT FROM TRUE
+       OR v_idx_rec.indisvalid IS DISTINCT FROM TRUE
+       OR v_idx_rec.indisready IS DISTINCT FROM TRUE
+       OR v_idx_rec.indnatts IS DISTINCT FROM 2
+       OR v_idx_rec.indnkeyatts IS DISTINCT FROM 2
+       OR v_idx_rec.has_exprs IS DISTINCT FROM FALSE
+       OR v_idx_rec.col_names IS DISTINCT FROM ARRAY['transfer_group_id', 'direction']::TEXT[]
+       OR v_idx_pred IS DISTINCT FROM 'transfer_group_id IS NOT NULL' THEN
+      RAISE EXCEPTION 'Phase 2 : définition divergente de public.uq_transactions_transfer_group_direction (attendu UNIQUE partiel WHERE transfer_group_id IS NOT NULL ; actuel: %)',
+        COALESCE(v_idx_rec.index_def, '<inconnu>');
+    END IF;
+  END IF;
+END $$;
 
 -- =============================================================================
 -- 3. CLÉS ÉTRANGÈRES COMPOSITES & PROTECTION ON DELETE RESTRICT
@@ -748,7 +886,7 @@ ALTER TABLE public.transactions
   ADD CONSTRAINT fk_tx_transfer_composite FOREIGN KEY (transfer_id, transfer_group_id, user_id)
     REFERENCES public.transfers(id, transfer_group_id, user_id) ON DELETE RESTRICT;
 
--- Contrôle explicite qu'aucune FK résiduelle ON DELETE CASCADE ne subsiste sur ces colonnes
+-- Contrôle explicite qu'aucune FK résiduelle ON DELETE CASCADE ne subsiste sur ces relations
 DO $$
 DECLARE
   v_bad BIGINT;
@@ -761,8 +899,10 @@ BEGIN
     AND con.contype = 'f'
     AND con.confdeltype <> 'r'
     AND (
-      (c.relname = 'financial_accounts' AND con.confrelid IN ('public.personal_spaces'::regclass, 'public.business_spaces'::regclass))
-      OR (c.relname = 'transactions' AND con.confrelid IN ('public.personal_spaces'::regclass, 'public.business_spaces'::regclass, 'public.financial_accounts'::regclass, 'public.transfers'::regclass))
+      (c.relname = 'personal_spaces' AND con.confrelid = 'public.users'::regclass)
+      OR (c.relname = 'business_spaces' AND con.confrelid = 'public.users'::regclass)
+      OR (c.relname = 'financial_accounts' AND con.confrelid IN ('public.users'::regclass, 'public.personal_spaces'::regclass, 'public.business_spaces'::regclass))
+      OR (c.relname = 'transactions' AND con.confrelid IN ('public.users'::regclass, 'public.personal_spaces'::regclass, 'public.business_spaces'::regclass, 'public.financial_accounts'::regclass, 'public.transfers'::regclass))
       OR (c.relname = 'transfers')
       OR (c.relname = 'document_counters')
     );
@@ -1066,7 +1206,10 @@ BEGIN
                           OR tx.currency IS DISTINCT FROM v_tr.currency
                           OR tx.occurred_at IS NULL
                           OR tx.occurred_at IS DISTINCT FROM v_tr.occurred_at
-                          OR tx.account_id IS NULL)::INTEGER AS bad_vals
+                          OR tx.account_id IS NULL)::INTEGER AS bad_vals,
+      COUNT(*) FILTER (WHERE tx.status IS NULL
+                          OR tx.status IS DISTINCT FROM 'VALIDATED'
+                          OR tx.reversal_of_id IS NOT NULL)::INTEGER AS bad_status
     INTO v_legs
     FROM public.transactions tx
     WHERE tx.transfer_group_id = v_gid;
@@ -1077,15 +1220,25 @@ BEGIN
        OR v_legs.debit_src <> 1
        OR v_legs.credit_dst <> 1
        OR v_legs.bad_link > 0
-       OR v_legs.bad_vals > 0 THEN
-      RAISE EXCEPTION 'Intégrité transfert % (%) rompue (legs=%, debits=%, credits=%, bad_link=%, bad_vals=%)',
+       OR v_legs.bad_vals > 0
+       OR v_legs.bad_status > 0 THEN
+      RAISE EXCEPTION 'Intégrité transfert % (%) rompue (legs=%, debits=%, credits=%, bad_link=%, bad_vals=%, bad_status=%)',
         v_tr.id, v_gid, v_legs.total_legs, v_legs.total_debits, v_legs.total_credits,
-        v_legs.bad_link, v_legs.bad_vals
+        v_legs.bad_link, v_legs.bad_vals, v_legs.bad_status
         USING ERRCODE = '23514';
     END IF;
 
     SELECT * INTO v_debit_leg  FROM public.transactions WHERE transfer_group_id = v_gid AND direction = 'DEBIT';
     SELECT * INTO v_credit_leg FROM public.transactions WHERE transfer_group_id = v_gid AND direction = 'CREDIT';
+
+    IF v_debit_leg.status IS DISTINCT FROM 'VALIDATED'
+       OR v_credit_leg.status IS DISTINCT FROM 'VALIDATED'
+       OR v_debit_leg.reversal_of_id IS NOT NULL
+       OR v_credit_leg.reversal_of_id IS NOT NULL THEN
+      RAISE EXCEPTION 'Transfert % : les deux jambes DEBIT/CREDIT doivent être VALIDATED avec reversal_of_id IS NULL',
+        v_tr.id
+        USING ERRCODE = '23514';
+    END IF;
 
     IF v_debit_leg.account_id IS DISTINCT FROM v_tr.source_account_id
        OR v_credit_leg.account_id IS DISTINCT FROM v_tr.target_account_id

@@ -29,13 +29,19 @@ DECLARE
   v_invalid_occ_year BIGINT;
   v_max_seq          BIGINT;
   v_has_ref_col      BOOLEAN;
+  v_fk_count         INTEGER;
+  v_fk_name          TEXT;
+  v_fk_deltype       "char";
+  v_tbl              TEXT;
+  v_idx_rec          RECORD;
+  v_idx_pred         TEXT;
   v_sql              TEXT;
 BEGIN
-  -- 1.0 Version PostgreSQL, rôle exécuteur, sécurité et état initial propre
+  -- 1.0 Version PostgreSQL 18.7+ (branche 18.x uniquement), rôle exécuteur, sécurité et état initial propre
   v_pg_ver_num := pg_catalog.current_setting('server_version_num')::INTEGER;
-  IF v_pg_ver_num < 180000 THEN
-    RAISE EXCEPTION 'Précontrôle 1.0 : PostgreSQL >= 18 requis (détecté: %)',
-      pg_catalog.version();
+  IF v_pg_ver_num < 180007 OR v_pg_ver_num >= 190000 THEN
+    RAISE EXCEPTION 'Précontrôle 1.0 : PostgreSQL 18.7 minimum requis dans la branche 18.x (server_version_num attendu dans [180007..189999], détecté: %, server_version_num=%)',
+      pg_catalog.version(), v_pg_ver_num;
   END IF;
 
   IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'ai_studio_admin') THEN
@@ -123,6 +129,86 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Précontrôle 1.0 : type de colonne de transition incompatible détecté';
   END IF;
+
+  -- Vérification structurelle bloquante de l'index uq_transactions_reversal_of_id
+  SELECT
+    c_idx.oid, c_idx.relkind, c_tbl.relname AS table_name, am.amname AS am_name,
+    ix.indisunique, ix.indisvalid, ix.indisready, ix.indnatts, ix.indnkeyatts,
+    ix.indexprs IS NOT NULL AS has_exprs, ix.indpred IS NOT NULL AS has_pred,
+    pg_catalog.pg_get_expr(ix.indpred, ix.indrelid) AS raw_pred,
+    ARRAY(
+      SELECT a.attname::TEXT
+      FROM pg_catalog.unnest(ix.indkey::smallint[]) WITH ORDINALITY AS k(attnum, ord)
+      LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum AND NOT a.attisdropped
+      ORDER BY k.ord
+    ) AS col_names,
+    pg_catalog.pg_get_indexdef(c_idx.oid) AS index_def
+  INTO v_idx_rec
+  FROM pg_catalog.pg_class c_idx
+  JOIN pg_catalog.pg_namespace n ON n.oid = c_idx.relnamespace
+  LEFT JOIN pg_catalog.pg_index ix ON ix.indexrelid = c_idx.oid
+  LEFT JOIN pg_catalog.pg_class c_tbl ON c_tbl.oid = ix.indrelid
+  LEFT JOIN pg_catalog.pg_am am ON am.oid = c_idx.relam
+  WHERE n.nspname = 'public' AND c_idx.relname = 'uq_transactions_reversal_of_id';
+
+  IF NOT FOUND OR v_idx_rec.relkind NOT IN ('i', 'I') THEN
+    RAISE EXCEPTION 'Précontrôle 1.0 : index requis public.uq_transactions_reversal_of_id absent ou invalide';
+  END IF;
+  v_idx_pred := CASE WHEN v_idx_rec.has_pred THEN pg_catalog.btrim(pg_catalog.regexp_replace(v_idx_rec.raw_pred, '\s+', ' ', 'g'), '() ') ELSE NULL END;
+  IF v_idx_rec.table_name IS DISTINCT FROM 'transactions'
+     OR v_idx_rec.am_name IS DISTINCT FROM 'btree'
+     OR v_idx_rec.indisunique IS DISTINCT FROM TRUE
+     OR v_idx_rec.indisvalid IS DISTINCT FROM TRUE
+     OR v_idx_rec.indisready IS DISTINCT FROM TRUE
+     OR v_idx_rec.indnatts IS DISTINCT FROM 1
+     OR v_idx_rec.indnkeyatts IS DISTINCT FROM 1
+     OR v_idx_rec.has_exprs IS DISTINCT FROM FALSE
+     OR v_idx_rec.col_names IS DISTINCT FROM ARRAY['reversal_of_id']::TEXT[]
+     OR v_idx_pred IS DISTINCT FROM 'reversal_of_id IS NOT NULL' THEN
+    RAISE EXCEPTION 'Précontrôle 1.0 : structure invalide pour public.uq_transactions_reversal_of_id (actuel: %)',
+      COALESCE(v_idx_rec.index_def, '<inconnu>');
+  END IF;
+
+  -- Pré-vérification d'identité certaine des 4 clés étrangères user_id -> public.users(id)
+  FOREACH v_tbl IN ARRAY ARRAY['personal_spaces', 'business_spaces', 'financial_accounts', 'transactions'] LOOP
+    SELECT
+      COUNT(*)::INTEGER,
+      MIN(con.conname),
+      MIN(con.confdeltype::TEXT)::char
+    INTO v_fk_count, v_fk_name, v_fk_deltype
+    FROM pg_catalog.pg_constraint con
+    JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relname = v_tbl
+      AND con.contype = 'f'
+      AND con.confrelid = 'public.users'::regclass
+      AND ARRAY(
+        SELECT a.attname::TEXT
+        FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+        ORDER BY k.ord
+      ) = ARRAY['user_id']::TEXT[]
+      AND ARRAY(
+        SELECT a.attname::TEXT
+        FROM pg_catalog.unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
+        ORDER BY k.ord
+      ) = ARRAY['id']::TEXT[];
+
+    IF v_fk_count <> 1 THEN
+      RAISE EXCEPTION 'Précontrôle FK user_id 1.0 : %.user_id -> users(id) doit avoir exactement 1 contrainte identifiable (trouvé: %)',
+        v_tbl, v_fk_count;
+    END IF;
+    IF v_fk_name NOT IN (v_tbl || '_user_id_users_id_fk', v_tbl || '_user_id_fkey') THEN
+      RAISE EXCEPTION 'Précontrôle FK user_id 1.0 : contrainte non reconnue sur %.user_id (%) — blocage de sécurité',
+        v_tbl, v_fk_name;
+    END IF;
+    IF v_fk_deltype NOT IN ('c', 'r') THEN
+      RAISE EXCEPTION 'Précontrôle FK user_id 1.0 : confdeltype inattendu (%) sur %',
+        v_fk_deltype, v_fk_name;
+    END IF;
+  END LOOP;
 
   -- Détection dynamique de transactions.reference_code (Correctif PG 18.7 #2)
   SELECT EXISTS (
@@ -503,6 +589,74 @@ ALTER TABLE public.financial_accounts
 
 ALTER TABLE public.transactions
   ADD CONSTRAINT uq_transactions_id_user UNIQUE (id, user_id);
+
+-- =============================================================================
+-- 4b. REMPLACEMENT VÉRIFIÉ DES 4 CLÉS ÉTRANGÈRES user_id (CASCADE -> RESTRICT)
+-- =============================================================================
+DO $$
+DECLARE
+  v_tbl       TEXT;
+  v_canonical TEXT;
+  v_con_count INTEGER;
+  v_con_name  TEXT;
+  v_deltype   "char";
+BEGIN
+  FOREACH v_tbl IN ARRAY ARRAY['personal_spaces', 'business_spaces', 'financial_accounts', 'transactions'] LOOP
+    v_canonical := v_tbl || '_user_id_users_id_fk';
+
+    SELECT
+      COUNT(*)::INTEGER,
+      MIN(con.conname),
+      MIN(con.confdeltype::TEXT)::char
+    INTO v_con_count, v_con_name, v_deltype
+    FROM pg_catalog.pg_constraint con
+    JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relname = v_tbl
+      AND con.contype = 'f'
+      AND con.confrelid = 'public.users'::regclass
+      AND ARRAY(
+        SELECT a.attname::TEXT
+        FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+        ORDER BY k.ord
+      ) = ARRAY['user_id']::TEXT[]
+      AND ARRAY(
+        SELECT a.attname::TEXT
+        FROM pg_catalog.unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
+        ORDER BY k.ord
+      ) = ARRAY['id']::TEXT[];
+
+    IF v_con_count <> 1 OR v_con_name NOT IN (v_canonical, v_tbl || '_user_id_fkey') THEN
+      RAISE EXCEPTION 'Étape 4b : identité incertaine sur FK %.user_id -> users(id) (count=%, name=%)',
+        v_tbl, v_con_count, v_con_name;
+    END IF;
+
+    IF v_deltype <> 'r' OR v_con_name <> v_canonical THEN
+      EXECUTE pg_catalog.format('ALTER TABLE public.%I DROP CONSTRAINT %I', v_tbl, v_con_name);
+      EXECUTE pg_catalog.format(
+        'ALTER TABLE public.%I ADD CONSTRAINT %I FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE RESTRICT',
+        v_tbl, v_canonical
+      );
+    END IF;
+  END LOOP;
+
+  IF EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_constraint con
+    JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relname IN ('personal_spaces', 'business_spaces', 'financial_accounts', 'transactions')
+      AND con.contype = 'f'
+      AND con.confrelid = 'public.users'::regclass
+      AND con.confdeltype <> 'r'
+  ) THEN
+    RAISE EXCEPTION 'Étape 4b : une contrainte user_id -> users(id) conserve un comportement non-RESTRICT';
+  END IF;
+END $$;
 
 -- =============================================================================
 -- 5. CRÉATION DES TABLES (document_counters, transfers, archive ACT privée)
@@ -889,8 +1043,51 @@ ALTER TABLE public.activities
     AND code !~ '^ACT-[0-9]$'
   );
 
-CREATE UNIQUE INDEX uq_activities_business_space_code_norm
-  ON public.activities (business_space_id, pg_catalog.upper(pg_catalog.btrim(code)));
+DO $$
+DECLARE
+  v_idx_rec  RECORD;
+  v_key1     TEXT;
+  v_key2     TEXT;
+BEGIN
+  SELECT
+    c_idx.oid, c_idx.relkind, c_tbl.relname AS table_name, am.amname AS am_name,
+    ix.indisunique, ix.indisvalid, ix.indisready, ix.indnatts, ix.indnkeyatts,
+    ix.indpred IS NOT NULL AS has_pred,
+    pg_catalog.pg_get_indexdef(c_idx.oid) AS index_def
+  INTO v_idx_rec
+  FROM pg_catalog.pg_class c_idx
+  JOIN pg_catalog.pg_namespace n ON n.oid = c_idx.relnamespace
+  LEFT JOIN pg_catalog.pg_index ix ON ix.indexrelid = c_idx.oid
+  LEFT JOIN pg_catalog.pg_class c_tbl ON c_tbl.oid = ix.indrelid
+  LEFT JOIN pg_catalog.pg_am am ON am.oid = c_idx.relam
+  WHERE n.nspname = 'public' AND c_idx.relname = 'uq_activities_business_space_code_norm';
+
+  IF NOT FOUND THEN
+    EXECUTE $sql$
+      CREATE UNIQUE INDEX uq_activities_business_space_code_norm
+        ON public.activities (business_space_id, pg_catalog.upper(pg_catalog.btrim(code)))
+    $sql$;
+  ELSE
+    IF v_idx_rec.relkind NOT IN ('i', 'I') THEN
+      RAISE EXCEPTION 'Étape 7 : public.uq_activities_business_space_code_norm existe mais n''est pas un index';
+    END IF;
+    v_key1 := pg_catalog.regexp_replace(pg_catalog.pg_get_indexdef(v_idx_rec.oid, 1, true), '\s+', '', 'g');
+    v_key2 := pg_catalog.regexp_replace(pg_catalog.pg_get_indexdef(v_idx_rec.oid, 2, true), '\s+', '', 'g');
+    IF v_idx_rec.table_name IS DISTINCT FROM 'activities'
+       OR v_idx_rec.am_name IS DISTINCT FROM 'btree'
+       OR v_idx_rec.indisunique IS DISTINCT FROM TRUE
+       OR v_idx_rec.indisvalid IS DISTINCT FROM TRUE
+       OR v_idx_rec.indisready IS DISTINCT FROM TRUE
+       OR v_idx_rec.indnatts IS DISTINCT FROM 2
+       OR v_idx_rec.indnkeyatts IS DISTINCT FROM 2
+       OR v_idx_rec.has_pred IS DISTINCT FROM FALSE
+       OR v_key1 IS DISTINCT FROM 'business_space_id'
+       OR v_key2 NOT IN ('upper(btrim(code))', '(upper(btrim(code)))', 'pg_catalog.upper(pg_catalog.btrim(code))', '(pg_catalog.upper(pg_catalog.btrim(code)))') THEN
+      RAISE EXCEPTION 'Étape 7 : index préexistant public.uq_activities_business_space_code_norm incompatible (actuel: %)',
+        COALESCE(v_idx_rec.index_def, '<inconnu>');
+    END IF;
+  END IF;
+END $$;
 
 ALTER TABLE public.transactions
   ADD CONSTRAINT chk_transactions_reference_format_nullable CHECK (
@@ -908,9 +1105,57 @@ ALTER TABLE public.transactions
     )
   );
 
-CREATE UNIQUE INDEX uq_transactions_scope_reference_code
-  ON public.transactions (user_id, space_type, scope_id, reference_code)
-  WHERE reference_code IS NOT NULL;
+DO $$
+DECLARE
+  v_idx_rec  RECORD;
+  v_idx_pred TEXT;
+BEGIN
+  SELECT
+    c_idx.oid, c_idx.relkind, c_tbl.relname AS table_name, am.amname AS am_name,
+    ix.indisunique, ix.indisvalid, ix.indisready, ix.indnatts, ix.indnkeyatts,
+    ix.indexprs IS NOT NULL AS has_exprs, ix.indpred IS NOT NULL AS has_pred,
+    pg_catalog.pg_get_expr(ix.indpred, ix.indrelid) AS raw_pred,
+    ARRAY(
+      SELECT a.attname::TEXT
+      FROM pg_catalog.unnest(ix.indkey::smallint[]) WITH ORDINALITY AS k(attnum, ord)
+      LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum AND NOT a.attisdropped
+      ORDER BY k.ord
+    ) AS col_names,
+    pg_catalog.pg_get_indexdef(c_idx.oid) AS index_def
+  INTO v_idx_rec
+  FROM pg_catalog.pg_class c_idx
+  JOIN pg_catalog.pg_namespace n ON n.oid = c_idx.relnamespace
+  LEFT JOIN pg_catalog.pg_index ix ON ix.indexrelid = c_idx.oid
+  LEFT JOIN pg_catalog.pg_class c_tbl ON c_tbl.oid = ix.indrelid
+  LEFT JOIN pg_catalog.pg_am am ON am.oid = c_idx.relam
+  WHERE n.nspname = 'public' AND c_idx.relname = 'uq_transactions_scope_reference_code';
+
+  IF NOT FOUND THEN
+    EXECUTE $sql$
+      CREATE UNIQUE INDEX uq_transactions_scope_reference_code
+        ON public.transactions (user_id, space_type, scope_id, reference_code)
+        WHERE reference_code IS NOT NULL
+    $sql$;
+  ELSE
+    IF v_idx_rec.relkind NOT IN ('i', 'I') THEN
+      RAISE EXCEPTION 'Étape 7 : public.uq_transactions_scope_reference_code existe mais n''est pas un index';
+    END IF;
+    v_idx_pred := CASE WHEN v_idx_rec.has_pred THEN pg_catalog.btrim(pg_catalog.regexp_replace(v_idx_rec.raw_pred, '\s+', ' ', 'g'), '() ') ELSE NULL END;
+    IF v_idx_rec.table_name IS DISTINCT FROM 'transactions'
+       OR v_idx_rec.am_name IS DISTINCT FROM 'btree'
+       OR v_idx_rec.indisunique IS DISTINCT FROM TRUE
+       OR v_idx_rec.indisvalid IS DISTINCT FROM TRUE
+       OR v_idx_rec.indisready IS DISTINCT FROM TRUE
+       OR v_idx_rec.indnatts IS DISTINCT FROM 4
+       OR v_idx_rec.indnkeyatts IS DISTINCT FROM 4
+       OR v_idx_rec.has_exprs IS DISTINCT FROM FALSE
+       OR v_idx_rec.col_names IS DISTINCT FROM ARRAY['user_id', 'space_type', 'scope_id', 'reference_code']::TEXT[]
+       OR v_idx_pred IS DISTINCT FROM 'reference_code IS NOT NULL' THEN
+      RAISE EXCEPTION 'Étape 7 : index préexistant public.uq_transactions_scope_reference_code incompatible (attendu UNIQUE partiel WHERE reference_code IS NOT NULL ; actuel: %)',
+        COALESCE(v_idx_rec.index_def, '<inconnu>');
+    END IF;
+  END IF;
+END $$;
 
 -- =============================================================================
 -- 8. ALLOCATEUR ATOMIQUE, RPC TRANSFERT ATOMIQUE & PROTECTIONS

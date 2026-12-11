@@ -29,7 +29,7 @@ export const personalSpaces = pgTable(
   {
     id: serial('id').primaryKey(),
     userId: integer('user_id')
-      .references(() => users.id, { onDelete: 'cascade' })
+      .references(() => users.id, { onDelete: 'restrict' })
       .notNull()
       .unique(),
     label: text('label').notNull().default('Mon Espace Personnel'),
@@ -45,7 +45,7 @@ export const businessSpaces = pgTable(
   {
     id: serial('id').primaryKey(),
     userId: integer('user_id')
-      .references(() => users.id, { onDelete: 'cascade' })
+      .references(() => users.id, { onDelete: 'restrict' })
       .notNull(),
     name: text('name').notNull(),
     legalForm: text('legal_form').notNull().default('SARL'),
@@ -87,7 +87,7 @@ export const financialAccounts = pgTable(
   {
     id: serial('id').primaryKey(),
     userId: integer('user_id')
-      .references(() => users.id, { onDelete: 'cascade' })
+      .references(() => users.id, { onDelete: 'restrict' })
       .notNull(),
     spaceType: text('space_type').notNull(), // 'PERSONAL' | 'BUSINESS'
     // Phase 1 A2.2b-1 : nullable de transition ; Phase 2 : NOT NULL (= personal_space_id | business_space_id)
@@ -206,7 +206,7 @@ export const transactions = pgTable(
   {
     id: serial('id').primaryKey(),
     userId: integer('user_id')
-      .references(() => users.id, { onDelete: 'cascade' })
+      .references(() => users.id, { onDelete: 'restrict' })
       .notNull(),
     accountId: integer('account_id')
       .references(() => financialAccounts.id, { onDelete: 'restrict' })
@@ -248,12 +248,14 @@ export const transactions = pgTable(
     uniqueIndex('uq_transactions_reversal_of_id')
       .on(table.reversalOfId)
       .where(sql`${table.reversalOfId} IS NOT NULL`),
-    uniqueIndex('uq_transactions_scope_reference_code').on(
-      table.userId,
-      table.spaceType,
-      table.scopeId,
-      table.referenceCode
-    ),
+    uniqueIndex('uq_transactions_scope_reference_code')
+      .on(
+        table.userId,
+        table.spaceType,
+        table.scopeId,
+        table.referenceCode
+      )
+      .where(sql`${table.referenceCode} IS NOT NULL`),
     uniqueIndex('uq_transactions_transfer_group_direction')
       .on(table.transferGroupId, table.direction)
       .where(sql`${table.transferGroupId} IS NOT NULL`),

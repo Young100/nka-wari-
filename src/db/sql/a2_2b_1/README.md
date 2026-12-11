@@ -11,11 +11,11 @@ Ce répertoire contient les scripts SQL officiels, autonomes et versionnés du l
 
 | Ordre | Fichier | Rôle exact | Exécution / État |
 | :---: | :--- | :--- | :--- |
-| **0** | `000_preflight_readonly.sql` | Précontrôles exclusivement en lecture seule (`BEGIN READ ONLY; ... ROLLBACK;`). Vérifie version PG >= 18, rôles, absence d'artefacts obsolètes, NULL structurels, `occurred_at` fini/UTC `[2000..9999]`, codes `ACT`, transferts bilatéraux et capacités `<= 999999`. Compatible base pré-Phase 1 et post-Phase 1. | Exécutable à tout moment sans modifier la base. |
-| **1** | `001_phase1_foundation.sql` | **Phase 1** (sous `ai_studio_admin`) : précontrôles bloquants, sécurisation des schémas (`public` + `nkawari_internal`), colonnes de transition nullable, clés uniques composites, tables `document_counters`, `transfers` et archive `ACT`, précontrôle `Bloc 2` pré-backfill `NW`, backfills initiaux `ACT`/`NW`/`TRF`/compteurs, contraintes transitoires, `fn_allocate_document_reference()`, `fn_create_transfer_atomic()` et privilèges minimaux `ai_studio_app_user`. | **NE PAS EXÉCUTER** sans snapshot préalable et respect de la condition `ACT` ci-dessous. |
-| **2** | `002_phase2_backfill_and_constraints.sql` | **Phase 2** (sous `ai_studio_admin`) : précontrôles delta (`Bloc C`), backfills delta `NW`/`TRF`/`ACT`, passage `NOT NULL` (`scope_id`, `reference_code`, `occurred_at`), `CHECK` stricts protégés par `CASE`, clés étrangères composites `ON DELETE RESTRICT`, blocage des mutations directes sur `transfers` et jambes `TRANSFER`, trigger différé `fn_verify_transfer_two_legs()` et `ANALYZE`. | **INTERDIT** avant déploiement et validation complète de **A2.2b-2.3**. |
+| **0** | `000_preflight_readonly.sql` | Précontrôles exclusivement en lecture seule (`BEGIN READ ONLY; ... ROLLBACK;`). Exige PostgreSQL `18.7+` dans la branche `18.x` (`[180007..189999]`), vérifie structurellement `uq_transactions_reversal_of_id` (`UNIQUE btree`, valide, `(reversal_of_id)`, prédicat `reversal_of_id IS NOT NULL`), l’identité des 4 FK `user_id` (`CASCADE` -> `RESTRICT`), les index cibles déjà présents, les NULL structurels, `occurred_at` fini/UTC `[2000..9999]`, codes `ACT`, transferts bilatéraux et capacités `<= 999999`. Compatible pré-Phase 1 et post-Phase 1. | Exécutable à tout moment sans modifier la base. |
+| **1** | `001_phase1_foundation.sql` | **Phase 1** (sous `ai_studio_admin`, PostgreSQL `18.7..18.x`) : précontrôles bloquants (dont `uq_transactions_reversal_of_id` et FK `user_id`), sécurisation des schémas (`public` + `nkawari_internal`), colonnes de transition nullable, clés uniques composites, remplacement vérifié des 4 FK `user_id -> users(id)` par `ON DELETE RESTRICT`, tables `document_counters`/`transfers`/archive `ACT`, précontrôle `Bloc 2`, backfills initiaux `ACT`/`NW`/`TRF`/compteurs, contraintes transitoires, création structurellement idempotente des index, `fn_allocate_document_reference()`, `fn_create_transfer_atomic()` et privilèges minimaux. | **NE PAS EXÉCUTER** sans snapshot préalable et respect de la condition `ACT` ci-dessous. |
+| **2** | `002_phase2_backfill_and_constraints.sql` | **Phase 2** (sous `ai_studio_admin`, PostgreSQL `18.7..18.x`) : précontrôle vérifiant l’absence de `CASCADE` sur les 4 FK `user_id`, précontrôles delta (`Bloc C`), backfills delta `NW`/`TRF`/`ACT`, passage `NOT NULL` (`scope_id`, `reference_code`, `occurred_at`), `CHECK` stricts protégés par `CASE`, vérification structurelle des index (`uq_transactions_scope_reference_code` partiel, `uq_transactions_transfer_group_direction`), FK composites `ON DELETE RESTRICT`, blocage des mutations directes, trigger différé `fn_verify_transfer_two_legs()` (exigeant `status = 'VALIDATED'` et `reversal_of_id IS NULL` sur les deux jambes) et `ANALYZE`. | **INTERDIT** avant déploiement et validation complète de **A2.2b-2.3**. |
 | **—** | `003_rollback_and_recovery.md` | Procédure de sauvegarde (`pg_dump` / snapshot Cloud SQL / PITR), conditions d'arrêt, distinction rollback transactionnel vs restauration post-commit, limites et RPO. | Document opérationnel de référence. |
-| **—** | `README.md` | Présent guide : ordre d'exécution, prérequis, compatibilité PG 18.7, décision `ACT`, étapes interdites. | Documentation de référence. |
+| **—** | `README.md` | Présent guide : ordre d'exécution, prérequis, politique PostgreSQL 18.7..18.x, index unifié `uq_transactions_scope_reference_code`, décision `ACT`, étapes interdites. | Documentation de référence. |
 
 ---
 
@@ -24,10 +24,10 @@ Ce répertoire contient les scripts SQL officiels, autonomes et versionnés du l
 L'enchaînement obligatoire des opérations (une fois autorisé) est le suivant :
 
 1. **Prérequis existants** :
-   - `drizzle/0001_uq_transactions_reversal_of_id.sql` (index unique partiel `uq_transactions_reversal_of_id` et 0 doublon sur `reversal_of_id`).
-   - Socle applicatif **A2.2b-2.2** déjà en place (`src/db/index.ts` avec `runAuthenticatedTransaction()`, `src/db/schema.ts`, `src/db/pg-errors.ts`).
+   - `drizzle/0001_uq_transactions_reversal_of_id.sql` déjà appliqué (index unique partiel `uq_transactions_reversal_of_id` valide sur `(reversal_of_id) WHERE reversal_of_id IS NOT NULL` et 0 doublon sur `reversal_of_id`).
+   - Socle applicatif **A2.2b-2.2** déjà en place (`src/db/index.ts` avec `runAuthenticatedTransaction()`, `src/db/schema.ts` aligné sur `ON DELETE RESTRICT` pour les 4 relations `user_id` et sur l'index partiel `uq_transactions_scope_reference_code`, `src/db/pg-errors.ts`).
    - Rôles PostgreSQL `ai_studio_admin` (propriétaire des objets) et `ai_studio_app_user` (rôle applicatif sans `SUPERUSER`, sans appartenance à `ai_studio_admin` et sans `pg_write_all_data`).
-2. **Contrôle lecture seule** : exécuter `000_preflight_readonly.sql`. En cas d'erreur, corriger les données historiques explicitement sans reconstruction automatique.
+2. **Contrôle lecture seule** : exécuter `000_preflight_readonly.sql`. En cas d'erreur, corriger les données ou l'index manquant explicitement sans reconstruction automatique.
 3. **Sauvegarde Phase 1** : snapshot Cloud SQL + `pg_dump` vérifié (voir `003_rollback_and_recovery.md`).
 4. **Exécution `001_phase1_foundation.sql`** (en tant que `ai_studio_admin`).
    - *Attention* : respecter la condition préalable `ACT` documentée en Section 4.
@@ -37,13 +37,24 @@ L'enchaînement obligatoire des opérations (une fois autorisé) est le suivant 
 
 ---
 
-## 3. Compatibilité PostgreSQL 18.7 intégrée
+## 3. Compatibilité PostgreSQL 18.7 & cohérence structurelle
 
-Les trois correctifs issus de la campagne de tests isolée sur **PostgreSQL 18.7 (51/51 tests)** sont intégrés dans ces scripts :
+### Politique de version PostgreSQL (`[180007..189999]`)
+Les trois scripts SQL exigent `server_version_num` dans `[180007..189999]` : PostgreSQL `18.6` et inférieurs sont refusés, PostgreSQL `18.7+` (branche `18.x`) est accepté, et PostgreSQL `19.0+` est refusé tant qu'une nouvelle campagne de validation n'a pas été exécutée.
 
-1. **`pg_catalog.substring(expression, start, length)`** : remplacement intégral des appels invalides `pg_catalog.substring(... FROM ... FOR ...)` par la syntaxe à virgules compatible `pg_catalog` (précontrôles, backfills, `CHECK`, `fn_verify_transfer_two_legs()`).
-2. **Détection dynamique de `transactions.reference_code`** : dans `000_preflight_readonly.sql` et à l'Étape 1 de `001_phase1_foundation.sql`, interrogation préalable via `pg_catalog.pg_attribute` / `pg_catalog.pg_class` / `pg_catalog.pg_namespace` et exécution dynamique par `EXECUTE` lorsque la colonne existe déjà, évitant toute erreur `42703` sur une base pré-Phase 1.
-3. **Parenthésage PL/pgSQL `IF (CASE ... END) THEN`** : appliqué dans `fn_verify_transfer_two_legs()` (`002_phase2_backfill_and_constraints.sql`) pour éliminer le conflit grammatical avec `CASE ... END CASE` sous PostgreSQL 18.7 (`42601`).
+### Correctifs PostgreSQL 18.7 intégrés
+Les trois correctifs issus de la campagne de tests isolée sur **PostgreSQL 18.7 (51/51 tests)** sont intégrés :
+
+1. **`pg_catalog.substring(expression, start, length)`** : remplacement intégral des appels invalides `pg_catalog.substring(... FROM ... FOR ...)` par la syntaxe à virgules compatible `pg_catalog`.
+2. **Détection dynamique de `transactions.reference_code`** : dans `000_preflight_readonly.sql` et à l'Étape 1 de `001_phase1_foundation.sql`, interrogation préalable via `pg_catalog.pg_attribute` et exécution dynamique par `EXECUTE`.
+3. **Parenthésage PL/pgSQL `IF (CASE ... END) THEN`** : appliqué dans `fn_verify_transfer_two_legs()` (`002_phase2_backfill_and_constraints.sql`).
+
+### Structure cible unifiée de `uq_transactions_scope_reference_code`
+- **Cible unique (`src/db/schema.ts`, Phase 1 et Phase 2)** : index unique partiel B-tree `ON public.transactions (user_id, space_type, scope_id, reference_code) WHERE reference_code IS NOT NULL`.
+- **Justification et conséquences sur les valeurs `NULL`** :
+  - En Phase 1 (fenêtre transitoire où `reference_code` et `scope_id` sont encore nullables), le prédicat `WHERE reference_code IS NOT NULL` exclut de l'index toute ligne non encore référencée (`reference_code IS NULL`) tout en garantissant l'unicité stricte de chaque référence `NW` non nulle dans son compartiment `(user_id, space_type, scope_id)`.
+  - En Phase 2, `scope_id` et `reference_code` deviennent `NOT NULL` (renforcés par `chk_transactions_space_scope` et `chk_transactions_reference_strict`) : aucune ligne ne possède plus de `NULL`, si bien que l'index partiel couvre 100 % de la table sans nécessiter de suppression/reconstruction (`DROP INDEX` / `CREATE INDEX`) ni risquer de collision inter-espaces.
+  - Les trois index `uq_activities_business_space_code_norm`, `uq_transactions_scope_reference_code` et `uq_transactions_transfer_group_direction` font l'objet d'une vérification structurelle complète dans `pg_catalog` avant création (skip uniquement si définition strictement identique, erreur explicite sinon).
 
 ---
 
