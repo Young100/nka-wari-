@@ -11,51 +11,63 @@
 --   3. Compatible avec une base pré-Phase 1 où transactions.reference_code, scope_id,
 --      personal_space_id, transfer_id, document_counters et transfers n'existent pas encore
 --      (détection dynamique via pg_catalog.pg_attribute / pg_catalog.pg_class + EXECUTE).
---   4. Intègre les 3 correctifs PostgreSQL 18.7 validés lors de la campagne isolée 51/51 :
+--   4. Intègre les correctifs PostgreSQL 18.7 validés (campagne initiale, Lot 0.3 et Lot 0.3.1) :
 --      - pg_catalog.substring(expr, start, len) (aucun FROM ... FOR) ;
 --      - détection dynamique pg_attribute + EXECUTE pour transactions.reference_code ;
---      - expressions CASE protégées contre les conversions 22P02.
+--      - expressions CASE protégées contre les conversions 22P02 ;
+--      - contrôle structurel SMALLINT[] de public.transactions.account_id -> public.financial_accounts
+--        (rejet explicite si absente, ambiguë, non validée, mauvaise cible, colonnes invalides ou ON DELETE <> RESTRICT).
 -- =============================================================================
 
 BEGIN READ ONLY;
 
 DO $$
 DECLARE
-  v_pg_ver_num       INTEGER;
-  v_bad              BIGINT;
-  v_null_occurred    BIGINT;
-  v_invalid_occ_year BIGINT;
-  v_max_seq          BIGINT;
-  v_has_ref_col      BOOLEAN;
-  v_has_scope_col    BOOLEAN;
-  v_has_dc_table     BOOLEAN;
-  v_has_trf_table    BOOLEAN;
-  v_has_phase2       BOOLEAN;
-  v_has_p2_fa_chk    BOOLEAN;
-  v_has_p2_ref_chk   BOOLEAN;
-  v_migration_state  TEXT;
-  v_fk_count         INTEGER;
-  v_fk_name          TEXT;
-  v_fk_deltype       "char";
-  v_fk_validated     BOOLEAN;
-  v_fk_conkey        SMALLINT[];
-  v_fk_confkey       SMALLINT[];
-  v_fk_conkey_len    INTEGER;
-  v_fk_confkey_len   INTEGER;
-  v_col_attnum       SMALLINT;
-  v_user_attnum      SMALLINT;
-  v_parent_id_attnum SMALLINT;
+  v_pg_ver_num        INTEGER;
+  v_bad               BIGINT;
+  v_null_occurred     BIGINT;
+  v_invalid_occ_year  BIGINT;
+  v_max_seq           BIGINT;
+  v_has_ref_col       BOOLEAN;
+  v_has_scope_col     BOOLEAN;
+  v_has_dc_table      BOOLEAN;
+  v_has_trf_table     BOOLEAN;
+  v_has_phase2        BOOLEAN;
+  v_has_p2_fa_chk     BOOLEAN;
+  v_has_p2_ref_chk    BOOLEAN;
+  v_migration_state   TEXT;
+  v_fk_count          INTEGER;
+  v_fk_name           TEXT;
+  v_fk_parent_schema  TEXT;
+  v_fk_parent_table   TEXT;
+  v_fk_deltype        "char";
+  v_fk_validated      BOOLEAN;
+  v_fk_conkey         SMALLINT[];
+  v_fk_confkey        SMALLINT[];
+  v_fk_conkey_len     INTEGER;
+  v_fk_confkey_len    INTEGER;
+  v_col_attnum        SMALLINT;
+  v_user_attnum       SMALLINT;
+  v_parent_id_attnum  SMALLINT;
   v_parent_usr_attnum SMALLINT;
-  v_tbl              TEXT;
-  v_col              TEXT;
-  v_parent           TEXT;
-  v_p2_name          TEXT;
-  v_spec             TEXT[];
-  v_idx_rec          RECORD;
-  v_idx_pred         TEXT;
-  v_idx_key1         TEXT;
-  v_idx_key2         TEXT;
-  v_sql              TEXT;
+  v_tx_acc_attnum     SMALLINT;
+  v_tx_uid_attnum     SMALLINT;
+  v_tx_st_attnum      SMALLINT;
+  v_tx_scope_attnum   SMALLINT;
+  v_fa_id_attnum      SMALLINT;
+  v_fa_uid_attnum     SMALLINT;
+  v_fa_st_attnum      SMALLINT;
+  v_fa_scope_attnum   SMALLINT;
+  v_tbl               TEXT;
+  v_col               TEXT;
+  v_parent            TEXT;
+  v_p2_name           TEXT;
+  v_spec              TEXT[];
+  v_idx_rec           RECORD;
+  v_idx_pred          TEXT;
+  v_idx_key1          TEXT;
+  v_idx_key2          TEXT;
+  v_sql               TEXT;
 BEGIN
   -- ---------------------------------------------------------------------------
   -- 0. VERSION POSTGRESQL 18.7+ (BRANCHE 18.x UNIQUEMENT) & RÔLES / PRIVILÈGES
@@ -500,6 +512,158 @@ BEGIN
       END IF;
     END IF;
   END LOOP;
+
+  -- Vérification structurelle de la clé étrangère public.transactions.account_id -> public.financial_accounts
+  -- (indépendante du nom de contrainte, cohérente avec Phase 2 et stricte en ON DELETE RESTRICT dès PRE_PHASE1)
+  SELECT a.attnum INTO v_tx_acc_attnum
+  FROM pg_catalog.pg_attribute a
+  JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public' AND c.relname = 'transactions' AND a.attname = 'account_id' AND a.attnum > 0 AND NOT a.attisdropped;
+
+  SELECT a.attnum INTO v_fa_id_attnum
+  FROM pg_catalog.pg_attribute a
+  JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public' AND c.relname = 'financial_accounts' AND a.attname = 'id' AND a.attnum > 0 AND NOT a.attisdropped;
+
+  IF v_tx_acc_attnum IS NULL OR v_fa_id_attnum IS NULL THEN
+    RAISE EXCEPTION 'Précontrôle FK account_id 0.4 [%]: colonne attendue introuvable sur public.transactions (account_id) ou public.financial_accounts (id)',
+      v_migration_state;
+  END IF;
+
+  IF v_migration_state = 'POST_PHASE2' THEN
+    SELECT a.attnum INTO v_tx_uid_attnum
+    FROM pg_catalog.pg_attribute a
+    JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = 'transactions' AND a.attname = 'user_id' AND a.attnum > 0 AND NOT a.attisdropped;
+
+    SELECT a.attnum INTO v_tx_st_attnum
+    FROM pg_catalog.pg_attribute a
+    JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = 'transactions' AND a.attname = 'space_type' AND a.attnum > 0 AND NOT a.attisdropped;
+
+    SELECT a.attnum INTO v_tx_scope_attnum
+    FROM pg_catalog.pg_attribute a
+    JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = 'transactions' AND a.attname = 'scope_id' AND a.attnum > 0 AND NOT a.attisdropped;
+
+    SELECT a.attnum INTO v_fa_uid_attnum
+    FROM pg_catalog.pg_attribute a
+    JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = 'financial_accounts' AND a.attname = 'user_id' AND a.attnum > 0 AND NOT a.attisdropped;
+
+    SELECT a.attnum INTO v_fa_st_attnum
+    FROM pg_catalog.pg_attribute a
+    JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = 'financial_accounts' AND a.attname = 'space_type' AND a.attnum > 0 AND NOT a.attisdropped;
+
+    SELECT a.attnum INTO v_fa_scope_attnum
+    FROM pg_catalog.pg_attribute a
+    JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = 'financial_accounts' AND a.attname = 'scope_id' AND a.attnum > 0 AND NOT a.attisdropped;
+
+    IF v_tx_uid_attnum IS NULL OR v_tx_st_attnum IS NULL OR v_tx_scope_attnum IS NULL
+       OR v_fa_uid_attnum IS NULL OR v_fa_st_attnum IS NULL OR v_fa_scope_attnum IS NULL THEN
+      RAISE EXCEPTION 'Précontrôle FK account_id 0.4 [POST_PHASE2]: colonne composite attendue introuvable sur public.transactions ou public.financial_accounts';
+    END IF;
+  END IF;
+
+  SELECT COUNT(*)::INTEGER
+  INTO v_fk_count
+  FROM pg_catalog.pg_constraint con
+  JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public'
+    AND c.relname = 'transactions'
+    AND con.contype = 'f'
+    AND v_tx_acc_attnum = ANY(con.conkey::smallint[]);
+
+  IF v_fk_count = 0 THEN
+    RAISE EXCEPTION 'Précontrôle FK account_id 0.4 [%]: clé étrangère absente sur public.transactions.account_id (référence ON DELETE RESTRICT vers public.financial_accounts requise)',
+      v_migration_state;
+  ELSIF v_fk_count > 1 THEN
+    RAISE EXCEPTION 'Précontrôle FK account_id 0.4 [%]: clé étrangère ambiguë sur public.transactions.account_id (% contraintes détectées au lieu d''une seule)',
+      v_migration_state, v_fk_count;
+  END IF;
+
+  SELECT
+    con.conname,
+    np.nspname,
+    cp.relname,
+    con.confdeltype,
+    con.convalidated,
+    (
+      SELECT pg_catalog.array_agg(a.attnum ORDER BY k.ord)
+      FROM pg_catalog.unnest(con.conkey::smallint[]) WITH ORDINALITY AS k(attnum, ord)
+      JOIN pg_catalog.pg_attribute a
+        ON a.attrelid = con.conrelid AND a.attnum = k.attnum AND a.attnum > 0 AND NOT a.attisdropped
+    ),
+    (
+      SELECT pg_catalog.array_agg(a.attnum ORDER BY k.ord)
+      FROM pg_catalog.unnest(con.confkey::smallint[]) WITH ORDINALITY AS k(attnum, ord)
+      JOIN pg_catalog.pg_attribute a
+        ON a.attrelid = con.confrelid AND a.attnum = k.attnum AND a.attnum > 0 AND NOT a.attisdropped
+    ),
+    pg_catalog.cardinality(con.conkey),
+    pg_catalog.cardinality(con.confkey)
+  INTO v_fk_name, v_fk_parent_schema, v_fk_parent_table, v_fk_deltype, v_fk_validated,
+       v_fk_conkey, v_fk_confkey, v_fk_conkey_len, v_fk_confkey_len
+  FROM pg_catalog.pg_constraint con
+  JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  JOIN pg_catalog.pg_class cp ON cp.oid = con.confrelid
+  JOIN pg_catalog.pg_namespace np ON np.oid = cp.relnamespace
+  WHERE n.nspname = 'public'
+    AND c.relname = 'transactions'
+    AND con.contype = 'f'
+    AND v_tx_acc_attnum = ANY(con.conkey::smallint[]);
+
+  IF v_fk_parent_schema IS DISTINCT FROM 'public'
+     OR v_fk_parent_table IS DISTINCT FROM 'financial_accounts' THEN
+    RAISE EXCEPTION 'Précontrôle FK account_id 0.4 [%]: contrainte % mal configurée — pointe vers %.% au lieu de public.financial_accounts',
+      v_migration_state, v_fk_name, v_fk_parent_schema, v_fk_parent_table;
+  END IF;
+
+  IF NOT v_fk_validated THEN
+    RAISE EXCEPTION 'Précontrôle FK account_id 0.4 [%]: la contrainte % (public.transactions.account_id) n''est pas validée (convalidated=false)',
+      v_migration_state, v_fk_name;
+  END IF;
+
+  IF pg_catalog.cardinality(v_fk_conkey) IS DISTINCT FROM v_fk_conkey_len
+     OR pg_catalog.cardinality(v_fk_confkey) IS DISTINCT FROM v_fk_confkey_len THEN
+    RAISE EXCEPTION 'Précontrôle FK account_id 0.4 [%]: colonne supprimée ou invalide référencée par % (public.transactions.account_id)',
+      v_migration_state, v_fk_name;
+  END IF;
+
+  IF v_migration_state IN ('PRE_PHASE1', 'POST_PHASE1') THEN
+    IF v_fk_conkey IS DISTINCT FROM ARRAY[v_tx_acc_attnum]::SMALLINT[]
+       OR v_fk_confkey IS DISTINCT FROM ARRAY[v_fa_id_attnum]::SMALLINT[] THEN
+      RAISE EXCEPTION 'Précontrôle FK account_id 0.4 [%]: structure de colonnes mal configurée sur % (attendu: public.transactions(account_id) -> public.financial_accounts(id) ; conkey=%, confkey=%)',
+        v_migration_state, v_fk_name, v_fk_conkey, v_fk_confkey;
+    END IF;
+  ELSE
+    -- POST_PHASE2 : structure finale composite (account_id, user_id, space_type, scope_id) -> (id, user_id, space_type, scope_id)
+    IF v_fk_conkey IS DISTINCT FROM ARRAY[v_tx_acc_attnum, v_tx_uid_attnum, v_tx_st_attnum, v_tx_scope_attnum]::SMALLINT[]
+       OR v_fk_confkey IS DISTINCT FROM ARRAY[v_fa_id_attnum, v_fa_uid_attnum, v_fa_st_attnum, v_fa_scope_attnum]::SMALLINT[] THEN
+      RAISE EXCEPTION 'Précontrôle FK account_id 0.4 [POST_PHASE2]: structure composite attendue sur % (public.transactions(account_id, user_id, space_type, scope_id) -> public.financial_accounts(id, user_id, space_type, scope_id) ; conkey=%, confkey=%)',
+        v_fk_name, v_fk_conkey, v_fk_confkey;
+    END IF;
+  END IF;
+
+  IF v_fk_deltype = 'c' THEN
+    RAISE EXCEPTION 'Précontrôle FK account_id 0.4 [%]: contrainte % (public.transactions.account_id) mal configurée avec ON DELETE CASCADE (confdeltype=c) — ON DELETE RESTRICT (r) requis',
+      v_migration_state, v_fk_name;
+  ELSIF v_fk_deltype <> 'r' THEN
+    RAISE EXCEPTION 'Précontrôle FK account_id 0.4 [%]: action ON DELETE non autorisée (confdeltype=%) sur la contrainte % (public.transactions.account_id) — ON DELETE RESTRICT (r) requis',
+      v_migration_state, v_fk_deltype, v_fk_name;
+  END IF;
 
   -- Vérification structurelle des index cibles s'ils existent déjà dans public
   SELECT
