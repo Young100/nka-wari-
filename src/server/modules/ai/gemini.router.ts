@@ -63,12 +63,13 @@ aiRouter.post('/chat', async (req, res) => {
       ? `${ROLE_INSTRUCTIONS[roleKey]}\n\nContexte de l'espace actif :\n${contextSummary}`
       : ROLE_INSTRUCTIONS[roleKey];
 
+    const boundedMessage = message.slice(0, 4000);
     const formattedHistory = rawHistory
       .filter((h) => h && (h.role === 'user' || h.role === 'model') && typeof h.text === 'string' && h.text.trim())
       .slice(-16)
       .map((h) => ({
         role: h.role,
-        parts: [{ text: h.text }],
+        parts: [{ text: h.text.slice(0, 4000) }],
       }));
 
     const chat = ai.chats.create({
@@ -79,7 +80,7 @@ aiRouter.post('/chat', async (req, res) => {
       },
     });
 
-    const response = await chat.sendMessage({ message });
+    const response = await chat.sendMessage({ message: boundedMessage });
 
     res.json({
       reply: response.text ?? 'Je n’ai pas pu formuler de réponse pour le moment.',
@@ -99,7 +100,7 @@ aiRouter.post('/chat', async (req, res) => {
         error: 'Clé API Gemini invalide ou refusée. Vérifiez Settings > Secrets.',
       });
     }
-    res.status(500).json({ error: `Échec de l’assistant : ${errMsg}` });
+    res.status(500).json({ error: 'Échec temporaire de l’assistant. Veuillez réessayer.' });
   }
 });
 
@@ -125,10 +126,11 @@ aiRouter.post('/generate-image', async (req, res) => {
       });
     }
 
+    const boundedPrompt = prompt.slice(0, 2000);
     const response = await ai.models.generateContent({
       model: 'gemini-3-pro-image-preview',
       contents: {
-        parts: [{ text: prompt }],
+        parts: [{ text: boundedPrompt }],
       },
       config: {
         imageConfig: {
@@ -172,6 +174,6 @@ aiRouter.post('/generate-image', async (req, res) => {
           'La génération d’images haute résolution (gemini-3-pro-image-preview) nécessite une clé API avec facturation activée dans Settings > Secrets.',
       });
     }
-    res.status(500).json({ error: `Échec de la génération d’image : ${errMsg}` });
+    res.status(500).json({ error: 'Échec temporaire de la génération d’image. Veuillez réessayer.' });
   }
 });

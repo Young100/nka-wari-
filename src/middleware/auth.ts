@@ -16,6 +16,12 @@ export const requireAuth = async (
     return res.status(401).json({ error: 'Authentification requise : jeton manquant.' });
   }
 
+  if (!adminAuth) {
+    return res.status(503).json({
+      error: 'Service d’authentification serveur non configuré (FIREBASE_PROJECT_ID manquant).',
+    });
+  }
+
   const token = authHeader.split('Bearer ')[1];
   try {
     const decodedToken = await adminAuth.verifyIdToken(token);

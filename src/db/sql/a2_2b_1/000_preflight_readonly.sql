@@ -38,8 +38,14 @@ DECLARE
   v_fk_name          TEXT;
   v_fk_deltype       "char";
   v_fk_validated     BOOLEAN;
-  v_fk_conkey        TEXT[];
-  v_fk_confkey       TEXT[];
+  v_fk_conkey        SMALLINT[];
+  v_fk_confkey       SMALLINT[];
+  v_fk_conkey_len    INTEGER;
+  v_fk_confkey_len   INTEGER;
+  v_col_attnum       SMALLINT;
+  v_user_attnum      SMALLINT;
+  v_parent_id_attnum SMALLINT;
+  v_parent_usr_attnum SMALLINT;
   v_tbl              TEXT;
   v_col              TEXT;
   v_parent           TEXT;
@@ -244,36 +250,87 @@ BEGIN
     RAISE EXCEPTION 'Précontrôle 0.4 : % doublon(s) sur transactions.reversal_of_id', v_bad;
   END IF;
 
-  -- Vérification des clés étrangères user_id -> public.users(id) (identification certaine + contrôle CASCADE)
+  -- Vérification des clés étrangères user_id -> public.users(id) (comparaison smallint[] via attnum)
+  SELECT a.attnum INTO v_parent_id_attnum
+  FROM pg_catalog.pg_attribute a
+  JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public' AND c.relname = 'users' AND a.attname = 'id' AND a.attnum > 0 AND NOT a.attisdropped;
+
+  IF v_parent_id_attnum IS NULL THEN
+    RAISE EXCEPTION 'Précontrôle FK user_id 0.4 : colonne public.users.id introuvable';
+  END IF;
+
   FOREACH v_tbl IN ARRAY ARRAY['personal_spaces', 'business_spaces', 'financial_accounts', 'transactions'] LOOP
-    SELECT
-      COUNT(*)::INTEGER,
-      MIN(con.conname),
-      MIN(con.confdeltype::TEXT)::char
-    INTO v_fk_count, v_fk_name, v_fk_deltype
+    SELECT a.attnum INTO v_user_attnum
+    FROM pg_catalog.pg_attribute a
+    JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = v_tbl AND a.attname = 'user_id' AND a.attnum > 0 AND NOT a.attisdropped;
+
+    IF v_user_attnum IS NULL THEN
+      RAISE EXCEPTION 'Précontrôle FK user_id 0.4 : colonne public.%.user_id introuvable', v_tbl;
+    END IF;
+
+    SELECT COUNT(*)::INTEGER
+    INTO v_fk_count
     FROM pg_catalog.pg_constraint con
     JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_catalog.pg_class cp ON cp.oid = con.confrelid
+    JOIN pg_catalog.pg_namespace np ON np.oid = cp.relnamespace
     WHERE n.nspname = 'public'
       AND c.relname = v_tbl
+      AND np.nspname = 'public'
+      AND cp.relname = 'users'
       AND con.contype = 'f'
-      AND con.confrelid = 'public.users'::regclass
-      AND ARRAY(
-        SELECT a.attname::TEXT
-        FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
-        JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
-        ORDER BY k.ord
-      ) = ARRAY['user_id']::TEXT[]
-      AND ARRAY(
-        SELECT a.attname::TEXT
-        FROM pg_catalog.unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
-        JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
-        ORDER BY k.ord
-      ) = ARRAY['id']::TEXT[];
+      AND v_user_attnum = ANY(con.conkey::smallint[]);
 
     IF v_fk_count <> 1 THEN
       RAISE EXCEPTION 'Précontrôle FK user_id 0.4 : %.user_id -> users(id) doit avoir exactement 1 contrainte identifiable (trouvé: %)',
         v_tbl, v_fk_count;
+    END IF;
+
+    SELECT
+      con.conname,
+      con.confdeltype,
+      con.convalidated,
+      (
+        SELECT pg_catalog.array_agg(a.attnum ORDER BY k.ord)
+        FROM pg_catalog.unnest(con.conkey::smallint[]) WITH ORDINALITY AS k(attnum, ord)
+        JOIN pg_catalog.pg_attribute a
+          ON a.attrelid = con.conrelid AND a.attnum = k.attnum AND a.attnum > 0 AND NOT a.attisdropped
+      ),
+      (
+        SELECT pg_catalog.array_agg(a.attnum ORDER BY k.ord)
+        FROM pg_catalog.unnest(con.confkey::smallint[]) WITH ORDINALITY AS k(attnum, ord)
+        JOIN pg_catalog.pg_attribute a
+          ON a.attrelid = con.confrelid AND a.attnum = k.attnum AND a.attnum > 0 AND NOT a.attisdropped
+      ),
+      pg_catalog.cardinality(con.conkey),
+      pg_catalog.cardinality(con.confkey)
+    INTO v_fk_name, v_fk_deltype, v_fk_validated, v_fk_conkey, v_fk_confkey, v_fk_conkey_len, v_fk_confkey_len
+    FROM pg_catalog.pg_constraint con
+    JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_catalog.pg_class cp ON cp.oid = con.confrelid
+    JOIN pg_catalog.pg_namespace np ON np.oid = cp.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relname = v_tbl
+      AND np.nspname = 'public'
+      AND cp.relname = 'users'
+      AND con.contype = 'f'
+      AND v_user_attnum = ANY(con.conkey::smallint[]);
+
+    IF NOT v_fk_validated THEN
+      RAISE EXCEPTION 'Précontrôle FK user_id 0.4 : la contrainte % (%.user_id) n''est pas validée', v_fk_name, v_tbl;
+    END IF;
+    IF pg_catalog.cardinality(v_fk_conkey) IS DISTINCT FROM v_fk_conkey_len
+       OR pg_catalog.cardinality(v_fk_confkey) IS DISTINCT FROM v_fk_confkey_len
+       OR v_fk_conkey IS DISTINCT FROM ARRAY[v_user_attnum]::SMALLINT[]
+       OR v_fk_confkey IS DISTINCT FROM ARRAY[v_parent_id_attnum]::SMALLINT[] THEN
+      RAISE EXCEPTION 'Précontrôle FK user_id 0.4 : structure de colonnes invalide sur % (%.user_id -> users(id))',
+        v_fk_name, v_tbl;
     END IF;
     IF v_fk_name NOT IN (v_tbl || '_user_id_users_id_fk', v_tbl || '_user_id_fkey') THEN
       RAISE EXCEPTION 'Précontrôle FK user_id 0.4 : nom de contrainte inattendu sur %.user_id (%) — vérification manuelle requise',
@@ -294,66 +351,109 @@ BEGIN
   END LOOP;
 
   -- Vérification des 3 clés étrangères espaces selon l'état (PRE_PHASE1 / POST_PHASE1 / POST_PHASE2)
+  -- Ordre topologique canonique enfant -> parent harmonisé avec 001_phase1_foundation.sql
   FOREACH v_spec SLICE 1 IN ARRAY ARRAY[
-    ARRAY['financial_accounts', 'personal_space_id', 'personal_spaces', 'fk_fa_personal_restrict'],
+    ARRAY['transactions', 'business_space_id', 'business_spaces', 'fk_tx_business_restrict'],
     ARRAY['financial_accounts', 'business_space_id', 'business_spaces', 'fk_fa_business_restrict'],
-    ARRAY['transactions', 'business_space_id', 'business_spaces', 'fk_tx_business_restrict']
+    ARRAY['financial_accounts', 'personal_space_id', 'personal_spaces', 'fk_fa_personal_restrict']
   ] LOOP
     v_tbl     := v_spec[1];
     v_col     := v_spec[2];
     v_parent  := v_spec[3];
     v_p2_name := v_spec[4];
 
-    SELECT
-      COUNT(*)::INTEGER,
-      MIN(con.conname),
-      MIN(con.confdeltype::TEXT)::char,
-      BOOL_AND(con.convalidated),
-      (ARRAY_AGG(
-        ARRAY(
-          SELECT a.attname::TEXT
-          FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
-          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
-          ORDER BY k.ord
-        )
-      ))[1],
-      (ARRAY_AGG(
-        ARRAY(
-          SELECT a.attname::TEXT
-          FROM pg_catalog.unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
-          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
-          ORDER BY k.ord
-        )
-      ))[1]
-    INTO v_fk_count, v_fk_name, v_fk_deltype, v_fk_validated, v_fk_conkey, v_fk_confkey
+    SELECT a.attnum INTO v_col_attnum
+    FROM pg_catalog.pg_attribute a
+    JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = v_tbl AND a.attname = v_col AND a.attnum > 0 AND NOT a.attisdropped;
+
+    SELECT a.attnum INTO v_user_attnum
+    FROM pg_catalog.pg_attribute a
+    JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = v_tbl AND a.attname = 'user_id' AND a.attnum > 0 AND NOT a.attisdropped;
+
+    SELECT a.attnum INTO v_parent_id_attnum
+    FROM pg_catalog.pg_attribute a
+    JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = v_parent AND a.attname = 'id' AND a.attnum > 0 AND NOT a.attisdropped;
+
+    SELECT a.attnum INTO v_parent_usr_attnum
+    FROM pg_catalog.pg_attribute a
+    JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = v_parent AND a.attname = 'user_id' AND a.attnum > 0 AND NOT a.attisdropped;
+
+    IF v_col_attnum IS NULL OR v_user_attnum IS NULL OR v_parent_id_attnum IS NULL OR v_parent_usr_attnum IS NULL THEN
+      RAISE EXCEPTION 'Précontrôle FK espace 0.4 [%]: colonne attendue introuvable sur %.% ou %',
+        v_migration_state, v_tbl, v_col, v_parent;
+    END IF;
+
+    SELECT COUNT(*)::INTEGER
+    INTO v_fk_count
     FROM pg_catalog.pg_constraint con
     JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_catalog.pg_class cp ON cp.oid = con.confrelid
+    JOIN pg_catalog.pg_namespace np ON np.oid = cp.relnamespace
     WHERE n.nspname = 'public'
       AND c.relname = v_tbl
+      AND np.nspname = 'public'
+      AND cp.relname = v_parent
       AND con.contype = 'f'
-      AND con.confrelid = ('public.' || v_parent)::regclass
-      AND v_col = ANY(
-        ARRAY(
-          SELECT a.attname::TEXT
-          FROM pg_catalog.unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
-          JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
-          ORDER BY k.ord
-        )
-      );
+      AND v_col_attnum = ANY(con.conkey::smallint[]);
 
     IF v_fk_count <> 1 THEN
       RAISE EXCEPTION 'Précontrôle FK espace 0.4 [%]: %.% -> % doit avoir exactement 1 contrainte identifiable (trouvé: %)',
         v_migration_state, v_tbl, v_col, v_parent, v_fk_count;
     END IF;
+
+    SELECT
+      con.conname,
+      con.confdeltype,
+      con.convalidated,
+      (
+        SELECT pg_catalog.array_agg(a.attnum ORDER BY k.ord)
+        FROM pg_catalog.unnest(con.conkey::smallint[]) WITH ORDINALITY AS k(attnum, ord)
+        JOIN pg_catalog.pg_attribute a
+          ON a.attrelid = con.conrelid AND a.attnum = k.attnum AND a.attnum > 0 AND NOT a.attisdropped
+      ),
+      (
+        SELECT pg_catalog.array_agg(a.attnum ORDER BY k.ord)
+        FROM pg_catalog.unnest(con.confkey::smallint[]) WITH ORDINALITY AS k(attnum, ord)
+        JOIN pg_catalog.pg_attribute a
+          ON a.attrelid = con.confrelid AND a.attnum = k.attnum AND a.attnum > 0 AND NOT a.attisdropped
+      ),
+      pg_catalog.cardinality(con.conkey),
+      pg_catalog.cardinality(con.confkey)
+    INTO v_fk_name, v_fk_deltype, v_fk_validated, v_fk_conkey, v_fk_confkey, v_fk_conkey_len, v_fk_confkey_len
+    FROM pg_catalog.pg_constraint con
+    JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_catalog.pg_class cp ON cp.oid = con.confrelid
+    JOIN pg_catalog.pg_namespace np ON np.oid = cp.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relname = v_tbl
+      AND np.nspname = 'public'
+      AND cp.relname = v_parent
+      AND con.contype = 'f'
+      AND v_col_attnum = ANY(con.conkey::smallint[]);
+
     IF NOT v_fk_validated THEN
       RAISE EXCEPTION 'Précontrôle FK espace 0.4 [%]: la contrainte % (%.%) n''est pas validée (convalidated=false)',
         v_migration_state, v_fk_name, v_tbl, v_col;
     END IF;
+    IF pg_catalog.cardinality(v_fk_conkey) IS DISTINCT FROM v_fk_conkey_len
+       OR pg_catalog.cardinality(v_fk_confkey) IS DISTINCT FROM v_fk_confkey_len THEN
+      RAISE EXCEPTION 'Précontrôle FK espace 0.4 [%]: colonne supprimée ou invalide référencée par % (%.%)',
+        v_migration_state, v_fk_name, v_tbl, v_col;
+    END IF;
 
     IF v_migration_state = 'PRE_PHASE1' THEN
-      IF v_fk_conkey IS DISTINCT FROM ARRAY[v_col]::TEXT[]
-         OR v_fk_confkey IS DISTINCT FROM ARRAY['id']::TEXT[] THEN
+      IF v_fk_conkey IS DISTINCT FROM ARRAY[v_col_attnum]::SMALLINT[]
+         OR v_fk_confkey IS DISTINCT FROM ARRAY[v_parent_id_attnum]::SMALLINT[] THEN
         RAISE EXCEPTION 'Précontrôle FK espace 0.4 [pré-Phase 1] : structure inattendue sur % (%.% -> % ; conkey=%, confkey=%)',
           v_fk_name, v_tbl, v_col, v_parent, v_fk_conkey, v_fk_confkey;
       END IF;
@@ -370,8 +470,8 @@ BEGIN
           v_fk_name, v_tbl, v_col;
       END IF;
     ELSIF v_migration_state = 'POST_PHASE1' THEN
-      IF v_fk_conkey IS DISTINCT FROM ARRAY[v_col]::TEXT[]
-         OR v_fk_confkey IS DISTINCT FROM ARRAY['id']::TEXT[] THEN
+      IF v_fk_conkey IS DISTINCT FROM ARRAY[v_col_attnum]::SMALLINT[]
+         OR v_fk_confkey IS DISTINCT FROM ARRAY[v_parent_id_attnum]::SMALLINT[] THEN
         RAISE EXCEPTION 'Précontrôle FK espace 0.4 [post-Phase 1] : structure inattendue sur % (%.% -> % ; conkey=%, confkey=%)',
           v_fk_name, v_tbl, v_col, v_parent, v_fk_conkey, v_fk_confkey;
       END IF;
@@ -385,8 +485,8 @@ BEGIN
       END IF;
     ELSE
       -- POST_PHASE2 : structure finale composite (col, user_id) -> (id, user_id) ON DELETE RESTRICT
-      IF v_fk_conkey IS DISTINCT FROM ARRAY[v_col, 'user_id']::TEXT[]
-         OR v_fk_confkey IS DISTINCT FROM ARRAY['id', 'user_id']::TEXT[] THEN
+      IF v_fk_conkey IS DISTINCT FROM ARRAY[v_col_attnum, v_user_attnum]::SMALLINT[]
+         OR v_fk_confkey IS DISTINCT FROM ARRAY[v_parent_id_attnum, v_parent_usr_attnum]::SMALLINT[] THEN
         RAISE EXCEPTION 'Précontrôle FK espace 0.4 [post-Phase 2] : structure composite attendue sur % (%.% -> % ; conkey=%, confkey=%)',
           v_fk_name, v_tbl, v_col, v_parent, v_fk_conkey, v_fk_confkey;
       END IF;
