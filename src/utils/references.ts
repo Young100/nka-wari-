@@ -57,8 +57,9 @@ const FOUR_DIGIT_KINDS: ReadonlySet<ScopedDocumentKind> = new Set([
 
 const SIX_DIGIT_KINDS: ReadonlySet<ScopedDocumentKind> = new Set(['NW', 'TRF']);
 
-const ACTIVITY_CODE_PATTERN = /^[A-Z0-9-]{2,16}$/;
-const ACTIVITY_HAS_ALNUM_PATTERN = /[A-Z0-9]/;
+const ACTIVITY_CODE_STRICT_PATTERN = /^[A-Z0-9][A-Z0-9-]{0,14}[A-Z0-9]$/;
+const ACTIVITY_FORBIDDEN_ZERO_PATTERN = /^ACT-0+$/;
+const ACTIVITY_FORBIDDEN_SINGLE_DIGIT_PATTERN = /^ACT-[0-9]$/;
 
 function assertValidYear(year: number): number {
   if (!Number.isInteger(year) || year < 2000 || year > 9999) {
@@ -245,9 +246,9 @@ export function normalizeActivityCode(rawCode: string): string {
 export function isValidActivityCode(rawCode: string): boolean {
   if (typeof rawCode !== 'string') return false;
   const normalized = normalizeActivityCode(rawCode);
-  if (!ACTIVITY_CODE_PATTERN.test(normalized)) return false;
-  if (!ACTIVITY_HAS_ALNUM_PATTERN.test(normalized)) return false;
-  if (normalized.startsWith('-') || normalized.endsWith('-')) return false;
+  if (!ACTIVITY_CODE_STRICT_PATTERN.test(normalized)) return false;
+  if (ACTIVITY_FORBIDDEN_ZERO_PATTERN.test(normalized)) return false;
+  if (ACTIVITY_FORBIDDEN_SINGLE_DIGIT_PATTERN.test(normalized)) return false;
   return true;
 }
 

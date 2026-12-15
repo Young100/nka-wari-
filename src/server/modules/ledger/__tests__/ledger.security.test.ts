@@ -524,6 +524,9 @@ describe('Nka Wari — Sécurité Ledger API (P0-5 & Durcissement Complémentair
       });
       assert.equal(res.entriesCount, 2);
       assert.ok(res.transferGroupId);
+      assert.match(res.transferReference, /^TRF-\d{4}-\d{6}$/);
+      assert.match(res.debitReferenceCode, /^NW-\d{4}-\d{6}$/);
+      assert.match(res.creditReferenceCode, /^NW-\d{4}-\d{6}$/);
 
       assert.equal(await getAccountBalanceCents(Number(source.id)), 650000n);
       assert.equal(await getAccountBalanceCents(Number(target.id)), 550000n);
@@ -592,7 +595,7 @@ describe('Nka Wari — Sécurité Ledger API (P0-5 & Durcissement Complémentair
       assert.equal(await getAccountBalanceCents(Number(accA.id)), 2000000n);
     });
 
-    it('effectue un rollback complet si la seconde écriture (CREDIT) échoue après le débit', async () => {
+    it('effectue un rollback complet si la transaction échoue avant l’appel atomique fn_create_transfer_atomic', async () => {
       const source = await createLedgerAccount(db, ctx.userA.id, {
         spaceType: 'PERSONAL',
         name: 'Source Rollback',
@@ -620,12 +623,12 @@ describe('Nka Wari — Sécurité Ledger API (P0-5 & Durcissement Complémentair
               label: 'Transfert interrompu',
             },
             {
-              beforeCreditInsert: () => {
-                throw new Error('Panne simulée avant insertion crédit');
+              afterAccountLock: () => {
+                throw new Error('Panne simulée après verrouillage des comptes');
               },
             }
           ),
-        /Panne simulée avant insertion crédit/
+        /Panne simulée après verrouillage des comptes/
       );
 
       const transferRows = await db

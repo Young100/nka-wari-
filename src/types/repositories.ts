@@ -29,6 +29,20 @@ import type {
   TransactionDetailViewModel,
 } from './view-models.ts';
 import type { ReferenceCounterRegistry } from '../utils/references.ts';
+import type {
+  AppNotification,
+  BudgetItem,
+  BusinessPayment,
+  ClientProspect,
+  ExpenseItem,
+  InvoiceItem,
+  PipelineStatus,
+  QuoteItem,
+  ReminderLogEntry,
+  SavingsContribution,
+  SavingsGoal,
+  SupplierProfile,
+} from '../shared/types.ts';
 
 export type DataSourceMode = 'DEMO' | 'AUTHENTICATED';
 
@@ -107,11 +121,67 @@ export interface LedgerRepository {
   ): Promise<RawApiCompensationResultDto>;
 }
 
+export interface OperationalSnapshot {
+  budgets: BudgetItem[];
+  savingsGoals: SavingsGoal[];
+  clients: ClientProspect[];
+  quotes: QuoteItem[];
+  invoices: InvoiceItem[];
+  payments: BusinessPayment[];
+  expenses: ExpenseItem[];
+  suppliers: SupplierProfile[];
+  reminderLogs: ReminderLogEntry[];
+  notifications: AppNotification[];
+}
+
+export interface OperationsRepository {
+  loadOperationalSnapshot(): Promise<OperationalSnapshot>;
+  addBudget(budget: Omit<BudgetItem, 'id' | 'spent'>): Promise<BudgetItem>;
+  addSavingsGoal(
+    goal: Omit<SavingsGoal, 'id' | 'currentAmount' | 'contributions'>,
+    initialCurrentAmount: number
+  ): Promise<SavingsGoal>;
+  addSavingsContribution(
+    goalId: string,
+    amount: number,
+    note: string
+  ): Promise<SavingsContribution>;
+  switchSavingsMode(
+    goalId: string,
+    nextMode: 'VIRTUAL_ENVELOPE' | 'LINKED_ACCOUNT',
+    linkedAccountId?: string,
+    linkedAccountName?: string
+  ): Promise<void>;
+  addContact(contact: Omit<ClientProspect, 'id'>): Promise<ClientProspect>;
+  updateContactPipeline(
+    contactId: string,
+    stage: PipelineStatus,
+    nextType: 'CLIENT' | 'PROSPECT'
+  ): Promise<void>;
+  addQuote(quote: Omit<QuoteItem, 'id'>): Promise<QuoteItem>;
+  convertQuoteToInvoice(quote: QuoteItem): Promise<InvoiceItem>;
+  createCreditNote(invoice: InvoiceItem): Promise<InvoiceItem>;
+  addBusinessPayment(payment: BusinessPayment): Promise<BusinessPayment>;
+  addBusinessExpense(expense: ExpenseItem): Promise<ExpenseItem>;
+  paySupplierPartial(supplierId: string, nextPaidAmount: number): Promise<void>;
+  approveReminder(params: {
+    existingReminderId?: string;
+    invoiceRef: string;
+    clientName: string;
+    stage: ReminderLogEntry['stage'];
+    daysOverdue: number;
+    channel?: ReminderLogEntry['channel'];
+    loggedAt: string;
+  }): Promise<ReminderLogEntry>;
+  markNotificationsRead(notificationIds: string[]): Promise<void>;
+}
+
 export interface WorkspaceRepositories {
   readonly mode: DataSourceMode;
   readonly spaces: SpacesRepository;
   readonly accounts: AccountsRepository;
   readonly ledger: LedgerRepository;
+  readonly operations?: OperationsRepository;
 }
 
 export interface DemoWorkspaceStore {

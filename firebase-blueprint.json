@@ -1,0 +1,924 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil privé de l'utilisateur authentifié Nka Wari.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 320
+        },
+        "fullName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "defaultCurrency": {
+          "type": "string",
+          "enum": ["XOF", "EUR", "USD"],
+          "maxLength": 3
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "defaultCurrency", "createdAt", "updatedAt"]
+    },
+    "PersonalSpace": {
+      "title": "PersonalSpace",
+      "description": "Espace personnel unique d'un utilisateur.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "primaryCurrency": {
+          "type": "string",
+          "enum": ["XOF", "EUR", "USD"],
+          "maxLength": 3
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "userId", "label", "primaryCurrency", "createdAt", "updatedAt"]
+    },
+    "BusinessSpace": {
+      "title": "BusinessSpace",
+      "description": "Espace professionnel (entreprise / structure).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "legalForm": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "ifuNumber": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "rccmNumber": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "primaryCurrency": {
+          "type": "string",
+          "enum": ["XOF", "EUR", "USD"],
+          "maxLength": 3
+        },
+        "countryCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 3,
+          "pattern": "^[A-Z]{2,3}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "name",
+        "legalForm",
+        "primaryCurrency",
+        "countryCode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Activity": {
+      "title": "Activity",
+      "description": "Activité métier rattachée à un espace professionnel.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "businessSpaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9][A-Z0-9-]{0,14}[A-Z0-9]$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "sector": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "businessSpaceId",
+        "code",
+        "name",
+        "sector",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FinancialAccount": {
+      "title": "FinancialAccount",
+      "description": "Compte financier rattaché exclusivement à l'espace personnel ou à un espace professionnel.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "spaceType": {
+          "type": "string",
+          "enum": ["PERSONAL", "BUSINESS"],
+          "maxLength": 16
+        },
+        "personalSpaceId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "businessSpaceId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "activityId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "accountKind": {
+          "type": "string",
+          "enum": [
+            "CASH",
+            "BANK",
+            "ORANGE_MONEY",
+            "MOOV_MONEY",
+            "TELECEL_MONEY",
+            "WAVE",
+            "MOBILE_MONEY_MANUAL",
+            "SAVINGS"
+          ],
+          "maxLength": 32
+        },
+        "providerName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["XOF", "EUR", "USD"],
+          "maxLength": 3
+        },
+        "openingBalance": {
+          "type": "number"
+        },
+        "computedBalance": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIF", "ARCHIVÉ"],
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "spaceType",
+        "name",
+        "accountKind",
+        "currency",
+        "openingBalance",
+        "computedBalance",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TransactionEntry": {
+      "title": "TransactionEntry",
+      "description": "Écriture comptable immuable dans le grand livre utilisateur.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "referenceCode": {
+          "type": "string",
+          "minLength": 14,
+          "maxLength": 32,
+          "pattern": "^NW-[0-9]{4}-[0-9]{6,}$"
+        },
+        "accountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "spaceType": {
+          "type": "string",
+          "enum": ["PERSONAL", "BUSINESS"],
+          "maxLength": 16
+        },
+        "personalSpaceId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "businessSpaceId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "activityId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["CREDIT", "DEBIT"],
+          "maxLength": 10
+        },
+        "entryKind": {
+          "type": "string",
+          "enum": [
+            "INCOME",
+            "EXPENSE",
+            "TRANSFER",
+            "OPENING_BALANCE",
+            "ADJUSTMENT",
+            "COMPENSATION"
+          ],
+          "maxLength": 32
+        },
+        "amount": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["XOF", "EUR", "USD"],
+          "maxLength": 3
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["CASH", "BANK_TRANSFER", "MOBILE_MONEY_MANUAL", "CARD", "MANUAL"],
+          "maxLength": 32
+        },
+        "status": {
+          "type": "string",
+          "enum": ["DRAFT", "VALIDATED"],
+          "maxLength": 16
+        },
+        "origin": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "reconciled": {
+          "type": "boolean"
+        },
+        "attachmentName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "transferGroupId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "reversalOfId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "occurredAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "referenceCode",
+        "accountId",
+        "accountName",
+        "spaceType",
+        "direction",
+        "entryKind",
+        "amount",
+        "currency",
+        "category",
+        "label",
+        "channel",
+        "status",
+        "reconciled",
+        "occurredAt",
+        "createdAt"
+      ]
+    },
+    "TransferRecord": {
+      "title": "TransferRecord",
+      "description": "Enregistrement immuable d'un transfert mono-devise à deux jambes atomiques.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "transferGroupId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "transferReference": {
+          "type": "string",
+          "minLength": 15,
+          "maxLength": 32,
+          "pattern": "^TRF-[0-9]{4}-[0-9]{6,}$"
+        },
+        "sourceAccountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetAccountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["XOF", "EUR", "USD"],
+          "maxLength": 3
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "debitTransactionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creditTransactionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "debitReferenceCode": {
+          "type": "string",
+          "minLength": 14,
+          "maxLength": 32,
+          "pattern": "^NW-[0-9]{4}-[0-9]{6,}$"
+        },
+        "creditReferenceCode": {
+          "type": "string",
+          "minLength": 14,
+          "maxLength": 32,
+          "pattern": "^NW-[0-9]{4}-[0-9]{6,}$"
+        },
+        "occurredAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "transferGroupId",
+        "transferReference",
+        "sourceAccountId",
+        "targetAccountId",
+        "amount",
+        "currency",
+        "label",
+        "debitTransactionId",
+        "creditTransactionId",
+        "debitReferenceCode",
+        "creditReferenceCode",
+        "occurredAt",
+        "createdAt"
+      ]
+    },
+    "ReferenceCounter": {
+      "title": "ReferenceCounter",
+      "description": "Compteur séquentiel atomique isolé par espace, type de document et année métier.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "scopeKind": {
+          "type": "string",
+          "enum": ["PERSONAL", "BUSINESS"],
+          "maxLength": 16
+        },
+        "spaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "prefix": {
+          "type": "string",
+          "enum": ["NW", "TRF", "ACT", "DEV", "FAC", "AVO", "PAY"],
+          "maxLength": 8
+        },
+        "year": {
+          "type": "integer"
+        },
+        "lastSequence": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "scopeKind",
+        "spaceId",
+        "prefix",
+        "year",
+        "lastSequence",
+        "updatedAt"
+      ]
+    },
+    "BudgetItem": {
+      "title": "BudgetItem",
+      "description": "Budget suivi dans l'espace personnel ou professionnel.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "allocated": { "type": "number" },
+        "spent": { "type": "number" },
+        "currency": { "type": "string", "enum": ["XOF", "EUR", "USD"], "maxLength": 3 },
+        "period": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "periodKind": { "type": "string", "maxLength": 20 },
+        "spaceScope": { "type": "string", "enum": ["PERSONAL", "BUSINESS"], "maxLength": 16 },
+        "rollover": { "type": "boolean" },
+        "alertThreshold": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "category", "allocated", "spent", "currency", "period", "alertThreshold", "createdAt", "updatedAt"]
+    },
+    "SavingsGoal": {
+      "title": "SavingsGoal",
+      "description": "Objectif d'épargne personnel (enveloppe virtuelle ou compte dédié).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "mode": { "type": "string", "enum": ["VIRTUAL_ENVELOPE", "LINKED_ACCOUNT"], "maxLength": 32 },
+        "linkedAccountId": { "type": "string", "maxLength": 128 },
+        "linkedAccountName": { "type": "string", "maxLength": 120 },
+        "targetAmount": { "type": "number" },
+        "currentAmount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["XOF", "EUR", "USD"], "maxLength": 3 },
+        "targetDate": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "title", "mode", "targetAmount", "currentAmount", "currency", "targetDate", "createdAt", "updatedAt"]
+    },
+    "SavingsContribution": {
+      "title": "SavingsContribution",
+      "description": "Versement enregistré sur un objectif d'épargne.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "goalId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["XOF", "EUR", "USD"], "maxLength": 3 },
+        "date": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "note": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "goalId", "amount", "currency", "date", "note", "createdAt"]
+    },
+    "ClientProspect": {
+      "title": "ClientProspect",
+      "description": "Contact client ou prospect rattaché à un espace professionnel.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessSpaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "activityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "contactKind": { "type": "string", "enum": ["PARTICULIER", "ENTREPRISE"], "maxLength": 20 },
+        "companyName": { "type": "string", "maxLength": 120 },
+        "type": { "type": "string", "enum": ["CLIENT", "PROSPECT"], "maxLength": 16 },
+        "pipelineStatus": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "city": { "type": "string", "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 320 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "totalBilled": { "type": "number" },
+        "currency": { "type": "string", "enum": ["XOF", "EUR", "USD"], "maxLength": 3 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "businessSpaceId", "activityId", "name", "type", "pipelineStatus", "city", "phone", "email", "totalBilled", "currency", "createdAt", "updatedAt"]
+    },
+    "QuoteItem": {
+      "title": "QuoteItem",
+      "description": "Devis commercial rattaché à un espace professionnel.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessSpaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "activityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reference": { "type": "string", "maxLength": 32, "pattern": "^DEV-[0-9]{4}-[0-9]{3,}$" },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["XOF", "EUR", "USD"], "maxLength": 3 },
+        "status": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "issuedAt": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "validUntil": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "lines": { "type": "array" },
+        "paymentConditions": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "businessSpaceId", "activityId", "reference", "clientName", "amount", "currency", "status", "issuedAt", "validUntil", "createdAt", "updatedAt"]
+    },
+    "InvoiceItem": {
+      "title": "InvoiceItem",
+      "description": "Facture ou avoir verrouillé rattaché à un espace professionnel.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessSpaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "activityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reference": { "type": "string", "minLength": 10, "maxLength": 32, "pattern": "^(FAC|AVO)-[0-9]{4}-[0-9]{3,}$" },
+        "invoiceType": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "amount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["XOF", "EUR", "USD"], "maxLength": 3 },
+        "status": { "type": "string", "enum": ["BROUILLON", "ÉMISE", "PARTIELLE", "PAYÉE", "EN_RETARD", "ANNULÉE"], "maxLength": 20 },
+        "locked": { "type": "boolean" },
+        "issuedAt": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "dueDate": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "sourceQuoteId": { "type": "string", "maxLength": 128 },
+        "quoteRef": { "type": "string", "maxLength": 32 },
+        "linkedInvoiceId": { "type": "string", "maxLength": 128 },
+        "linkedInvoiceRef": { "type": "string", "maxLength": 32 },
+        "creditNoteRef": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "businessSpaceId", "activityId", "reference", "invoiceType", "clientName", "amount", "paidAmount", "currency", "status", "locked", "issuedAt", "dueDate", "createdAt", "updatedAt"]
+    },
+    "BusinessPayment": {
+      "title": "BusinessPayment",
+      "description": "Encaissement client enregistré dans un espace professionnel.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessSpaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "activityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "invoiceRef": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "referenceCode": { "type": "string", "minLength": 10, "maxLength": 32, "pattern": "^PAY-[0-9]{4}-[0-9]{3,}$" },
+        "method": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "destinationAccount": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "amount": { "type": "number" },
+        "fees": { "type": "number" },
+        "currency": { "type": "string", "enum": ["XOF", "EUR", "USD"], "maxLength": 3 },
+        "status": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "paidAt": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "businessSpaceId", "activityId", "invoiceRef", "referenceCode", "method", "destinationAccount", "amount", "fees", "currency", "status", "paidAt", "createdAt"]
+    },
+    "ExpenseItem": {
+      "title": "ExpenseItem",
+      "description": "Dépense professionnelle rattachée à une activité.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessSpaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "activityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "vendor": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "stage": { "type": "string", "enum": ["Prévue", "Engagée", "Payée", "Dette fournisseur"], "maxLength": 32 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["XOF", "EUR", "USD"], "maxLength": 3 },
+        "channel": { "type": "string", "enum": ["CASH", "BANK_TRANSFER", "MOBILE_MONEY_MANUAL", "CARD", "MANUAL"], "maxLength": 32 },
+        "date": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "status": { "type": "string", "enum": ["VALIDÉE", "EN_ATTENTE"], "maxLength": 16 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "businessSpaceId", "activityId", "label", "vendor", "category", "stage", "amount", "currency", "channel", "date", "status", "createdAt"]
+    },
+    "SupplierProfile": {
+      "title": "SupplierProfile",
+      "description": "Fournisseur et suivi des règlements partiels.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessSpaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "city": { "type": "string", "maxLength": 80 },
+        "invoiceRef": { "type": "string", "maxLength": 40 },
+        "totalAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "dueDate": { "type": "string", "maxLength": 40 },
+        "currency": { "type": "string", "enum": ["XOF", "EUR", "USD"], "maxLength": 3 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "businessSpaceId", "name", "category", "phone", "city", "invoiceRef", "totalAmount", "paidAmount", "dueDate", "currency", "createdAt", "updatedAt"]
+    },
+    "ReminderLogEntry": {
+      "title": "ReminderLogEntry",
+      "description": "Journal des relances factures validées manuellement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceRef": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "stage": { "type": "string", "enum": ["J-3", "J", "J+3", "J+7", "J+15"], "maxLength": 10 },
+        "daysOverdue": { "type": "number" },
+        "channel": { "type": "string", "enum": ["Email", "WhatsApp / Appel"], "maxLength": 32 },
+        "status": { "type": "string", "enum": ["À valider", "Journalisé (manuel)"], "maxLength": 32 },
+        "loggedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "invoiceRef", "clientName", "stage", "daysOverdue", "channel", "status", "createdAt", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Notifications utilisateur.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "timeLabel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "tone": { "type": "string", "enum": ["warning", "danger", "info", "success"], "maxLength": 16 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "title", "message", "timeLabel", "tone", "read", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Profil privé de l'utilisateur authentifié (isolé par UID)."
+    },
+    "/users/{userId}/personalSpaces/{spaceId}": {
+      "schema": { "$ref": "#/entities/PersonalSpace" },
+      "description": "Espace personnel unique de l'utilisateur."
+    },
+    "/users/{userId}/businessSpaces/{businessId}": {
+      "schema": { "$ref": "#/entities/BusinessSpace" },
+      "description": "Espaces professionnels de l'utilisateur."
+    },
+    "/users/{userId}/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/Activity" },
+      "description": "Activités rattachées aux espaces professionnels de l'utilisateur."
+    },
+    "/users/{userId}/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/FinancialAccount" },
+      "description": "Comptes financiers personnels et professionnels de l'utilisateur."
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/TransactionEntry" },
+      "description": "Journal immuable des écritures financières."
+    },
+    "/users/{userId}/transfers/{transferId}": {
+      "schema": { "$ref": "#/entities/TransferRecord" },
+      "description": "Journal immuable des transferts mono-devise à deux jambes."
+    },
+    "/users/{userId}/referenceCounters/{counterId}": {
+      "schema": { "$ref": "#/entities/ReferenceCounter" },
+      "description": "Compteurs atomiques de numérotation NW, TRF, ACT, DEV, FAC, AVO, PAY."
+    },
+    "/users/{userId}/budgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/BudgetItem" },
+      "description": "Budgets de l'utilisateur."
+    },
+    "/users/{userId}/savingsGoals/{goalId}": {
+      "schema": { "$ref": "#/entities/SavingsGoal" },
+      "description": "Objectifs d'épargne de l'utilisateur."
+    },
+    "/users/{userId}/savingsContributions/{contributionId}": {
+      "schema": { "$ref": "#/entities/SavingsContribution" },
+      "description": "Versements sur les objectifs d'épargne."
+    },
+    "/users/{userId}/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/ClientProspect" },
+      "description": "Clients et prospects CRM."
+    },
+    "/users/{userId}/quotes/{quoteId}": {
+      "schema": { "$ref": "#/entities/QuoteItem" },
+      "description": "Devis commerciaux."
+    },
+    "/users/{userId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/InvoiceItem" },
+      "description": "Factures et avoirs verrouillés."
+    },
+    "/users/{userId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/BusinessPayment" },
+      "description": "Paiements confirmés ou en attente."
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/ExpenseItem" },
+      "description": "Dépenses professionnelles."
+    },
+    "/users/{userId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/SupplierProfile" },
+      "description": "Fournisseurs et échéances."
+    },
+    "/users/{userId}/reminderLogs/{reminderId}": {
+      "schema": { "$ref": "#/entities/ReminderLogEntry" },
+      "description": "Journal des relances clients."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Notifications de l'espace utilisateur."
+    }
+  }
+}

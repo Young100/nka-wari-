@@ -10,6 +10,7 @@
  */
 
 export type TechnicalIdPrefix =
+  | 'pers'
   | 'biz'
   | 'act'
   | 'acc'
@@ -28,6 +29,7 @@ export type TechnicalIdPrefix =
   | 'qt'
   | 'inv'
   | 'avo'
+  | 'rem'
   | 'line'
   | 'msg-u'
   | 'msg-m'

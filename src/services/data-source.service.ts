@@ -28,6 +28,11 @@ import {
   backfillDemoTransactionReferences,
   createReferenceCounterRegistry,
 } from '../utils/references.ts';
+import { db, isFirebaseConfigured } from '../lib/firebase.ts';
+import { FirestoreAccountsRepository } from '../repositories/firestore/firestore-accounts.repository.ts';
+import { FirestoreLedgerRepository } from '../repositories/firestore/firestore-ledger.repository.ts';
+import { FirestoreOperationsRepository } from '../repositories/firestore/firestore-operations.repository.ts';
+import { FirestoreSpacesRepository } from '../repositories/firestore/firestore-spaces.repository.ts';
 import { createApiService, type AuthTokenProvider } from './api.service.ts';
 
 function cloneDemoBaseline(): Pick<
@@ -112,6 +117,11 @@ export interface CreateWorkspaceRepositoriesOptions {
   mode: DataSourceMode;
   getAuthToken: AuthTokenProvider;
   demoStore?: DemoWorkspaceStore;
+  user?: {
+    uid: string;
+    email?: string | null;
+    displayName?: string | null;
+  } | null;
 }
 
 /**
@@ -127,6 +137,16 @@ export function createWorkspaceRepositories(
       spaces: new DemoSpacesRepository(store),
       accounts: new DemoAccountsRepository(store),
       ledger: new DemoLedgerRepository(store),
+    };
+  }
+
+  if (options.user?.uid && isFirebaseConfigured && db) {
+    return {
+      mode: 'AUTHENTICATED',
+      spaces: new FirestoreSpacesRepository(options.user),
+      accounts: new FirestoreAccountsRepository({ uid: options.user.uid }),
+      ledger: new FirestoreLedgerRepository({ uid: options.user.uid }),
+      operations: new FirestoreOperationsRepository({ uid: options.user.uid }),
     };
   }
 

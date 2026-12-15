@@ -1,18 +1,69 @@
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import crypto from 'node:crypto';
-import type { db as defaultDb } from '../../../db/index.ts';
+import {
+  assertValidDbUserId,
+  type DatabaseClient,
+  type DatabaseTransaction,
+  runAuthenticatedTransaction,
+} from '../../../db/index.ts';
 import {
   activities,
   businessSpaces,
   financialAccounts,
   personalSpaces,
-  PRE_PHASE1_FINANCIAL_ACCOUNT_COLUMNS,
-  PRE_PHASE1_TRANSACTION_COLUMNS,
   transactions,
 } from '../../../db/schema.ts';
 
-export type LedgerDatabase = typeof defaultDb;
-export type LedgerTransaction = Parameters<Parameters<LedgerDatabase['transaction']>[0]>[0];
+export type LedgerDatabase = Pick<DatabaseClient, 'select' | 'transaction'>;
+export type LedgerTransaction = DatabaseTransaction;
+
+const LEDGER_ACCOUNT_COLUMNS = {
+  id: financialAccounts.id,
+  userId: financialAccounts.userId,
+  spaceType: financialAccounts.spaceType,
+  scopeId: financialAccounts.scopeId,
+  personalSpaceId: financialAccounts.personalSpaceId,
+  businessSpaceId: financialAccounts.businessSpaceId,
+  activityId: financialAccounts.activityId,
+  name: financialAccounts.name,
+  accountKind: financialAccounts.accountKind,
+  providerName: financialAccounts.providerName,
+  currency: financialAccounts.currency,
+  isArchived: financialAccounts.isArchived,
+  createdAt: financialAccounts.createdAt,
+};
+
+const LEDGER_TRANSACTION_COLUMNS = {
+  id: transactions.id,
+  userId: transactions.userId,
+  accountId: transactions.accountId,
+  spaceType: transactions.spaceType,
+  scopeId: transactions.scopeId,
+  personalSpaceId: transactions.personalSpaceId,
+  businessSpaceId: transactions.businessSpaceId,
+  activityId: transactions.activityId,
+  direction: transactions.direction,
+  entryKind: transactions.entryKind,
+  amount: transactions.amount,
+  currency: transactions.currency,
+  category: transactions.category,
+  label: transactions.label,
+  channel: transactions.channel,
+  status: transactions.status,
+  referenceCode: transactions.referenceCode,
+  transferId: transactions.transferId,
+  transferGroupId: transactions.transferGroupId,
+  reversalOfId: transactions.reversalOfId,
+  occurredAt: transactions.occurredAt,
+  createdAt: transactions.createdAt,
+};
+
+const NW_REFERENCE_REGEX = /^NW-(\d{4})-(\d{6})$/;
+const TRF_REFERENCE_REGEX = /^TRF-(\d{4})-(\d{6})$/;
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MIN_LEDGER_UTC_YEAR = 2000;
+const MAX_LEDGER_UTC_YEAR = 9999;
 
 export class LedgerHttpError extends Error {
   readonly statusCode: 400 | 401 | 403 | 404 | 409 | 500;
@@ -214,6 +265,213 @@ export function parseSpaceType(raw: unknown): 'PERSONAL' | 'BUSINESS' {
   throw new LedgerHttpError(400, 'Type d’espace financier invalide.');
 }
 
+function parseLedgerOccurredAt(raw: unknown): Date {
+  if (raw === undefined || raw === null || raw === '') {
+    const now = new Date();
+    const utcYear = now.getUTCFullYear();
+    if (utcYear < MIN_LEDGER_UTC_YEAR || utcYear > MAX_LEDGER_UTC_YEAR) {
+      throw new LedgerHttpError(
+        400,
+        'Année UTC de transaction hors plage autorisée [2000..9999].'
+      );
+    }
+    return now;
+  }
+
+  if (typeof raw !== 'string') {
+    throw new LedgerHttpError(400, 'Date de transaction invalide.');
+  }
+
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new LedgerHttpError(400, 'Date de transaction invalide.');
+  }
+
+  const parsedDate = new Date(trimmed);
+  const timeMs = parsedDate.getTime();
+  if (Number.isNaN(timeMs) || !Number.isFinite(timeMs)) {
+    throw new LedgerHttpError(400, 'Date de transaction invalide.');
+  }
+
+  const utcYear = parsedDate.getUTCFullYear();
+  if (
+    !Number.isInteger(utcYear) ||
+    utcYear < MIN_LEDGER_UTC_YEAR ||
+    utcYear > MAX_LEDGER_UTC_YEAR
+  ) {
+    throw new LedgerHttpError(
+      400,
+      'La date de transaction doit correspondre à une année UTC comprise entre 2000 et 9999.'
+    );
+  }
+
+  return parsedDate;
+}
+
+function parseOptionalTransferGroupId(raw: unknown): string {
+  if (raw === undefined || raw === null || raw === '') {
+    return crypto.randomUUID();
+  }
+  if (typeof raw !== 'string') {
+    throw new LedgerHttpError(400, 'Identifiant transferGroupId invalide.');
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (!UUID_REGEX.test(normalized)) {
+    throw new LedgerHttpError(
+      400,
+      'Identifiant transferGroupId invalide : format UUID attendu.'
+    );
+  }
+  return normalized;
+}
+
+interface ResolvedAccountScope {
+  spaceType: 'PERSONAL' | 'BUSINESS';
+  scopeId: number;
+  personalSpaceId: number | null;
+  businessSpaceId: number | null;
+}
+
+function resolveAccountScopeInfo(account: {
+  spaceType: string;
+  scopeId: number | null;
+  personalSpaceId: number | null;
+  businessSpaceId: number | null;
+}): ResolvedAccountScope {
+  if (account.spaceType === 'PERSONAL') {
+    if (account.personalSpaceId === null || account.businessSpaceId !== null) {
+      throw new LedgerHttpError(
+        409,
+        'Périmètre d’espace personnel incohérent ou non initialisé sur le compte.'
+      );
+    }
+    const resolvedScopeId = account.scopeId ?? account.personalSpaceId;
+    if (resolvedScopeId !== account.personalSpaceId || resolvedScopeId <= 0) {
+      throw new LedgerHttpError(
+        409,
+        'Périmètre scope_id incohérent pour ce compte personnel.'
+      );
+    }
+    return {
+      spaceType: 'PERSONAL',
+      scopeId: resolvedScopeId,
+      personalSpaceId: account.personalSpaceId,
+      businessSpaceId: null,
+    };
+  }
+
+  if (account.spaceType === 'BUSINESS') {
+    if (account.businessSpaceId === null || account.personalSpaceId !== null) {
+      throw new LedgerHttpError(
+        409,
+        'Périmètre d’espace professionnel incohérent ou non initialisé sur le compte.'
+      );
+    }
+    const resolvedScopeId = account.scopeId ?? account.businessSpaceId;
+    if (resolvedScopeId !== account.businessSpaceId || resolvedScopeId <= 0) {
+      throw new LedgerHttpError(
+        409,
+        'Périmètre scope_id incohérent pour ce compte professionnel.'
+      );
+    }
+    return {
+      spaceType: 'BUSINESS',
+      scopeId: resolvedScopeId,
+      personalSpaceId: null,
+      businessSpaceId: account.businessSpaceId,
+    };
+  }
+
+  throw new LedgerHttpError(
+    409,
+    'Type d’espace financier du compte invalide.'
+  );
+}
+
+function extractSqlRows(execResult: unknown): Array<Record<string, unknown>> {
+  if (
+    execResult &&
+    typeof execResult === 'object' &&
+    'rows' in execResult &&
+    Array.isArray((execResult as { rows?: unknown[] }).rows)
+  ) {
+    return (execResult as { rows: unknown[] }).rows.filter(
+      (r): r is Record<string, unknown> => Boolean(r) && typeof r === 'object'
+    );
+  }
+  if (Array.isArray(execResult)) {
+    return execResult.filter(
+      (r): r is Record<string, unknown> => Boolean(r) && typeof r === 'object'
+    );
+  }
+  return [];
+}
+
+function assertValidAllocatedReference(
+  rawRef: unknown,
+  prefix: 'NW' | 'TRF',
+  expectedUtcYear: number
+): string {
+  if (typeof rawRef !== 'string') {
+    throw new Error(
+      `Référence ${prefix} retournée par PostgreSQL absente ou invalide.`
+    );
+  }
+  const normalized = rawRef.trim();
+  const pattern = prefix === 'NW' ? NW_REFERENCE_REGEX : TRF_REFERENCE_REGEX;
+  const match = pattern.exec(normalized);
+  if (!match) {
+    throw new Error(
+      `Référence ${prefix} retournée par PostgreSQL non conforme au format attendu.`
+    );
+  }
+  const refYear = Number(match[1]);
+  const refSeq = Number(match[2]);
+  if (
+    !Number.isInteger(refYear) ||
+    refYear < MIN_LEDGER_UTC_YEAR ||
+    refYear > MAX_LEDGER_UTC_YEAR ||
+    refYear !== expectedUtcYear ||
+    !Number.isInteger(refSeq) ||
+    refSeq < 1
+  ) {
+    throw new Error(
+      `Référence ${prefix} retournée par PostgreSQL incohérente avec l’année UTC attendue.`
+    );
+  }
+  return normalized;
+}
+
+async function allocateNwReference(
+  tx: LedgerTransaction,
+  params: {
+    dbUserId: number;
+    spaceType: 'PERSONAL' | 'BUSINESS';
+    scopeId: number;
+    occurredAt: Date;
+  }
+): Promise<string> {
+  const occurredAtIso = params.occurredAt.toISOString();
+  const execResult = await tx.execute(
+    sql`SELECT public.fn_allocate_document_reference(${params.dbUserId}::integer, ${params.spaceType}::text, ${params.scopeId}::integer, 'NW'::text, ${occurredAtIso}::timestamptz) AS reference`
+  );
+
+  const firstRow = extractSqlRows(execResult)[0];
+  let rawRef: unknown;
+  if (firstRow) {
+    rawRef =
+      firstRow.reference ??
+      firstRow.fn_allocate_document_reference ??
+      Object.values(firstRow)[0];
+  }
+
+  return assertValidAllocatedReference(
+    rawRef,
+    'NW',
+    params.occurredAt.getUTCFullYear()
+  );
+}
+
 /**
  * Verrouille de manière déterministe (ordre croissant d'identifiant) une ou plusieurs lignes
  * de financial_accounts appartenant à dbUserId avant toute lecture de solde ou insertion d'écriture.
@@ -225,7 +483,7 @@ async function lockOwnedAccountsForUpdate(
 ) {
   const sortedIds = [...new Set(accountIds)].sort((a, b) => a - b);
   return tx
-    .select(PRE_PHASE1_FINANCIAL_ACCOUNT_COLUMNS)
+    .select(LEDGER_ACCOUNT_COLUMNS)
     .from(financialAccounts)
     .where(
       and(
@@ -262,20 +520,43 @@ async function computeAccountBalanceCents(
   return decimalStringToCents(balanceRow?.balance ?? '0');
 }
 
-function isPgUniqueViolation(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const errObj = error as { code?: unknown; cause?: { code?: unknown } };
-  return errObj.code === '23505' || errObj.cause?.code === '23505';
+function extractPgErrorConstraintAndCode(error: unknown): {
+  code: string | null;
+  constraint: string | null;
+} {
+  let current: unknown = error;
+  const visited = new Set<object>();
+  for (
+    let depth = 0;
+    depth < 12 &&
+    typeof current === 'object' &&
+    current !== null &&
+    !visited.has(current);
+    depth += 1
+  ) {
+    visited.add(current);
+    const rec = current as { code?: unknown; constraint?: unknown; cause?: unknown };
+    if (typeof rec.code === 'string' && rec.code.length > 0) {
+      return {
+        code: rec.code,
+        constraint: typeof rec.constraint === 'string' ? rec.constraint : null,
+      };
+    }
+    current = rec.cause;
+  }
+  return { code: null, constraint: null };
 }
 
 export async function listUserTransactions(
   database: LedgerDatabase,
   dbUserId: number
 ) {
+  const validUserId = assertValidDbUserId(dbUserId);
+
   const rows = await database
-    .select(PRE_PHASE1_TRANSACTION_COLUMNS)
+    .select(LEDGER_TRANSACTION_COLUMNS)
     .from(transactions)
-    .where(eq(transactions.userId, dbUserId))
+    .where(eq(transactions.userId, validUserId))
     .orderBy(desc(transactions.occurredAt));
 
   const accounts = await database
@@ -284,15 +565,18 @@ export async function listUserTransactions(
       name: financialAccounts.name,
     })
     .from(financialAccounts)
-    .where(eq(financialAccounts.userId, dbUserId));
+    .where(eq(financialAccounts.userId, validUserId));
 
   const accountMap = new Map(accounts.map((a) => [a.id, a.name]));
 
   return rows.map((tx) => ({
     id: String(tx.id),
+    referenceCode: tx.referenceCode ?? null,
     accountId: String(tx.accountId),
     accountName: accountMap.get(tx.accountId) ?? 'Compte',
     spaceType: tx.spaceType,
+    scopeId: tx.scopeId ? String(tx.scopeId) : null,
+    personalSpaceId: tx.personalSpaceId ? String(tx.personalSpaceId) : null,
     businessSpaceId: tx.businessSpaceId ? String(tx.businessSpaceId) : null,
     activityId: tx.activityId ? String(tx.activityId) : null,
     direction: tx.direction,
@@ -303,6 +587,7 @@ export async function listUserTransactions(
     label: tx.label,
     channel: tx.channel,
     status: tx.status,
+    transferId: tx.transferId ? String(tx.transferId) : null,
     transferGroupId: tx.transferGroupId,
     reversalOfId: tx.reversalOfId ? String(tx.reversalOfId) : null,
     occurredAt: tx.occurredAt.toISOString(),
@@ -326,6 +611,7 @@ export async function createLedgerAccount(
   dbUserId: number,
   body: CreateAccountPayload
 ) {
+  const validUserId = assertValidDbUserId(dbUserId);
   const spaceType = parseSpaceType(body?.spaceType);
   const name = typeof body?.name === 'string' ? body.name.trim() : '';
   if (!name || name.length > 120) {
@@ -402,142 +688,176 @@ export async function createLedgerAccount(
     }
   }
 
-  return database.transaction(async (tx) => {
-    let resolvedPersonalSpaceId: number | null = null;
-    let resolvedBusinessSpaceId: number | null = null;
-    let resolvedActivityId: number | null = null;
+  return runAuthenticatedTransaction(
+    validUserId,
+    async (tx) => {
+      let resolvedPersonalSpaceId: number | null = null;
+      let resolvedBusinessSpaceId: number | null = null;
+      let resolvedActivityId: number | null = null;
 
-    if (spaceType === 'PERSONAL') {
-      const [ownedPersonal] = await tx
-        .select({ id: personalSpaces.id })
-        .from(personalSpaces)
-        .where(
-          personalSpaceIdInput !== null
-            ? and(
-                eq(personalSpaces.id, personalSpaceIdInput),
-                eq(personalSpaces.userId, dbUserId)
-              )
-            : eq(personalSpaces.userId, dbUserId)
-        )
-        .limit(1);
-
-      if (!ownedPersonal) {
-        throw new LedgerHttpError(
-          404,
-          'Espace personnel introuvable ou non initialisé pour cet utilisateur.'
-        );
-      }
-      resolvedPersonalSpaceId = ownedPersonal.id;
-    } else {
-      const [ownedBusiness] = await tx
-        .select({ id: businessSpaces.id })
-        .from(businessSpaces)
-        .where(
-          and(
-            eq(businessSpaces.id, businessSpaceIdInput!),
-            eq(businessSpaces.userId, dbUserId)
+      if (spaceType === 'PERSONAL') {
+        const [ownedPersonal] = await tx
+          .select({ id: personalSpaces.id })
+          .from(personalSpaces)
+          .where(
+            personalSpaceIdInput !== null
+              ? and(
+                  eq(personalSpaces.id, personalSpaceIdInput),
+                  eq(personalSpaces.userId, validUserId)
+                )
+              : eq(personalSpaces.userId, validUserId)
           )
-        )
-        .limit(1);
+          .limit(1);
 
-      if (!ownedBusiness) {
-        throw new LedgerHttpError(
-          404,
-          'Espace professionnel introuvable ou inaccessible.'
-        );
-      }
-      resolvedBusinessSpaceId = ownedBusiness.id;
-
-      if (activityIdInput !== null) {
-        const [ownedActivity] = await tx
-          .select({
-            id: activities.id,
-            businessSpaceId: activities.businessSpaceId,
-          })
-          .from(activities)
-          .innerJoin(
-            businessSpaces,
-            eq(activities.businessSpaceId, businessSpaces.id)
-          )
+        if (!ownedPersonal) {
+          throw new LedgerHttpError(
+            404,
+            'Espace personnel introuvable ou non initialisé pour cet utilisateur.'
+          );
+        }
+        resolvedPersonalSpaceId = ownedPersonal.id;
+      } else {
+        const [ownedBusiness] = await tx
+          .select({ id: businessSpaces.id })
+          .from(businessSpaces)
           .where(
             and(
-              eq(activities.id, activityIdInput),
-              eq(businessSpaces.userId, dbUserId)
+              eq(businessSpaces.id, businessSpaceIdInput!),
+              eq(businessSpaces.userId, validUserId)
             )
           )
           .limit(1);
 
-        if (!ownedActivity) {
+        if (!ownedBusiness) {
           throw new LedgerHttpError(
             404,
-            'Activité introuvable ou inaccessible.'
+            'Espace professionnel introuvable ou inaccessible.'
           );
         }
-        if (ownedActivity.businessSpaceId !== ownedBusiness.id) {
-          throw new LedgerHttpError(
-            400,
-            'L’activité sélectionnée n’appartient pas à cet espace professionnel.'
-          );
+        resolvedBusinessSpaceId = ownedBusiness.id;
+
+        if (activityIdInput !== null) {
+          const [ownedActivity] = await tx
+            .select({
+              id: activities.id,
+              businessSpaceId: activities.businessSpaceId,
+            })
+            .from(activities)
+            .innerJoin(
+              businessSpaces,
+              eq(activities.businessSpaceId, businessSpaces.id)
+            )
+            .where(
+              and(
+                eq(activities.id, activityIdInput),
+                eq(businessSpaces.userId, validUserId)
+              )
+            )
+            .limit(1);
+
+          if (!ownedActivity) {
+            throw new LedgerHttpError(
+              404,
+              'Activité introuvable ou inaccessible.'
+            );
+          }
+          if (ownedActivity.businessSpaceId !== ownedBusiness.id) {
+            throw new LedgerHttpError(
+              400,
+              'L’activité sélectionnée n’appartient pas à cet espace professionnel.'
+            );
+          }
+          resolvedActivityId = ownedActivity.id;
         }
-        resolvedActivityId = ownedActivity.id;
       }
-    }
 
-    const [created] = await tx
-      .insert(financialAccounts)
-      .values({
-        userId: dbUserId,
-        spaceType,
-        personalSpaceId: resolvedPersonalSpaceId,
-        businessSpaceId: resolvedBusinessSpaceId,
-        activityId: resolvedActivityId,
-        name,
-        accountKind,
-        providerName,
-        currency,
-      })
-      .returning(PRE_PHASE1_FINANCIAL_ACCOUNT_COLUMNS);
+      const resolvedScopeId =
+        spaceType === 'PERSONAL'
+          ? resolvedPersonalSpaceId!
+          : resolvedBusinessSpaceId!;
 
-    let computedBalance = 0;
-    if (openingBalanceCents > 0n) {
-      await tx.insert(transactions).values({
-        userId: dbUserId,
-        accountId: created.id,
+      const [created] = await tx
+        .insert(financialAccounts)
+        .values({
+          userId: validUserId,
+          spaceType,
+          scopeId: resolvedScopeId,
+          personalSpaceId: resolvedPersonalSpaceId,
+          businessSpaceId: resolvedBusinessSpaceId,
+          activityId: resolvedActivityId,
+          name,
+          accountKind,
+          providerName,
+          currency,
+        })
+        .returning(LEDGER_ACCOUNT_COLUMNS);
+
+      if (!created) {
+        throw new Error(
+          'Création du compte financier sans enregistrement retourné.'
+        );
+      }
+
+      let computedBalance = 0;
+      let openingReferenceCode: string | null = null;
+      if (openingBalanceCents > 0n) {
+        const openingOccurredAt = new Date();
+        openingReferenceCode = await allocateNwReference(tx, {
+          dbUserId: validUserId,
+          spaceType,
+          scopeId: resolvedScopeId,
+          occurredAt: openingOccurredAt,
+        });
+
+        await tx.insert(transactions).values({
+          userId: validUserId,
+          accountId: created.id,
+          spaceType: created.spaceType,
+          scopeId: resolvedScopeId,
+          personalSpaceId: created.personalSpaceId,
+          businessSpaceId: created.businessSpaceId,
+          activityId: created.activityId,
+          direction: 'CREDIT',
+          entryKind: 'OPENING_BALANCE',
+          amount: centsToDecimalString(openingBalanceCents),
+          currency: created.currency,
+          category: 'Solde initial',
+          label: `Solde initial — ${created.name}`,
+          channel:
+            accountKind === 'BANK'
+              ? 'BANK_TRANSFER'
+              : accountKind === 'CASH'
+              ? 'CASH'
+              : 'MOBILE_MONEY_MANUAL',
+          status: 'VALIDATED',
+          referenceCode: openingReferenceCode,
+          occurredAt: openingOccurredAt,
+        });
+        computedBalance = centsToNumber(openingBalanceCents);
+      }
+
+      return {
+        id: String(created.id),
         spaceType: created.spaceType,
-        businessSpaceId: created.businessSpaceId,
-        activityId: created.activityId,
-        direction: 'CREDIT',
-        entryKind: 'OPENING_BALANCE',
-        amount: centsToDecimalString(openingBalanceCents),
+        scopeId: String(resolvedScopeId),
+        personalSpaceId: created.personalSpaceId
+          ? String(created.personalSpaceId)
+          : null,
+        businessSpaceId: created.businessSpaceId
+          ? String(created.businessSpaceId)
+          : null,
+        activityId: created.activityId ? String(created.activityId) : null,
+        name: created.name,
+        accountKind: created.accountKind,
+        providerName: created.providerName,
         currency: created.currency,
-        category: 'Solde initial',
-        label: `Solde initial — ${created.name}`,
-        channel:
-          accountKind === 'BANK'
-            ? 'BANK_TRANSFER'
-            : accountKind === 'CASH'
-            ? 'CASH'
-            : 'MOBILE_MONEY_MANUAL',
-        status: 'VALIDATED',
-      });
-      computedBalance = centsToNumber(openingBalanceCents);
-    }
-
-    return {
-      id: String(created.id),
-      spaceType: created.spaceType,
-      businessSpaceId: created.businessSpaceId
-        ? String(created.businessSpaceId)
-        : null,
-      activityId: created.activityId ? String(created.activityId) : null,
-      name: created.name,
-      accountKind: created.accountKind,
-      providerName: created.providerName,
-      currency: created.currency,
-      computedBalance,
-      status: created.isArchived ? ('ARCHIVÉ' as const) : ('ACTIF' as const),
-    };
-  });
+        computedBalance,
+        openingReferenceCode,
+        status: created.isArchived ? ('ARCHIVÉ' as const) : ('ACTIF' as const),
+      };
+    },
+    database
+  );
 }
 
 export interface CreateTransactionPayload {
@@ -556,6 +876,7 @@ export async function createLedgerTransaction(
   dbUserId: number,
   body: CreateTransactionPayload
 ) {
+  const validUserId = assertValidDbUserId(dbUserId);
   const accountId = parseRequiredPositiveInt(
     body?.accountId,
     'Identifiant de compte'
@@ -608,73 +929,93 @@ export async function createLedgerTransaction(
     throw new LedgerHttpError(400, 'Canal de paiement invalide.');
   }
 
-  let occurredAtDate: Date | undefined;
-  if (body?.occurredAt !== undefined && body?.occurredAt !== null && body?.occurredAt !== '') {
-    if (typeof body.occurredAt !== 'string') {
-      throw new LedgerHttpError(400, 'Date de transaction invalide.');
-    }
-    const parsedDate = new Date(body.occurredAt);
-    if (Number.isNaN(parsedDate.getTime())) {
-      throw new LedgerHttpError(400, 'Date de transaction invalide.');
-    }
-    occurredAtDate = parsedDate;
-  }
+  const occurredAtDate = parseLedgerOccurredAt(body?.occurredAt);
 
-  return database.transaction(async (tx) => {
-    const [account] = await lockOwnedAccountsForUpdate(tx, [accountId], dbUserId);
-
-    if (!account) {
-      throw new LedgerHttpError(404, 'Compte introuvable ou inaccessible.');
-    }
-
-    if (account.isArchived) {
-      throw new LedgerHttpError(
-        409,
-        'Ce compte est archivé et ne peut plus recevoir de nouvelles écritures.'
+  return runAuthenticatedTransaction(
+    validUserId,
+    async (tx) => {
+      const [account] = await lockOwnedAccountsForUpdate(
+        tx,
+        [accountId],
+        validUserId
       );
-    }
 
-    // Règle métier actuelle conservée : aucune validation de solde bloquant un EXPENSE manuel (voir audit).
-    const [created] = await tx
-      .insert(transactions)
-      .values({
-        userId: dbUserId,
-        accountId: account.id,
-        spaceType: account.spaceType,
-        businessSpaceId: account.businessSpaceId,
-        activityId: account.activityId,
-        direction,
-        entryKind,
-        amount: centsToDecimalString(amountCents),
-        currency: account.currency,
-        category,
-        label,
-        channel: rawChannel,
-        status: 'VALIDATED',
-        ...(occurredAtDate ? { occurredAt: occurredAtDate } : {}),
-      })
-      .returning(PRE_PHASE1_TRANSACTION_COLUMNS);
+      if (!account) {
+        throw new LedgerHttpError(404, 'Compte introuvable ou inaccessible.');
+      }
 
-    return {
-      id: String(created.id),
-      accountId: String(created.accountId),
-      accountName: account.name,
-      spaceType: created.spaceType,
-      businessSpaceId: created.businessSpaceId
-        ? String(created.businessSpaceId)
-        : null,
-      activityId: created.activityId ? String(created.activityId) : null,
-      direction: created.direction,
-      entryKind: created.entryKind,
-      amount: Number(created.amount),
-      currency: created.currency,
-      category: created.category,
-      label: created.label,
-      channel: created.channel,
-      status: created.status,
-      occurredAt: created.occurredAt.toISOString(),
-    };
-  });
+      if (account.isArchived) {
+        throw new LedgerHttpError(
+          409,
+          'Ce compte est archivé et ne peut plus recevoir de nouvelles écritures.'
+        );
+      }
+
+      const scope = resolveAccountScopeInfo(account);
+      const referenceCode = await allocateNwReference(tx, {
+        dbUserId: validUserId,
+        spaceType: scope.spaceType,
+        scopeId: scope.scopeId,
+        occurredAt: occurredAtDate,
+      });
+
+      // Règle métier actuelle conservée : aucune validation de solde bloquant un EXPENSE manuel (voir audit).
+      const [created] = await tx
+        .insert(transactions)
+        .values({
+          userId: validUserId,
+          accountId: account.id,
+          spaceType: scope.spaceType,
+          scopeId: scope.scopeId,
+          personalSpaceId: scope.personalSpaceId,
+          businessSpaceId: scope.businessSpaceId,
+          activityId: account.activityId,
+          direction,
+          entryKind,
+          amount: centsToDecimalString(amountCents),
+          currency: account.currency,
+          category,
+          label,
+          channel: rawChannel,
+          status: 'VALIDATED',
+          referenceCode,
+          occurredAt: occurredAtDate,
+        })
+        .returning(LEDGER_TRANSACTION_COLUMNS);
+
+      if (!created) {
+        throw new Error(
+          'Enregistrement de la transaction sans ligne retournée.'
+        );
+      }
+
+      return {
+        id: String(created.id),
+        referenceCode: created.referenceCode ?? referenceCode,
+        accountId: String(created.accountId),
+        accountName: account.name,
+        spaceType: created.spaceType,
+        scopeId: String(created.scopeId ?? scope.scopeId),
+        personalSpaceId: created.personalSpaceId
+          ? String(created.personalSpaceId)
+          : null,
+        businessSpaceId: created.businessSpaceId
+          ? String(created.businessSpaceId)
+          : null,
+        activityId: created.activityId ? String(created.activityId) : null,
+        direction: created.direction,
+        entryKind: created.entryKind,
+        amount: Number(created.amount),
+        currency: created.currency,
+        category: created.category,
+        label: created.label,
+        channel: created.channel,
+        status: created.status,
+        occurredAt: created.occurredAt.toISOString(),
+      };
+    },
+    database
+  );
 }
 
 export interface CreateTransferPayload {
@@ -684,11 +1025,12 @@ export interface CreateTransferPayload {
   label?: unknown;
   fees?: unknown;
   exchangeRate?: unknown;
+  transferGroupId?: unknown;
+  occurredAt?: unknown;
 }
 
 export interface TransferTransactionHooks {
   afterAccountLock?: (tx: LedgerTransaction) => Promise<void> | void;
-  beforeCreditInsert?: (tx: LedgerTransaction) => Promise<void> | void;
 }
 
 export async function createLedgerTransfer(
@@ -697,6 +1039,7 @@ export async function createLedgerTransfer(
   body: CreateTransferPayload,
   hooks?: TransferTransactionHooks
 ) {
+  const validUserId = assertValidDbUserId(dbUserId);
   const sourceId = parseRequiredPositiveInt(
     body?.sourceAccountId,
     'Compte source'
@@ -751,99 +1094,125 @@ export async function createLedgerTransfer(
     }
   }
 
-  return database.transaction(async (tx) => {
-    // Stratégie commune : verrouillage déterministe des comptes (ordre croissant d'ID)
-    // avant toute lecture de solde ou insertion d'écriture.
-    const lockedAccounts = await lockOwnedAccountsForUpdate(
-      tx,
-      [sourceId, targetId],
-      dbUserId
-    );
+  const resolvedTransferGroupId = parseOptionalTransferGroupId(
+    body?.transferGroupId
+  );
+  const occurredAtDate = parseLedgerOccurredAt(body?.occurredAt);
 
-    if (hooks?.afterAccountLock) {
-      await hooks.afterAccountLock(tx);
-    }
-
-    const sourceAcc = lockedAccounts.find((a) => a.id === sourceId);
-    const targetAcc = lockedAccounts.find((a) => a.id === targetId);
-
-    if (!sourceAcc || !targetAcc) {
-      throw new LedgerHttpError(
-        404,
-        'Compte source ou destination introuvable ou inaccessible.'
+  return runAuthenticatedTransaction(
+    validUserId,
+    async (tx) => {
+      // Verrouillage déterministe des comptes (ordre croissant d'ID) avant lecture de solde et RPC SQL.
+      const lockedAccounts = await lockOwnedAccountsForUpdate(
+        tx,
+        [sourceId, targetId],
+        validUserId
       );
-    }
 
-    if (sourceAcc.isArchived || targetAcc.isArchived) {
-      throw new LedgerHttpError(
-        409,
-        'Un compte archivé ne peut pas participer à un transfert.'
+      if (hooks?.afterAccountLock) {
+        await hooks.afterAccountLock(tx);
+      }
+
+      const sourceAcc = lockedAccounts.find((a) => a.id === sourceId);
+      const targetAcc = lockedAccounts.find((a) => a.id === targetId);
+
+      if (!sourceAcc || !targetAcc) {
+        throw new LedgerHttpError(
+          404,
+          'Compte source ou destination introuvable ou inaccessible.'
+        );
+      }
+
+      if (sourceAcc.isArchived || targetAcc.isArchived) {
+        throw new LedgerHttpError(
+          409,
+          'Un compte archivé ne peut pas participer à un transfert.'
+        );
+      }
+
+      if (sourceAcc.currency !== targetAcc.currency) {
+        throw new LedgerHttpError(
+          400,
+          `Les devises différentes (${sourceAcc.currency} et ${targetAcc.currency}) ne peuvent jamais être additionnées ou transférées sans opération de change dédiée.`
+        );
+      }
+
+      resolveAccountScopeInfo(sourceAcc);
+      resolveAccountScopeInfo(targetAcc);
+
+      const availableCents = await computeAccountBalanceCents(
+        tx,
+        sourceAcc.id,
+        validUserId
       );
-    }
 
-    if (sourceAcc.currency !== targetAcc.currency) {
-      throw new LedgerHttpError(
-        400,
-        `Les devises différentes (${sourceAcc.currency} et ${targetAcc.currency}) ne peuvent jamais être additionnées ou transférées sans opération de change dédiée.`
+      if (availableCents < amountCents) {
+        throw new LedgerHttpError(
+          409,
+          'Solde disponible insuffisant sur le compte source pour effectuer ce transfert.'
+        );
+      }
+
+      const formattedAmount = centsToDecimalString(amountCents);
+      const occurredAtIso = occurredAtDate.toISOString();
+
+      const execResult = await tx.execute(
+        sql`SELECT transfer_id, transfer_group_id, transfer_reference, debit_reference_code, credit_reference_code, occurred_at
+            FROM public.fn_create_transfer_atomic(
+              ${validUserId}::integer,
+              ${sourceAcc.id}::integer,
+              ${targetAcc.id}::integer,
+              ${formattedAmount}::numeric(18, 2),
+              ${label}::text,
+              ${resolvedTransferGroupId}::uuid,
+              ${occurredAtIso}::timestamptz
+            )`
       );
-    }
 
-    const availableCents = await computeAccountBalanceCents(
-      tx,
-      sourceAcc.id,
-      dbUserId
-    );
+      const row = extractSqlRows(execResult)[0];
+      if (!row) {
+        throw new Error(
+          'Exécution de fn_create_transfer_atomic sans résultat retourné.'
+        );
+      }
 
-    if (availableCents < amountCents) {
-      throw new LedgerHttpError(
-        409,
-        'Solde disponible insuffisant sur le compte source pour effectuer ce transfert.'
+      const rawGroupId = row.transfer_group_id ?? row.transferGroupId;
+      if (
+        typeof rawGroupId !== 'string' ||
+        rawGroupId.trim().toLowerCase() !== resolvedTransferGroupId
+      ) {
+        throw new Error(
+          'Identifiant transfer_group_id retourné par fn_create_transfer_atomic invalide ou discordant.'
+        );
+      }
+
+      const expectedYear = occurredAtDate.getUTCFullYear();
+      const transferReference = assertValidAllocatedReference(
+        row.transfer_reference ?? row.transferReference,
+        'TRF',
+        expectedYear
       );
-    }
+      const debitReferenceCode = assertValidAllocatedReference(
+        row.debit_reference_code ?? row.debitReferenceCode,
+        'NW',
+        expectedYear
+      );
+      const creditReferenceCode = assertValidAllocatedReference(
+        row.credit_reference_code ?? row.creditReferenceCode,
+        'NW',
+        expectedYear
+      );
 
-    const groupId = crypto.randomUUID();
-    const formattedAmount = centsToDecimalString(amountCents);
-
-    await tx.insert(transactions).values({
-      userId: dbUserId,
-      accountId: sourceAcc.id,
-      spaceType: sourceAcc.spaceType,
-      businessSpaceId: sourceAcc.businessSpaceId,
-      activityId: sourceAcc.activityId,
-      direction: 'DEBIT',
-      entryKind: 'TRANSFER',
-      amount: formattedAmount,
-      currency: sourceAcc.currency,
-      category: 'Transfert interne',
-      label: `${label} (Sortie vers ${targetAcc.name})`,
-      channel: 'MANUAL',
-      status: 'VALIDATED',
-      transferGroupId: groupId,
-    });
-
-    if (hooks?.beforeCreditInsert) {
-      await hooks.beforeCreditInsert(tx);
-    }
-
-    await tx.insert(transactions).values({
-      userId: dbUserId,
-      accountId: targetAcc.id,
-      spaceType: targetAcc.spaceType,
-      businessSpaceId: targetAcc.businessSpaceId,
-      activityId: targetAcc.activityId,
-      direction: 'CREDIT',
-      entryKind: 'TRANSFER',
-      amount: formattedAmount,
-      currency: targetAcc.currency,
-      category: 'Transfert interne',
-      label: `${label} (Entrée depuis ${sourceAcc.name})`,
-      channel: 'MANUAL',
-      status: 'VALIDATED',
-      transferGroupId: groupId,
-    });
-
-    return { transferGroupId: groupId, entriesCount: 2 };
-  });
+      return {
+        transferGroupId: rawGroupId.trim().toLowerCase(),
+        entriesCount: 2,
+        transferReference,
+        debitReferenceCode,
+        creditReferenceCode,
+      };
+    },
+    database
+  );
 }
 
 export interface CreateCompensationPayload {
@@ -860,175 +1229,220 @@ export async function createLedgerCompensation(
   body: CreateCompensationPayload,
   hooks?: CompensationTransactionHooks
 ) {
+  const validUserId = assertValidDbUserId(dbUserId);
   const originalId = parseRequiredPositiveInt(
     body?.originalTransactionId,
     'Identifiant d’écriture'
   );
 
-  return database.transaction(async (tx) => {
-    // 1. Repérage léger du compte associé afin de respecter l'ordre canonique de verrouillage :
-    //    toujours verrouiller financial_accounts AVANT transactions (aucun interblocage possible avec
-    //    createLedgerTransaction / createLedgerTransfer).
-    const [origLookup] = await tx
-      .select({ id: transactions.id, accountId: transactions.accountId })
-      .from(transactions)
-      .where(
-        and(
-          eq(transactions.id, originalId),
-          eq(transactions.userId, dbUserId)
+  return runAuthenticatedTransaction(
+    validUserId,
+    async (tx) => {
+      // 1. Repérage léger du compte associé afin de respecter l'ordre canonique de verrouillage :
+      //    toujours verrouiller financial_accounts AVANT transactions (aucun interblocage possible avec
+      //    createLedgerTransaction / createLedgerTransfer).
+      const [origLookup] = await tx
+        .select({ id: transactions.id, accountId: transactions.accountId })
+        .from(transactions)
+        .where(
+          and(
+            eq(transactions.id, originalId),
+            eq(transactions.userId, validUserId)
+          )
         )
-      )
-      .limit(1);
+        .limit(1);
 
-    if (!origLookup) {
-      throw new LedgerHttpError(
-        404,
-        'Écriture d’origine introuvable ou inaccessible.'
-      );
-    }
-
-    // 2. Verrouillage exclusif du compte financier associé
-    const [account] = await lockOwnedAccountsForUpdate(
-      tx,
-      [origLookup.accountId],
-      dbUserId
-    );
-
-    if (!account) {
-      throw new LedgerHttpError(
-        404,
-        'Compte associé introuvable ou inaccessible.'
-      );
-    }
-
-    if (hooks?.afterAccountLock) {
-      await hooks.afterAccountLock(tx);
-    }
-
-    // 3. Verrouillage exclusif de l'écriture d'origine
-    const [orig] = await tx
-      .select(PRE_PHASE1_TRANSACTION_COLUMNS)
-      .from(transactions)
-      .where(
-        and(
-          eq(transactions.id, originalId),
-          eq(transactions.userId, dbUserId)
-        )
-      )
-      .for('update')
-      .limit(1);
-
-    if (!orig) {
-      throw new LedgerHttpError(
-        404,
-        'Écriture d’origine introuvable ou inaccessible.'
-      );
-    }
-
-    if (account.isArchived) {
-      throw new LedgerHttpError(
-        409,
-        'Ce compte est archivé et ne peut pas recevoir d’écriture compensatoire.'
-      );
-    }
-
-    if (
-      orig.spaceType !== account.spaceType ||
-      (orig.businessSpaceId ?? null) !== (account.businessSpaceId ?? null) ||
-      (orig.activityId ?? null) !== (account.activityId ?? null)
-    ) {
-      throw new LedgerHttpError(
-        409,
-        'Incohérence détectée entre l’écriture d’origine et le rattachement du compte.'
-      );
-    }
-
-    if (orig.status !== 'VALIDATED') {
-      throw new LedgerHttpError(
-        409,
-        'Seule une écriture validée peut faire l’objet d’une compensation.'
-      );
-    }
-
-    if (orig.entryKind === 'OPENING_BALANCE') {
-      throw new LedgerHttpError(
-        409,
-        'Une écriture de solde initial ne peut pas être compensée.'
-      );
-    }
-
-    if (orig.entryKind === 'COMPENSATION' || orig.reversalOfId !== null) {
-      throw new LedgerHttpError(
-        409,
-        'Une écriture compensatoire ne peut pas être compensée à son tour.'
-      );
-    }
-
-    if (orig.entryKind === 'TRANSFER') {
-      throw new LedgerHttpError(
-        409,
-        'Une écriture issue d’un transfert interne ne peut pas être compensée individuellement.'
-      );
-    }
-
-    const [existingReversal] = await tx
-      .select({ id: transactions.id })
-      .from(transactions)
-      .where(eq(transactions.reversalOfId, orig.id))
-      .limit(1);
-
-    if (existingReversal) {
-      throw new LedgerHttpError(
-        409,
-        'Cette écriture a déjà fait l’objet d’une compensation.'
-      );
-    }
-
-    const origAmountCents = decimalStringToCents(orig.amount);
-    if (orig.direction === 'CREDIT') {
-      const availableCents = await computeAccountBalanceCents(
-        tx,
-        account.id,
-        dbUserId
-      );
-      if (availableCents < origAmountCents) {
+      if (!origLookup) {
         throw new LedgerHttpError(
-          409,
-          'Solde disponible insuffisant sur le compte pour compenser cette écriture créditrice sans créer de découvert.'
+          404,
+          'Écriture d’origine introuvable ou inaccessible.'
         );
       }
-    }
 
-    try {
-      const [created] = await tx
-        .insert(transactions)
-        .values({
-          userId: dbUserId,
-          accountId: orig.accountId,
-          spaceType: orig.spaceType,
-          businessSpaceId: orig.businessSpaceId,
-          activityId: orig.activityId,
-          direction: orig.direction === 'CREDIT' ? 'DEBIT' : 'CREDIT',
-          entryKind: 'COMPENSATION',
-          amount: centsToDecimalString(origAmountCents),
-          currency: orig.currency,
-          category: 'Correction comptable',
-          label: `Écriture compensatoire — ${orig.label}`,
-          channel: 'MANUAL',
-          status: 'VALIDATED',
-          reversalOfId: orig.id,
-        })
-        .returning({ id: transactions.id });
+      // 2. Verrouillage exclusif du compte financier associé
+      const [account] = await lockOwnedAccountsForUpdate(
+        tx,
+        [origLookup.accountId],
+        validUserId
+      );
 
-      return { id: String(created.id), reversalOfId: String(orig.id) };
-    } catch (error) {
-      if (isPgUniqueViolation(error)) {
+      if (!account) {
+        throw new LedgerHttpError(
+          404,
+          'Compte associé introuvable ou inaccessible.'
+        );
+      }
+
+      if (hooks?.afterAccountLock) {
+        await hooks.afterAccountLock(tx);
+      }
+
+      // 3. Verrouillage exclusif de l'écriture d'origine
+      const [orig] = await tx
+        .select(LEDGER_TRANSACTION_COLUMNS)
+        .from(transactions)
+        .where(
+          and(
+            eq(transactions.id, originalId),
+            eq(transactions.userId, validUserId)
+          )
+        )
+        .for('update')
+        .limit(1);
+
+      if (!orig) {
+        throw new LedgerHttpError(
+          404,
+          'Écriture d’origine introuvable ou inaccessible.'
+        );
+      }
+
+      if (account.isArchived) {
+        throw new LedgerHttpError(
+          409,
+          'Ce compte est archivé et ne peut pas recevoir d’écriture compensatoire.'
+        );
+      }
+
+      const accountScope = resolveAccountScopeInfo(account);
+
+      if (
+        orig.spaceType !== accountScope.spaceType ||
+        (orig.scopeId !== null && orig.scopeId !== accountScope.scopeId) ||
+        (orig.personalSpaceId !== null &&
+          orig.personalSpaceId !== accountScope.personalSpaceId) ||
+        (orig.businessSpaceId ?? null) !==
+          (accountScope.businessSpaceId ?? null) ||
+        (orig.activityId ?? null) !== (account.activityId ?? null)
+      ) {
+        throw new LedgerHttpError(
+          409,
+          'Incohérence détectée entre l’écriture d’origine et le rattachement du compte.'
+        );
+      }
+
+      if (orig.status !== 'VALIDATED') {
+        throw new LedgerHttpError(
+          409,
+          'Seule une écriture validée peut faire l’objet d’une compensation.'
+        );
+      }
+
+      if (orig.entryKind === 'OPENING_BALANCE') {
+        throw new LedgerHttpError(
+          409,
+          'Une écriture de solde initial ne peut pas être compensée.'
+        );
+      }
+
+      if (orig.entryKind === 'COMPENSATION' || orig.reversalOfId !== null) {
+        throw new LedgerHttpError(
+          409,
+          'Une écriture compensatoire ne peut pas être compensée à son tour.'
+        );
+      }
+
+      if (
+        orig.entryKind === 'TRANSFER' ||
+        orig.transferGroupId !== null ||
+        orig.transferId !== null
+      ) {
+        throw new LedgerHttpError(
+          409,
+          'Une écriture issue d’un transfert interne ne peut pas être compensée individuellement.'
+        );
+      }
+
+      const [existingReversal] = await tx
+        .select({ id: transactions.id })
+        .from(transactions)
+        .where(eq(transactions.reversalOfId, orig.id))
+        .limit(1);
+
+      if (existingReversal) {
         throw new LedgerHttpError(
           409,
           'Cette écriture a déjà fait l’objet d’une compensation.'
         );
       }
-      throw error;
-    }
-  });
+
+      const origAmountCents = decimalStringToCents(orig.amount);
+      if (orig.direction === 'CREDIT') {
+        const availableCents = await computeAccountBalanceCents(
+          tx,
+          account.id,
+          validUserId
+        );
+        if (availableCents < origAmountCents) {
+          throw new LedgerHttpError(
+            409,
+            'Solde disponible insuffisant sur le compte pour compenser cette écriture créditrice sans créer de découvert.'
+          );
+        }
+      }
+
+      const compOccurredAt = new Date();
+      const referenceCode = await allocateNwReference(tx, {
+        dbUserId: validUserId,
+        spaceType: accountScope.spaceType,
+        scopeId: accountScope.scopeId,
+        occurredAt: compOccurredAt,
+      });
+
+      try {
+        const [created] = await tx
+          .insert(transactions)
+          .values({
+            userId: validUserId,
+            accountId: orig.accountId,
+            spaceType: accountScope.spaceType,
+            scopeId: accountScope.scopeId,
+            personalSpaceId: accountScope.personalSpaceId,
+            businessSpaceId: accountScope.businessSpaceId,
+            activityId: account.activityId,
+            direction: orig.direction === 'CREDIT' ? 'DEBIT' : 'CREDIT',
+            entryKind: 'COMPENSATION',
+            amount: centsToDecimalString(origAmountCents),
+            currency: orig.currency,
+            category: 'Correction comptable',
+            label: `Écriture compensatoire — ${orig.label}`,
+            channel: 'MANUAL',
+            status: 'VALIDATED',
+            referenceCode,
+            reversalOfId: orig.id,
+            occurredAt: compOccurredAt,
+          })
+          .returning({
+            id: transactions.id,
+            referenceCode: transactions.referenceCode,
+          });
+
+        if (!created) {
+          throw new Error(
+            'Création de l’écriture compensatoire sans enregistrement retourné.'
+          );
+        }
+
+        return {
+          id: String(created.id),
+          reversalOfId: String(orig.id),
+          referenceCode: created.referenceCode ?? referenceCode,
+        };
+      } catch (error) {
+        const pgInfo = extractPgErrorConstraintAndCode(error);
+        if (
+          pgInfo.code === '23505' &&
+          (pgInfo.constraint === 'uq_transactions_reversal_of_id' ||
+            pgInfo.constraint === null)
+        ) {
+          throw new LedgerHttpError(
+            409,
+            'Cette écriture a déjà fait l’objet d’une compensation.'
+          );
+        }
+        throw error;
+      }
+    },
+    database
+  );
 }

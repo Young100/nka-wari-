@@ -1,13 +1,18 @@
 import { NextFunction, Response, Router } from 'express';
 import { db } from '../../../db/index.ts';
-import { getOrCreateUser } from '../../../db/users.ts';
+import {
+  logPostgresError,
+  mapPostgresError,
+  toClientErrorPayload,
+} from '../../../db/pg-errors.ts';
+import { resolveDbUserFromRequest } from '../../../db/users.ts';
 import { AuthRequest, requireAuth } from '../../../middleware/auth.ts';
 import {
   createLedgerAccount,
   createLedgerCompensation,
   createLedgerTransaction,
   createLedgerTransfer,
-  LedgerHttpError,
+  type LedgerDatabase,
   listUserTransactions,
 } from './ledger.service.ts';
 
@@ -17,33 +22,40 @@ type LedgerAuthMiddleware = (
   next: NextFunction
 ) => unknown;
 
+export interface LedgerRouterDependencies {
+  authMiddleware?: LedgerAuthMiddleware;
+  database?: LedgerDatabase;
+  resolveUser?: typeof resolveDbUserFromRequest;
+}
+
 function handleLedgerError(
   res: Response,
   context: string,
   fallbackMessage: string,
   error: unknown
 ) {
-  if (error instanceof LedgerHttpError) {
-    return res.status(error.statusCode).json({ error: error.message });
-  }
-  console.error(`Erreur ${context}:`, error);
-  return res.status(500).json({ error: fallbackMessage });
+  const mapped = mapPostgresError(error, { fallbackMessage });
+  logPostgresError(context, mapped, error);
+  return res.status(mapped.statusCode).json(toClientErrorPayload(mapped));
 }
 
 export function createLedgerRouter(
-  authMiddleware: LedgerAuthMiddleware = requireAuth
+  authOrDeps: LedgerAuthMiddleware | LedgerRouterDependencies = {}
 ) {
+  const deps: LedgerRouterDependencies =
+    typeof authOrDeps === 'function' ? { authMiddleware: authOrDeps } : authOrDeps;
+  const authMiddleware = deps.authMiddleware ?? requireAuth;
+  const database = deps.database ?? db;
+  const resolveUser = deps.resolveUser ?? resolveDbUserFromRequest;
+
   const router = Router();
 
   router.use(authMiddleware);
 
   router.get('/transactions', async (req: AuthRequest, res) => {
     try {
-      const uid = req.user!.uid;
-      const email = req.user!.email ?? `${uid}@nkawari.local`;
-      const dbUser = await getOrCreateUser(uid, email);
-
-      const items = await listUserTransactions(db, dbUser.id);
+      const dbUser = await resolveUser(req);
+      const items = await listUserTransactions(database, dbUser.id);
       return res.json(items);
     } catch (error) {
       return handleLedgerError(
@@ -57,11 +69,8 @@ export function createLedgerRouter(
 
   router.post('/accounts', async (req: AuthRequest, res) => {
     try {
-      const uid = req.user!.uid;
-      const email = req.user!.email ?? `${uid}@nkawari.local`;
-      const dbUser = await getOrCreateUser(uid, email);
-
-      const created = await createLedgerAccount(db, dbUser.id, req.body ?? {});
+      const dbUser = await resolveUser(req);
+      const created = await createLedgerAccount(database, dbUser.id, req.body ?? {});
       return res.status(201).json(created);
     } catch (error) {
       return handleLedgerError(
@@ -75,11 +84,8 @@ export function createLedgerRouter(
 
   router.post('/transactions', async (req: AuthRequest, res) => {
     try {
-      const uid = req.user!.uid;
-      const email = req.user!.email ?? `${uid}@nkawari.local`;
-      const dbUser = await getOrCreateUser(uid, email);
-
-      const created = await createLedgerTransaction(db, dbUser.id, req.body ?? {});
+      const dbUser = await resolveUser(req);
+      const created = await createLedgerTransaction(database, dbUser.id, req.body ?? {});
       return res.status(201).json(created);
     } catch (error) {
       return handleLedgerError(
@@ -94,11 +100,8 @@ export function createLedgerRouter(
   // Transfert constitué de 2 écritures liées (même devise obligatoire)
   router.post('/transfers', async (req: AuthRequest, res) => {
     try {
-      const uid = req.user!.uid;
-      const email = req.user!.email ?? `${uid}@nkawari.local`;
-      const dbUser = await getOrCreateUser(uid, email);
-
-      const result = await createLedgerTransfer(db, dbUser.id, req.body ?? {});
+      const dbUser = await resolveUser(req);
+      const result = await createLedgerTransfer(database, dbUser.id, req.body ?? {});
       return res.status(201).json(result);
     } catch (error) {
       return handleLedgerError(
@@ -113,11 +116,8 @@ export function createLedgerRouter(
   // Correction par écriture compensatoire (immuabilité des écritures validées)
   router.post('/compensations', async (req: AuthRequest, res) => {
     try {
-      const uid = req.user!.uid;
-      const email = req.user!.email ?? `${uid}@nkawari.local`;
-      const dbUser = await getOrCreateUser(uid, email);
-
-      const result = await createLedgerCompensation(db, dbUser.id, req.body ?? {});
+      const dbUser = await resolveUser(req);
+      const result = await createLedgerCompensation(database, dbUser.id, req.body ?? {});
       return res.status(201).json(result);
     } catch (error) {
       return handleLedgerError(

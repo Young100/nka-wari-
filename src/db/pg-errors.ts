@@ -41,10 +41,18 @@ const USER_INPUT_NOT_NULL_COLUMNS = new Set([
   'sector',
   'code',
   'account_kind',
+  'provider_name',
   'direction',
   'channel',
   'email',
+  'occurred_at',
 ]);
+
+const INTERNAL_NULL_VALUE_PATTERN =
+  /\b(nkawari\.auth_user_id|auth_user_id|scope_id|source_scope_id|user_id|space_type|source_space_type|personal_space_id|business_space_id|source_personal_space_id|source_business_space_id|transfer_group_id|transfer_id|reference_code|document_counters|set_config|into strict)\b/i;
+
+const USER_INPUT_NULL_PARAM_PATTERN =
+  /\b(?:p_)?(name|label|amount|currency|category|sector|code|account_kind|provider_name|direction|channel|email|occurred_at)\b/i;
 
 const INTERNAL_INVARIANT_CHECK_CONSTRAINTS = new Set([
   'chk_financial_accounts_space_scope',
@@ -90,16 +98,24 @@ function isSupportedHttpStatus(code: unknown): code is SupportedHttpStatus {
   );
 }
 
+const MAX_CAUSE_DEPTH = 12;
+
 /**
  * Extrait les métadonnées PostgreSQL depuis une erreur `pg` directe
- * ou encapsulée via `error.cause` (comportement Drizzle ORM).
+ * ou encapsulée via `error.cause` sur plusieurs niveaux (comportement Drizzle / services).
  */
 export function extractPostgresErrorDetails(
   error: unknown
 ): PgErrorDetails | null {
   let current: unknown = error;
+  const visited = new Set<object>();
 
-  for (let depth = 0; depth < 4 && isRecord(current); depth += 1) {
+  for (
+    let depth = 0;
+    depth < MAX_CAUSE_DEPTH && isRecord(current) && !visited.has(current);
+    depth += 1
+  ) {
+    visited.add(current);
     const code = readOptionalString(current, 'code');
     if (code && /^[0-9A-Z]{5}$/.test(code)) {
       return {
@@ -232,6 +248,60 @@ function mapNotNullViolation(details: PgErrorDetails): MappedPostgresError {
     category: 'INTERNAL_ANOMALY',
     clientMessage:
       'Anomalie interne : une donnée structurelle requise est absente.',
+    sqlState: details.code,
+    constraintName: details.constraint,
+    tableName: details.table,
+    columnName: details.column,
+  };
+}
+
+function mapNullValueNotAllowed(details: PgErrorDetails): MappedPostgresError {
+  if (details.column) {
+    if (USER_INPUT_NOT_NULL_COLUMNS.has(details.column)) {
+      return {
+        statusCode: 400,
+        category: 'USER_INPUT',
+        clientMessage:
+          'Un paramètre ou champ obligatoire est manquant ou invalide.',
+        sqlState: details.code,
+        constraintName: details.constraint,
+        tableName: details.table,
+        columnName: details.column,
+      };
+    }
+
+    return {
+      statusCode: 500,
+      category: 'INTERNAL_ANOMALY',
+      clientMessage: 'Anomalie interne : valeur nulle non autorisée.',
+      sqlState: details.code,
+      constraintName: details.constraint,
+      tableName: details.table,
+      columnName: details.column,
+    };
+  }
+
+  const combinedContext = `${details.message ?? ''} ${details.detail ?? ''}`;
+  if (
+    !INTERNAL_NULL_VALUE_PATTERN.test(combinedContext) &&
+    USER_INPUT_NULL_PARAM_PATTERN.test(combinedContext)
+  ) {
+    return {
+      statusCode: 400,
+      category: 'USER_INPUT',
+      clientMessage:
+        'Un paramètre ou champ obligatoire est manquant ou invalide.',
+      sqlState: details.code,
+      constraintName: details.constraint,
+      tableName: details.table,
+      columnName: details.column,
+    };
+  }
+
+  return {
+    statusCode: 500,
+    category: 'INTERNAL_ANOMALY',
+    clientMessage: 'Anomalie interne : valeur nulle non autorisée.',
     sqlState: details.code,
     constraintName: details.constraint,
     tableName: details.table,
@@ -431,11 +501,25 @@ export function mapPostgresError(
           tableName: pgDetails.table,
           columnName: pgDetails.column,
         };
+      case '22004':
+        return mapNullValueNotAllowed(pgDetails);
       case '22007':
         return {
           statusCode: 400,
           category: 'USER_INPUT',
           clientMessage: 'Format de date ou d’heure invalide.',
+          sqlState: pgDetails.code,
+          constraintName: pgDetails.constraint,
+          tableName: pgDetails.table,
+          columnName: pgDetails.column,
+        };
+      case '40001':
+      case '40P01':
+        return {
+          statusCode: 409,
+          category: 'CONFLICT',
+          clientMessage:
+            'Conflit d’accès simultané détecté. Veuillez réessayer l’opération.',
           sqlState: pgDetails.code,
           constraintName: pgDetails.constraint,
           tableName: pgDetails.table,

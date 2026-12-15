@@ -479,6 +479,7 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
   const {
     user,
     loading: authLoading,
+    authReady,
     authError: rawAuthError,
     signInWithGoogle,
     logout,
@@ -547,8 +548,15 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
         mode: dataSourceMode,
         getAuthToken: getIdToken,
         demoStore: demoStoreRef.current ?? undefined,
+        user: user
+          ? {
+              uid: user.uid,
+              email: user.email,
+              displayName: user.displayName,
+            }
+          : null,
       }),
-    [dataSourceMode, getIdToken]
+    [dataSourceMode, getIdToken, user?.uid, user?.email, user?.displayName]
   );
 
   const authError = useMemo(
@@ -752,7 +760,13 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
   );
 
   const loadTransactionsModule = useCallback(
-    async (epoch: number): Promise<{ ok: boolean; error: string | null }> => {
+    async (
+      epoch: number
+    ): Promise<{
+      ok: boolean;
+      error: string | null;
+      transactions?: TransactionEntry[];
+    }> => {
       setModuleLoading(['transactions']);
       try {
         const txList = await repositories.ledger.getTransactions();
@@ -768,7 +782,7 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
           ...prev,
           transactions: { status: 'ready', error: null, retryable: true, updatedAt: now },
         }));
-        return { ok: true, error: null };
+        return { ok: true, error: null, transactions: txList };
       } catch (err: unknown) {
         if (epoch !== sessionEpochRef.current) {
           return { ok: false, error: null };
@@ -793,10 +807,86 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
     [repositories, setModuleLoading]
   );
 
+  const loadOperationsModule = useCallback(
+    async (epoch: number): Promise<{ ok: boolean; error: string | null }> => {
+      if (!repositories.operations) {
+        const now = Date.now();
+        setModuleStates((prev) => ({
+          ...prev,
+          budgets: { status: 'ready', error: null, retryable: true, updatedAt: now },
+          savings: { status: 'ready', error: null, retryable: true, updatedAt: now },
+          businessOps: { status: 'ready', error: null, retryable: true, updatedAt: now },
+        }));
+        return { ok: true, error: null };
+      }
+
+      setModuleLoading(['budgets', 'savings', 'businessOps']);
+      try {
+        const snapshot = await repositories.operations.loadOperationalSnapshot();
+        if (epoch !== sessionEpochRef.current) {
+          return { ok: false, error: null };
+        }
+        const now = Date.now();
+        setBudgets(snapshot.budgets);
+        setSavingsGoals(snapshot.savingsGoals);
+        setClients(snapshot.clients);
+        setQuotes(snapshot.quotes);
+        setInvoices(snapshot.invoices);
+        setPayments(snapshot.payments);
+        setExpenses(snapshot.expenses);
+        setSuppliers(snapshot.suppliers);
+        setReminderLogs(snapshot.reminderLogs);
+        setNotifications(snapshot.notifications);
+        setModuleStates((prev) => ({
+          ...prev,
+          budgets: { status: 'ready', error: null, retryable: true, updatedAt: now },
+          savings: { status: 'ready', error: null, retryable: true, updatedAt: now },
+          businessOps: { status: 'ready', error: null, retryable: true, updatedAt: now },
+        }));
+        return { ok: true, error: null };
+      } catch (err: unknown) {
+        if (epoch !== sessionEpochRef.current) {
+          return { ok: false, error: null };
+        }
+        const appErr = normalizeAppError(
+          err,
+          'Impossible de charger vos budgets, épargnes et opérations commerciales.'
+        );
+        setModuleStates((prev) => ({
+          ...prev,
+          budgets: {
+            status: 'error',
+            error: appErr.message,
+            retryable: appErr.retryable,
+            updatedAt: prev.budgets.updatedAt,
+          },
+          savings: {
+            status: 'error',
+            error: appErr.message,
+            retryable: appErr.retryable,
+            updatedAt: prev.savings.updatedAt,
+          },
+          businessOps: {
+            status: 'error',
+            error: appErr.message,
+            retryable: appErr.retryable,
+            updatedAt: prev.businessOps.updatedAt,
+          },
+        }));
+        return { ok: false, error: appErr.message };
+      }
+    },
+    [repositories, setModuleLoading]
+  );
+
   const loadCloudData = useCallback(
     async (options?: {
       clearStaleFirst?: boolean;
-    }): Promise<{ overviewOk: boolean; accounts: FinancialAccount[] }> => {
+    }): Promise<{
+      overviewOk: boolean;
+      accounts: FinancialAccount[];
+      transactions: TransactionEntry[];
+    }> => {
       const epoch = sessionEpochRef.current;
       if (options?.clearStaleFirst) {
         resetToEmptyWorkspaceState();
@@ -806,27 +896,21 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
       setSyncError(null);
 
       try {
-        // Modules locaux en attente du Lot Supabase : marqués prêts avec état vide propre en session authentifiée
-        const now = Date.now();
-        setModuleStates((prev) => ({
-          ...prev,
-          budgets: { status: 'ready', error: null, retryable: true, updatedAt: now },
-          savings: { status: 'ready', error: null, retryable: true, updatedAt: now },
-          businessOps: { status: 'ready', error: null, retryable: true, updatedAt: now },
-        }));
-
-        const [overviewResult, txResult] = await Promise.all([
+        const [overviewResult, txResult, opsResult] = await Promise.all([
           loadOverviewModule(epoch),
           loadTransactionsModule(epoch),
+          loadOperationsModule(epoch),
         ]);
 
         if (epoch !== sessionEpochRef.current) {
-          return { overviewOk: false, accounts: [] };
+          return { overviewOk: false, accounts: [], transactions: [] };
         }
 
-        const errors = [overviewResult.error, txResult.error].filter(
-          (msg): msg is string => Boolean(msg)
-        );
+        const errors = [
+          overviewResult.error,
+          txResult.error,
+          opsResult.error,
+        ].filter((msg): msg is string => Boolean(msg));
         if (errors.length > 0) {
           setSyncError(errors[0]);
         } else {
@@ -836,10 +920,11 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
         return {
           overviewOk: overviewResult.ok,
           accounts: overviewResult.accounts ?? [],
+          transactions: txResult.transactions ?? [],
         };
       } catch (err: unknown) {
         if (epoch !== sessionEpochRef.current) {
-          return { overviewOk: false, accounts: [] };
+          return { overviewOk: false, accounts: [], transactions: [] };
         }
         const appErr = normalizeAppError(
           err,
@@ -851,8 +936,11 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
           spaces: { status: 'error', error: appErr.message, retryable: appErr.retryable, updatedAt: prev.spaces.updatedAt },
           accounts: { status: 'error', error: appErr.message, retryable: appErr.retryable, updatedAt: prev.accounts.updatedAt },
           transactions: { status: 'error', error: appErr.message, retryable: appErr.retryable, updatedAt: prev.transactions.updatedAt },
+          budgets: { status: 'error', error: appErr.message, retryable: appErr.retryable, updatedAt: prev.budgets.updatedAt },
+          savings: { status: 'error', error: appErr.message, retryable: appErr.retryable, updatedAt: prev.savings.updatedAt },
+          businessOps: { status: 'error', error: appErr.message, retryable: appErr.retryable, updatedAt: prev.businessOps.updatedAt },
         }));
-        return { overviewOk: false, accounts: [] };
+        return { overviewOk: false, accounts: [], transactions: [] };
       } finally {
         if (epoch === sessionEpochRef.current) {
           setGlobalSyncing(false);
@@ -860,7 +948,12 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
         }
       }
     },
-    [loadOverviewModule, loadTransactionsModule, resetToEmptyWorkspaceState]
+    [
+      loadOperationsModule,
+      loadOverviewModule,
+      loadTransactionsModule,
+      resetToEmptyWorkspaceState,
+    ]
   );
 
   const retryModule = useCallback(
@@ -916,16 +1009,24 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
         return;
       }
 
-      // Pour les modules préparés avant connexion Supabase (budgets, savings, businessOps)
-      const now = Date.now();
-      setModuleStates((prev) => ({
-        ...prev,
-        [moduleKey]: { status: 'ready', error: null, retryable: true, updatedAt: now },
-      }));
+      const opsRes = await loadOperationsModule(epoch);
+      if (epoch !== sessionEpochRef.current) return;
+      if (opsRes.ok) {
+        setSyncError((prev) =>
+          moduleStatesRef.current.accounts.status === 'error' ||
+          moduleStatesRef.current.spaces.status === 'error' ||
+          moduleStatesRef.current.transactions.status === 'error'
+            ? prev
+            : null
+        );
+      } else if (opsRes.error) {
+        setSyncError(opsRes.error);
+      }
     },
     [
       isDemoMode,
       loadAccountsModule,
+      loadOperationsModule,
       loadOverviewModule,
       loadTransactionsModule,
       user,
@@ -933,7 +1034,7 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
   );
 
   useEffect(() => {
-    if (authLoading) return;
+    if (!authReady || authLoading) return;
     sessionEpochRef.current += 1;
     const prevUid = prevUserUidRef.current;
     prevUserUidRef.current = user?.uid ?? null;
@@ -956,7 +1057,7 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
       setWorkspaceReady(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.uid, authLoading]);
+  }, [user?.uid, authReady, authLoading]);
 
   const activeBusiness = useMemo(
     () =>
@@ -1239,7 +1340,11 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
             };
           }
           const cloudSync = await loadCloudData();
-          return { ok: cloudSync.overviewOk, accounts: cloudSync.accounts };
+          return {
+            ok: cloudSync.overviewOk,
+            accounts: cloudSync.accounts,
+            transactions: cloudSync.transactions,
+          };
         },
       });
 
@@ -1308,10 +1413,22 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
 
   /* ---------- Handlers interactifs UI Kit (Budgets, Épargne, CRM, Facturation, Fournisseurs) ---------- */
   const handleToggleArchiveAccount = useCallback(
-    (accountId: string) => {
-      if (repositories.mode === 'DEMO' && repositories.accounts.capabilities.canArchive) {
-        void repositories.accounts.toggleArchiveAccount(accountId);
+    async (accountId: string) => {
+      if (repositories.accounts.capabilities.canArchive) {
+        const updated = await repositories.accounts.toggleArchiveAccount(accountId);
+        setAccounts((prev) =>
+          prev.map((a) => (a.id === accountId ? { ...a, status: updated.status } : a))
+        );
+        setFeedback({
+          kind: 'success',
+          message:
+            updated.status === 'ARCHIVÉ'
+              ? 'Le compte a été archivé. Son historique immuable reste consultable.'
+              : 'Le compte a été réactivé.',
+        });
+        return;
       }
+
       let nextLabel = 'ARCHIVÉ';
       setAccounts((prev) =>
         prev.map((a) => {
@@ -1333,76 +1450,102 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
   );
 
   const handleAddBudget = useCallback(
-    (budget: Omit<BudgetItem, 'id' | 'spent'>) => {
-      const created: BudgetItem = {
-        ...budget,
-        id: createTechnicalId('bud'),
-        spent: 0,
-      };
+    async (budget: Omit<BudgetItem, 'id' | 'spent'>) => {
+      const created: BudgetItem = repositories.operations
+        ? await repositories.operations.addBudget(budget)
+        : {
+            ...budget,
+            id: createTechnicalId('bud'),
+            spent: 0,
+          };
       setBudgets((prev) => [created, ...prev]);
       setFeedback({
         kind: 'success',
         message: `Le budget « ${created.name || created.category} » a bien été créé.`,
       });
     },
-    []
+    [repositories]
   );
 
   const handleAddSavingsGoal = useCallback(
-    (goal: Omit<SavingsGoal, 'id' | 'currentAmount' | 'contributions'>) => {
+    async (goal: Omit<SavingsGoal, 'id' | 'currentAmount' | 'contributions'>) => {
       const linkedAcc = goal.linkedAccountId
         ? accounts.find((a) => a.id === goal.linkedAccountId)
         : undefined;
-      const created: SavingsGoal = {
+      const initialAmount =
+        goal.mode === 'LINKED_ACCOUNT' && linkedAcc
+          ? Math.max(0, linkedAcc.computedBalance)
+          : 0;
+      const goalWithLinked: Omit<SavingsGoal, 'id' | 'currentAmount' | 'contributions'> = {
         ...goal,
-        id: createTechnicalId('sav'),
         linkedAccountName: linkedAcc?.name ?? goal.linkedAccountName,
-        currentAmount:
-          goal.mode === 'LINKED_ACCOUNT' && linkedAcc
-            ? Math.max(0, linkedAcc.computedBalance)
-            : 0,
-        contributions: [],
       };
+      const created: SavingsGoal = repositories.operations
+        ? await repositories.operations.addSavingsGoal(goalWithLinked, initialAmount)
+        : {
+            ...goalWithLinked,
+            id: createTechnicalId('sav'),
+            currentAmount: initialAmount,
+            contributions: [],
+          };
       setSavingsGoals((prev) => [created, ...prev]);
       setFeedback({
         kind: 'success',
         message: `L’objectif d’épargne « ${created.title} » a bien été créé.`,
       });
     },
-    [accounts]
+    [accounts, repositories]
   );
 
   const handleAddSavingsContribution = useCallback(
-    (goalId: string, amount: number, note: string) => {
-      const today = new Date().toISOString().slice(0, 10);
-      setSavingsGoals((prev) =>
-        prev.map((g) => {
-          if (g.id !== goalId) return g;
-          const contrib = {
-            id: createTechnicalId('contrib'),
-            goalId,
-            amount,
-            currency: g.currency,
-            date: today,
-            note,
-          };
-          return {
-            ...g,
-            currentAmount: g.currentAmount + amount,
-            contributions: [contrib, ...(g.contributions ?? [])],
-          };
-        })
-      );
+    async (goalId: string, amount: number, note: string) => {
+      if (repositories.operations) {
+        const contrib = await repositories.operations.addSavingsContribution(
+          goalId,
+          amount,
+          note
+        );
+        setSavingsGoals((prev) =>
+          prev.map((g) => {
+            if (g.id !== goalId) return g;
+            return {
+              ...g,
+              currentAmount: g.currentAmount + contrib.amount,
+              contributions: [contrib, ...(g.contributions ?? [])],
+            };
+          })
+        );
+      } else {
+        const today = new Date().toISOString().slice(0, 10);
+        setSavingsGoals((prev) =>
+          prev.map((g) => {
+            if (g.id !== goalId) return g;
+            const contrib = {
+              id: createTechnicalId('contrib'),
+              goalId,
+              amount,
+              currency: g.currency,
+              date: today,
+              note,
+            };
+            return {
+              ...g,
+              currentAmount: g.currentAmount + amount,
+              contributions: [contrib, ...(g.contributions ?? [])],
+            };
+          })
+        );
+      }
       setFeedback({
         kind: 'success',
         message: 'Votre versement d’épargne a bien été enregistré.',
       });
     },
-    []
+    [repositories]
   );
 
   const handleSwitchSavingsMode = useCallback(
-    (
+    async (
       goalId: string,
       nextMode: 'VIRTUAL_ENVELOPE' | 'LINKED_ACCOUNT',
       accountId?: string
@@ -1410,6 +1553,14 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
       const linkedAcc = accountId
         ? accounts.find((a) => a.id === accountId)
         : undefined;
+      if (repositories.operations) {
+        await repositories.operations.switchSavingsMode(
+          goalId,
+          nextMode,
+          linkedAcc?.id,
+          linkedAcc?.name
+        );
+      }
       setSavingsGoals((prev) =>
         prev.map((g) => {
           if (g.id !== goalId) return g;
@@ -1431,23 +1582,40 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
             : 'L’objectif est repassé en enveloppe virtuelle flexible.',
       });
     },
-    [accounts]
+    [accounts, repositories]
   );
 
-  const handleAddContact = useCallback((contact: Omit<ClientProspect, 'id'>) => {
-    const created: ClientProspect = {
-      ...contact,
-      id: createTechnicalId('cl'),
-    };
-    setClients((prev) => [created, ...prev]);
-    setFeedback({
-      kind: 'success',
-      message: `Le contact « ${created.name} » a bien été ajouté.`,
-    });
-  }, []);
+  const handleAddContact = useCallback(
+    async (contact: Omit<ClientProspect, 'id'>) => {
+      const created: ClientProspect = repositories.operations
+        ? await repositories.operations.addContact(contact)
+        : {
+            ...contact,
+            id: createTechnicalId('cl'),
+          };
+      setClients((prev) => [created, ...prev]);
+      setFeedback({
+        kind: 'success',
+        message: `Le contact « ${created.name} » a bien été ajouté.`,
+      });
+    },
+    [repositories]
+  );
 
   const handleUpdateContactPipeline = useCallback(
-    (contactId: string, stage: PipelineStatus) => {
+    async (contactId: string, stage: PipelineStatus) => {
+      const existing = clients.find((c) => c.id === contactId);
+      const nextType: 'CLIENT' | 'PROSPECT' =
+        stage === 'Gagné' || stage === 'Client'
+          ? 'CLIENT'
+          : existing?.type ?? 'PROSPECT';
+      if (repositories.operations) {
+        await repositories.operations.updateContactPipeline(
+          contactId,
+          stage,
+          nextType
+        );
+      }
       setClients((prev) =>
         prev.map((c) =>
           c.id === contactId
@@ -1464,26 +1632,48 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
         message: `Le statut du pipeline a été mis à jour vers « ${stage} ».`,
       });
     },
-    []
+    [clients, repositories]
   );
 
-  const handleConvertProspect = useCallback((clientId: string) => {
-    setClients((prev) =>
-      prev.map((c) =>
-        c.id === clientId
-          ? { ...c, type: 'CLIENT', pipelineStatus: 'Client' }
-          : c
-      )
-    );
-    setFeedback({
-      kind: 'success',
-      message:
-        'Le prospect a été converti en client en conservant tout son historique.',
-    });
-  }, []);
+  const handleConvertProspect = useCallback(
+    async (clientId: string) => {
+      if (repositories.operations) {
+        await repositories.operations.updateContactPipeline(
+          clientId,
+          'Client',
+          'CLIENT'
+        );
+      }
+      setClients((prev) =>
+        prev.map((c) =>
+          c.id === clientId
+            ? { ...c, type: 'CLIENT', pipelineStatus: 'Client' }
+            : c
+        )
+      );
+      setFeedback({
+        kind: 'success',
+        message:
+          'Le prospect a été converti en client en conservant tout son historique.',
+      });
+    },
+    [repositories]
+  );
 
   const handleAddQuote = useCallback(
-    (quote: Omit<QuoteItem, 'id'>) => {
+    async (quote: Omit<QuoteItem, 'id'>) => {
+      if (repositories.operations) {
+        const created = await repositories.operations.addQuote(quote);
+        setQuotes((prev) => [created, ...prev]);
+        setFeedback({
+          kind: 'success',
+          message: created.reference
+            ? `Le devis ${created.reference} a bien été enregistré.`
+            : 'Le devis a bien été enregistré.',
+        });
+        return;
+      }
+
       let nextReference = quote.reference;
       if (repositories.mode === 'DEMO') {
         const counterRegistry = demoStoreRef.current!.referenceCounters;
@@ -1508,7 +1698,7 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
           );
         }
       } else {
-        // En mode AUTHENTICATED, la référence séquentielle ne doit jamais être fabriquée côté client
+        // En mode AUTHENTICATED sans Firestore, la référence séquentielle ne doit jamais être fabriquée côté client
         nextReference =
           quote.reference && isValidBusinessReference(quote.reference, 'DEV')
             ? quote.reference
@@ -1528,11 +1718,11 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
           : 'Le devis a bien été enregistré.',
       });
     },
-    [quotes, repositories.mode]
+    [quotes, repositories]
   );
 
   const handleConvertQuoteToInvoice = useCallback(
-    (quote: QuoteItem) => {
+    async (quote: QuoteItem) => {
       const liveQuote = quotes.find((q) => q.id === quote.id) ?? quote;
       if (liveQuote.status === 'Converti') {
         throw new AppError('Ce devis a déjà été converti en facture.', {
@@ -1558,6 +1748,21 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
 
       convertingQuoteIdsRef.current.add(liveQuote.id);
       try {
+        if (repositories.operations) {
+          const newInv = await repositories.operations.convertQuoteToInvoice(liveQuote);
+          setInvoices((prev) => [newInv, ...prev]);
+          setQuotes((prev) =>
+            prev.map((q) => (q.id === liveQuote.id ? { ...q, status: 'Converti' } : q))
+          );
+          setFeedback({
+            kind: 'success',
+            message: newInv.reference
+              ? `Le devis ${liveQuote.reference ?? ''} a été converti en facture verrouillée ${newInv.reference}.`.replace(/\s+/g, ' ').trim()
+              : 'Le devis a été converti en facture verrouillée.',
+          });
+          return;
+        }
+
         const today = new Date().toISOString().slice(0, 10);
         const due = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
         const invRef =
@@ -1603,11 +1808,11 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
         convertingQuoteIdsRef.current.delete(liveQuote.id);
       }
     },
-    [invoices, quotes, repositories.mode]
+    [invoices, quotes, repositories]
   );
 
   const handleCreateCreditNote = useCallback(
-    (invoice: InvoiceItem) => {
+    async (invoice: InvoiceItem) => {
       const liveInvoice = invoices.find((inv) => inv.id === invoice.id) ?? invoice;
       if (liveInvoice.invoiceType === 'Avoir') {
         throw new AppError(
@@ -1642,6 +1847,29 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
 
       creditNotePendingIdsRef.current.add(liveInvoice.id);
       try {
+        if (repositories.operations) {
+          const creditNote = await repositories.operations.createCreditNote(liveInvoice);
+          setInvoices((prev) => [
+            creditNote,
+            ...prev.map((inv) =>
+              inv.id === liveInvoice.id
+                ? {
+                    ...inv,
+                    status: 'ANNULÉE' as const,
+                    creditNoteRef: creditNote.reference,
+                  }
+                : inv
+            ),
+          ]);
+          setFeedback({
+            kind: 'success',
+            message: creditNote.reference
+              ? `L’avoir d’annulation ${creditNote.reference} a bien été émis pour ${liveInvoice.reference ?? 'la facture'}.`
+              : 'L’avoir d’annulation a bien été émis.',
+          });
+          return;
+        }
+
         const today = new Date().toISOString().slice(0, 10);
         const creditRef =
           repositories.mode === 'DEMO'
@@ -1691,11 +1919,11 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
         creditNotePendingIdsRef.current.delete(liveInvoice.id);
       }
     },
-    [invoices, repositories.mode]
+    [invoices, repositories]
   );
 
   const handleAddBusinessPayment = useCallback(
-    (payload: {
+    async (payload: {
       workspaceId: string;
       activityId?: string | 'ALL' | null;
       invoiceRef: string;
@@ -1727,7 +1955,7 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
             )
           : undefined;
 
-      const newPay = buildBusinessPaymentRecord({
+      const draftPay = buildBusinessPaymentRecord({
         businessSpaces,
         workspaceId: payload.workspaceId,
         activityId: payload.activityId,
@@ -1741,6 +1969,11 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
         status: payload.status,
         paidAt,
       });
+
+      const newPay = repositories.operations
+        ? await repositories.operations.addBusinessPayment(draftPay)
+        : draftPay;
+
       setPayments((prev) => [newPay, ...prev]);
 
       if (payload.status === 'Confirmé') {
@@ -1764,8 +1997,8 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
         );
         setFeedback({
           kind: 'success',
-          message: paymentRefCode
-            ? `Encaissement confirmé ${paymentRefCode} enregistré pour la facture ${payload.invoiceRef}.`
+          message: newPay.referenceCode
+            ? `Encaissement confirmé ${newPay.referenceCode} enregistré pour la facture ${payload.invoiceRef}.`
             : `Encaissement confirmé enregistré pour la facture ${payload.invoiceRef}.`,
         });
       } else {
@@ -1775,11 +2008,11 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
         });
       }
     },
-    [businessSpaces, invoices, payments, repositories.mode]
+    [businessSpaces, invoices, payments, repositories]
   );
 
   const handleAddBusinessExpense = useCallback(
-    (payload: {
+    async (payload: {
       workspaceId: string;
       activityId?: string | 'ALL' | null;
       label: string;
@@ -1789,7 +2022,7 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
       stage: 'Payée' | 'Dette fournisseur' | 'Engagée';
       channel: TransactionChannel;
     }) => {
-      const newExp = buildBusinessExpenseRecord({
+      const draftExp = buildBusinessExpenseRecord({
         businessSpaces,
         workspaceId: payload.workspaceId,
         activityId: payload.activityId,
@@ -1800,21 +2033,30 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
         stage: payload.stage,
         channel: payload.channel,
       });
+      const newExp = repositories.operations
+        ? await repositories.operations.addBusinessExpense(draftExp)
+        : draftExp;
       setExpenses((prev) => [newExp, ...prev]);
       setFeedback({
         kind: 'success',
         message: `La dépense « ${payload.label} » (${payload.stage}) a bien été enregistrée.`,
       });
     },
-    [businessSpaces]
+    [businessSpaces, repositories]
   );
 
   const handlePaySupplierPartial = useCallback(
-    (supplierId: string, amount: number) => {
+    async (supplierId: string, amount: number) => {
+      const target = suppliers.find((s) => s.id === supplierId);
+      if (!target) return;
+      const nextPaid = Math.min(target.totalAmount, target.paidAmount + amount);
+      if (repositories.operations) {
+        await repositories.operations.paySupplierPartial(supplierId, nextPaid);
+      }
       setSuppliers((prev) =>
         prev.map((s) =>
           s.id === supplierId
-            ? { ...s, paidAmount: Math.min(s.totalAmount, s.paidAmount + amount) }
+            ? { ...s, paidAmount: nextPaid }
             : s
         )
       );
@@ -1823,38 +2065,87 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
         message: 'Le règlement partiel fournisseur a bien été enregistré.',
       });
     },
-    []
+    [repositories, suppliers]
   );
 
   const handleApproveReminder = useCallback(
-    (invoiceRef: string, stage: string) => {
+    async (invoiceRef: string, stage: string) => {
       const today = new Date().toISOString().slice(0, 10);
-      setReminderLogs((prev) =>
-        prev.map((r) =>
-          r.invoiceRef === invoiceRef && r.stage === stage
-            ? { ...r, status: 'Journalisé (manuel)', loggedAt: today }
-            : r
-        )
+      const validStages: Array<ReminderLogEntry['stage']> = [
+        'J-3',
+        'J',
+        'J+3',
+        'J+7',
+        'J+15',
+      ];
+      const safeStage: ReminderLogEntry['stage'] = validStages.includes(
+        stage as ReminderLogEntry['stage']
+      )
+        ? (stage as ReminderLogEntry['stage'])
+        : 'J+7';
+
+      const existing = reminderLogs.find(
+        (r) => r.invoiceRef === invoiceRef && r.stage === safeStage
       );
+
+      if (repositories.operations) {
+        const matchedInv = invoices.find(
+          (inv) => (inv.reference ?? inv.id) === invoiceRef
+        );
+        const saved = await repositories.operations.approveReminder({
+          existingReminderId: existing?.id,
+          invoiceRef,
+          clientName: existing?.clientName ?? matchedInv?.clientName ?? 'Client',
+          stage: safeStage,
+          daysOverdue: existing?.daysOverdue ?? 7,
+          channel: existing?.channel ?? 'Email',
+          loggedAt: today,
+        });
+        setReminderLogs((prev) =>
+          existing
+            ? prev.map((r) => (r.id === existing.id ? saved : r))
+            : [saved, ...prev]
+        );
+      } else {
+        setReminderLogs((prev) =>
+          prev.map((r) =>
+            r.invoiceRef === invoiceRef && r.stage === safeStage
+              ? { ...r, status: 'Journalisé (manuel)', loggedAt: today }
+              : r
+          )
+        );
+      }
+
       setFeedback({
         kind: 'success',
-        message: `Relance ${stage} pour la facture ${invoiceRef} validée manuellement (simulation locale uniquement).`,
+        message: `Relance ${stage} pour la facture ${invoiceRef} validée manuellement.`,
       });
     },
-    []
+    [invoices, reminderLogs, repositories]
   );
 
   const markAllNotificationsRead = useCallback(() => {
+    const unreadIds = notifications.filter((n) => !n.read).map((n) => n.id);
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-  }, []);
+    if (repositories.operations && unreadIds.length > 0) {
+      void repositories.operations.markNotificationsRead(unreadIds).catch(() => {});
+    }
+  }, [notifications, repositories]);
 
-  const markNotificationRead = useCallback((id: string) => {
-    setNotifications((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, read: true } : item))
-    );
-  }, []);
+  const markNotificationRead = useCallback(
+    (id: string) => {
+      setNotifications((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, read: true } : item))
+      );
+      if (repositories.operations) {
+        void repositories.operations.markNotificationsRead([id]).catch(() => {});
+      }
+    },
+    [repositories]
+  );
 
   const initialBootstrapLoading =
+    !authReady ||
     authLoading ||
     !workspaceReady ||
     (Boolean(user) &&

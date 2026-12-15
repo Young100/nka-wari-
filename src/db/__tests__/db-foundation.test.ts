@@ -3,12 +3,16 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { getTableColumns, sql, type SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
+import type { AuthRequest } from '../../middleware/auth.ts';
 import {
   assertValidDbUserId,
   type DatabaseTransaction,
   InvalidAuthenticatedUserIdError,
+  isRetryablePostgresTransactionError,
   MAX_PG_INT32,
+  MAX_TX_RETRY_LIMIT,
   runAuthenticatedTransaction,
+  runAuthenticatedTransactionWithRetry,
   type TransactionCapableDatabase,
 } from '../index.ts';
 import {
@@ -23,6 +27,11 @@ import {
   transactions,
   transfers,
 } from '../schema.ts';
+import {
+  getUserWorkspaceOverview,
+  MissingAuthenticatedRequestUserError,
+  resolveDbUserFromRequest,
+} from '../users.ts';
 
 const pgDialect = new PgDialect();
 
@@ -598,6 +607,457 @@ describe('A2.2b-2.2 — Socle transactionnel authentifié, schéma Drizzle et er
       const mappedLedger = mapPostgresError(simulatedLedgerConflict);
       assert.equal(mappedLedger.statusCode, 409);
       assert.equal(mappedLedger.clientMessage, simulatedLedgerConflict.message);
+    });
+  });
+
+  describe('5. Lot 2.3-A — SQLSTATE 40001, 40P01, 22004 et extraction multi-niveaux', () => {
+    it('mappe 40001 (serialization_failure) et 40P01 (deadlock_detected) vers HTTP 409 CONFLICT sans fuite SQL', () => {
+      for (const sqlState of ['40001', '40P01'] as const) {
+        const raw = {
+          code: sqlState,
+          table: 'public.document_counters',
+          constraint: 'uq_document_counters_scope',
+          detail: `Process 1234 waits for ShareLock on transaction 999 (${sqlState})`,
+          message: `could not serialize access due to concurrent update (${sqlState})`,
+        };
+
+        const mapped = mapPostgresError(raw);
+        assert.equal(mapped.statusCode, 409);
+        assert.equal(mapped.category, 'CONFLICT');
+        assert.equal(
+          mapped.clientMessage,
+          'Conflit d’accès simultané détecté. Veuillez réessayer l’opération.'
+        );
+        assert.equal(mapped.sqlState, sqlState);
+        assert.equal(mapped.tableName, 'public.document_counters');
+        assert.equal(mapped.constraintName, 'uq_document_counters_scope');
+
+        const payload = toClientErrorPayload(mapped);
+        for (const forbidden of [
+          sqlState,
+          'document_counters',
+          'uq_document_counters_scope',
+          'ShareLock',
+          'serialize access',
+        ]) {
+          assert.equal(
+            payload.error.includes(forbidden),
+            false,
+            `Fuite SQL détectée pour ${sqlState} : ${forbidden}`
+          );
+        }
+      }
+    });
+
+    it('distingue 22004 (null_value_not_allowed) saisie utilisateur (400) vs anomalie structurelle/interne (500)', () => {
+      // Colonne de saisie utilisateur -> 400 USER_INPUT
+      const userColErr = mapPostgresError({
+        code: '22004',
+        column: 'label',
+        table: 'public.transactions',
+        message: 'null value in column "label" not allowed',
+      });
+      assert.equal(userColErr.statusCode, 400);
+      assert.equal(userColErr.category, 'USER_INPUT');
+      assert.equal(toClientErrorPayload(userColErr).error.includes('label'), false);
+      assert.equal(toClientErrorPayload(userColErr).error.includes('22004'), false);
+
+      // Paramètre PL/pgSQL utilisateur explicite -> 400 USER_INPUT
+      const userParamErr = mapPostgresError({
+        code: '22004',
+        message: 'null value not allowed in parameter p_amount of function fn_create_transfer',
+      });
+      assert.equal(userParamErr.statusCode, 400);
+      assert.equal(userParamErr.category, 'USER_INPUT');
+
+      // Colonne structurelle interne -> 500 INTERNAL_ANOMALY (jamais 400)
+      const internalColErr = mapPostgresError({
+        code: '22004',
+        column: 'scope_id',
+        table: 'public.financial_accounts',
+        message: 'null value not allowed for column "scope_id"',
+      });
+      assert.equal(internalColErr.statusCode, 500);
+      assert.equal(internalColErr.category, 'INTERNAL_ANOMALY');
+
+      // Contexte GUC / interne -> 500 INTERNAL_ANOMALY
+      const internalGucErr = mapPostgresError({
+        code: '22004',
+        message: 'null value not allowed for nkawari.auth_user_id in fn_require_auth_user_id',
+      });
+      assert.equal(internalGucErr.statusCode, 500);
+      assert.equal(internalGucErr.category, 'INTERNAL_ANOMALY');
+
+      // 22004 générique sans précision utilisateur -> conservé en 500 INTERNAL_ANOMALY
+      const genericNullErr = mapPostgresError({
+        code: '22004',
+        message: 'null value not allowed',
+      });
+      assert.equal(genericNullErr.statusCode, 500);
+      assert.equal(genericNullErr.category, 'INTERNAL_ANOMALY');
+    });
+
+    it('extrait une erreur PostgreSQL encapsulée dans plusieurs niveaux de cause et résiste aux cycles', () => {
+      const pgRoot = {
+        code: '40001',
+        constraint: 'uq_document_counters_scope',
+        table: 'document_counters',
+        column: 'last_value',
+        message: 'could not serialize access due to concurrent update',
+      };
+      const level1 = new Error('DrizzleQueryError', { cause: pgRoot });
+      const level2 = new Error('RepositoryFailure', { cause: level1 });
+      const level3 = new Error('ServiceFailure', { cause: level2 });
+      const level4 = new Error('UserSyncFailure', { cause: level3 });
+      const level5 = new Error('RouteFailure', { cause: level4 });
+
+      const extracted = extractPostgresErrorDetails(level5);
+      assert.ok(extracted);
+      assert.equal(extracted.code, '40001');
+      assert.equal(extracted.constraint, 'uq_document_counters_scope');
+
+      const mapped = mapPostgresError(level5);
+      assert.equal(mapped.statusCode, 409);
+      assert.equal(mapped.category, 'CONFLICT');
+      assert.equal(mapped.sqlState, '40001');
+
+      // Vérifie la journalisation serveur sans fuite client
+      const loggedCalls: unknown[][] = [];
+      const originalConsoleError = console.error;
+      console.error = (...args: unknown[]) => {
+        loggedCalls.push(args);
+      };
+      try {
+        logPostgresError('POST /api/ledger/transfers', mapped, level5);
+      } finally {
+        console.error = originalConsoleError;
+      }
+      assert.equal(loggedCalls.length, 1);
+      const logMeta = loggedCalls[0][1] as Record<string, unknown>;
+      assert.equal(logMeta.sqlState, '40001');
+      assert.equal(logMeta.constraintName, 'uq_document_counters_scope');
+
+      // Protection contre un graphe cyclique de `cause`
+      const cyclicA: Record<string, unknown> = { message: 'cycle A' };
+      const cyclicB: Record<string, unknown> = { message: 'cycle B', cause: cyclicA };
+      cyclicA.cause = cyclicB;
+      assert.equal(extractPostgresErrorDetails(cyclicA), null);
+    });
+  });
+
+  describe('6. Lot 2.3-A — Reprise bornée runAuthenticatedTransactionWithRetry', () => {
+    it('reprend après un échec transitoire 40001 puis réussit à la 2e tentative avec rollback complet entre tentatives', async () => {
+      const sim = createSimulatedPoolDatabase();
+      let attempts = 0;
+
+      const result = await runAuthenticatedTransactionWithRetry(
+        42,
+        async (tx) => {
+          attempts += 1;
+          await tx.execute(sql`SELECT WRITE_ITEM(${`attempt-${attempts}`})`);
+
+          const guc = (
+            tx as unknown as { readLocalGuc: (name: string) => string | null }
+          ).readLocalGuc('nkawari.auth_user_id');
+          assert.equal(guc, '42');
+
+          if (attempts === 1) {
+            throw new Error('Failed query: UPDATE document_counters', {
+              cause: {
+                code: '40001',
+                table: 'document_counters',
+                message: 'could not serialize access due to concurrent update',
+              },
+            });
+          }
+
+          return { ok: true, attempts };
+        },
+        { database: sim.database, baseDelayMs: 0 }
+      );
+
+      assert.deepEqual(result, { ok: true, attempts: 2 });
+      assert.equal(attempts, 2);
+      assert.deepEqual(sim.getStats(), {
+        transactionCount: 2,
+        commitCount: 1,
+        rollbackCount: 1,
+      });
+      // L'écriture de la tentative 1 annulée a bien été purgée avant la tentative 2
+      assert.deepEqual(sim.conn.committedLog, ['pending:attempt-2']);
+      assert.equal(sim.conn.sessionSettings.size, 0);
+      assert.equal(sim.conn.txLocalSettings, null);
+    });
+
+    it('reprend après un deadlock 40P01 puis réussit à la 2e tentative', async () => {
+      const sim = createSimulatedPoolDatabase();
+      let attempts = 0;
+
+      const result = await runAuthenticatedTransactionWithRetry(
+        88,
+        async (tx) => {
+          attempts += 1;
+          await tx.execute(sql`SELECT WRITE_ITEM(${`deadlock-${attempts}`})`);
+          if (attempts === 1) {
+            throw {
+              code: '40P01',
+              message: 'deadlock detected',
+            };
+          }
+          return 'recovered';
+        },
+        { database: sim.database, baseDelayMs: 0 }
+      );
+
+      assert.equal(result, 'recovered');
+      assert.equal(attempts, 2);
+      assert.deepEqual(sim.getStats(), {
+        transactionCount: 2,
+        commitCount: 1,
+        rollbackCount: 1,
+      });
+      assert.deepEqual(sim.conn.committedLog, ['pending:deadlock-2']);
+      assert.equal(sim.conn.sessionSettings.size, 0);
+    });
+
+    it('borne strictement à 2 reprises (3 tentatives max) sur 40001 persistant et préserve l’erreur PostgreSQL pour mapping 409', async () => {
+      const sim = createSimulatedPoolDatabase();
+      let attempts = 0;
+      const persistentErr = new Error('Drizzle wrapper', {
+        cause: {
+          code: '40001',
+          table: 'document_counters',
+          constraint: 'uq_document_counters_scope',
+          message: 'could not serialize access due to concurrent update',
+        },
+      });
+
+      let caught: unknown = null;
+      try {
+        await runAuthenticatedTransactionWithRetry(
+          55,
+          async (tx) => {
+            attempts += 1;
+            await tx.execute(sql`SELECT WRITE_ITEM(${`fail-${attempts}`})`);
+            throw persistentErr;
+          },
+          {
+            database: sim.database,
+            maxRetries: 10, // doit rester borné à MAX_TX_RETRY_LIMIT (2 -> 3 tentatives)
+            baseDelayMs: 0,
+          }
+        );
+      } catch (err) {
+        caught = err;
+      }
+
+      assert.equal(MAX_TX_RETRY_LIMIT, 2);
+      assert.equal(caught, persistentErr);
+      assert.equal(attempts, 3);
+      assert.deepEqual(sim.getStats(), {
+        transactionCount: 3,
+        commitCount: 0,
+        rollbackCount: 3,
+      });
+      assert.deepEqual(sim.conn.committedLog, []);
+      assert.equal(sim.conn.sessionSettings.size, 0);
+
+      const mapped = mapPostgresError(caught);
+      assert.equal(mapped.statusCode, 409);
+      assert.equal(mapped.category, 'CONFLICT');
+      assert.equal(
+        mapped.clientMessage,
+        'Conflit d’accès simultané détecté. Veuillez réessayer l’opération.'
+      );
+    });
+
+    it('n’effectue aucune reprise sur les erreurs non transitoires (23505, 23514, 22004, 42501, erreur métier)', async () => {
+      const nonTransientErrors = [
+        { code: '23505', constraint: 'uq_transfers_transfer_group_id' },
+        { code: '23514', constraint: 'chk_transfers_amount_positive' },
+        { code: '22004', column: 'label' },
+        { code: '42501', message: 'permission denied' },
+        new Error('Solde insuffisant'),
+      ];
+
+      for (const nonTransient of nonTransientErrors) {
+        assert.equal(isRetryablePostgresTransactionError(nonTransient), false);
+        const sim = createSimulatedPoolDatabase();
+        let attempts = 0;
+
+        await assert.rejects(
+          () =>
+            runAuthenticatedTransactionWithRetry(
+              19,
+              async () => {
+                attempts += 1;
+                throw nonTransient;
+              },
+              { database: sim.database, baseDelayMs: 0 }
+            ),
+          (err) => err === nonTransient
+        );
+
+        assert.equal(attempts, 1);
+        assert.deepEqual(sim.getStats(), {
+          transactionCount: 1,
+          commitCount: 0,
+          rollbackCount: 1,
+        });
+      }
+    });
+
+    it('valide dbUserId et le callback avant toute ouverture de transaction en mode retry', async () => {
+      const sim = createSimulatedPoolDatabase();
+
+      await assert.rejects(
+        () =>
+          runAuthenticatedTransactionWithRetry(0, async () => 'ok', {
+            database: sim.database,
+            baseDelayMs: 0,
+          }),
+        InvalidAuthenticatedUserIdError
+      );
+      await assert.rejects(
+        () =>
+          runAuthenticatedTransactionWithRetry(
+            -5,
+            async () => 'ok',
+            { database: sim.database, baseDelayMs: 0 }
+          ),
+        InvalidAuthenticatedUserIdError
+      );
+      await assert.rejects(
+        () =>
+          runAuthenticatedTransactionWithRetry(
+            42,
+            null as unknown as (tx: DatabaseTransaction) => Promise<unknown>,
+            { database: sim.database, baseDelayMs: 0 }
+          ),
+        TypeError
+      );
+
+      assert.equal(sim.getStats().transactionCount, 0);
+    });
+  });
+
+  describe('7. Lot 2.3-A — Résolution utilisateur DB (resolveDbUserFromRequest & getUserWorkspaceOverview)', () => {
+    it('refuse une requête sans req.user ou sans uid en 401 AUTHORIZATION', async () => {
+      const reqWithoutUser = {
+        body: { userId: 1 },
+        params: { userId: '1' },
+        query: { userId: '1' },
+      } as unknown as AuthRequest;
+
+      await assert.rejects(
+        () => resolveDbUserFromRequest(reqWithoutUser),
+        MissingAuthenticatedRequestUserError
+      );
+
+      const mapped = mapPostgresError(new MissingAuthenticatedRequestUserError());
+      assert.equal(mapped.statusCode, 401);
+      assert.equal(mapped.category, 'AUTHORIZATION');
+    });
+
+    it('résout strictement depuis req.user en ignorant body/params/query et valide dbUser.id', async () => {
+      const syncedCalls: Array<{ uid: string; email: string; fullName?: string }> = [];
+      const req = {
+        user: {
+          uid: 'firebase-uid-123',
+          email: 'aminata@nkawari.bf',
+          name: 'Aminata Ouédraogo',
+        },
+        body: { userId: 999, uid: 'attacker-uid' },
+        params: { userId: '888' },
+        query: { userId: '777' },
+      } as unknown as AuthRequest;
+
+      const resolved = await resolveDbUserFromRequest(req, {
+        syncUser: async (uid, email, fullName) => {
+          syncedCalls.push({ uid, email, fullName });
+          return {
+            id: 42,
+            uid,
+            email,
+            fullName: fullName ?? null,
+            defaultCurrency: 'XOF',
+            createdAt: new Date('2026-01-01T00:00:00Z'),
+            updatedAt: new Date('2026-01-01T00:00:00Z'),
+          };
+        },
+      });
+
+      assert.equal(resolved.id, 42);
+      assert.deepEqual(syncedCalls, [
+        {
+          uid: 'firebase-uid-123',
+          email: 'aminata@nkawari.bf',
+          fullName: 'Aminata Ouédraogo',
+        },
+      ]);
+
+      // Refuse un identifiant DB retourné invalide (ex: 0 ou négatif)
+      await assert.rejects(
+        () =>
+          resolveDbUserFromRequest(req, {
+            syncUser: async (uid, email) => ({
+              id: 0,
+              uid,
+              email,
+              fullName: null,
+              defaultCurrency: 'XOF',
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            }),
+          }),
+        InvalidAuthenticatedUserIdError
+      );
+    });
+
+    it('préserve les erreurs PostgreSQL lors de resolveDbUserFromRequest sans les masquer', async () => {
+      const req = {
+        user: {
+          uid: 'firebase-uid-456',
+          email: 'moussa@nkawari.bf',
+        },
+      } as unknown as AuthRequest;
+
+      const drizzlePgErr = new Error('Failed query: INSERT INTO users ...', {
+        cause: {
+          code: '23505',
+          constraint: 'users_uid_unique',
+          table: 'users',
+          detail: 'Key (uid)=(firebase-uid-456) already exists.',
+        },
+      });
+
+      let caught: unknown = null;
+      try {
+        await resolveDbUserFromRequest(req, {
+          syncUser: async () => {
+            throw drizzlePgErr;
+          },
+        });
+      } catch (err) {
+        caught = err;
+      }
+
+      assert.equal(caught, drizzlePgErr);
+      const mapped = mapPostgresError(caught);
+      assert.equal(mapped.statusCode, 409);
+      assert.equal(mapped.category, 'CONFLICT');
+      assert.equal(mapped.sqlState, '23505');
+    });
+
+    it('rejette un userId invalide dans getUserWorkspaceOverview avant toute requête DB', async () => {
+      await assert.rejects(
+        () => getUserWorkspaceOverview(0),
+        InvalidAuthenticatedUserIdError
+      );
+      await assert.rejects(
+        () => getUserWorkspaceOverview(-10),
+        InvalidAuthenticatedUserIdError
+      );
     });
   });
 });
