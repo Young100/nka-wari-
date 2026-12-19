@@ -83,6 +83,19 @@ def concurrent(calls: list[str]) -> list[Result]:
         return [future.result(timeout=30) for future in futures]
 
 
+def concurrent_admin(calls: list[str]) -> list[Result]:
+    """Run concurrent provisioning calls with the CI database owner role."""
+    barrier = threading.Barrier(len(calls))
+
+    def worker(sql: str) -> Result:
+        barrier.wait(timeout=10)
+        return psql(sql)
+
+    with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+        futures = [pool.submit(worker, sql) for sql in calls]
+        return [future.result(timeout=30) for future in futures]
+
+
 def rpc(sql: str) -> str:
     result = psql(sql, actor=OWNER_ID)
     if result.returncode != 0 or not result.uuid:
@@ -317,6 +330,49 @@ def test_transfer_rollback() -> None:
     print("PASS: injected second-leg failure rolls back transfer, both legs and idempotency")
 
 
+def test_auth_provisioning_concurrency_and_client_denial() -> None:
+    user_id = "90000000-0000-4000-8000-000000000003"
+    created = psql(
+        "insert into auth.users (id, email, raw_user_meta_data) values ("
+        f"'{user_id}', 'concurrent-provisioning@nka-wari.invalid', '{{}}'::jsonb);"
+    )
+    if created.returncode != 0:
+        raise AssertionError(f"Could not create provisioning concurrency fixture: {created.stderr}")
+
+    call = (
+        "select public.provision_personal_space_for_auth_user("
+        f"'{user_id}', 'concurrent-provisioning@nka-wari.invalid', '{{}}'::jsonb);"
+    )
+    results = concurrent_admin([call, call])
+    if any(item.returncode != 0 for item in results):
+        raise AssertionError(f"Concurrent Auth provisioning calls failed: {results}")
+
+    for table, predicate in [
+        ("profiles", f"id = '{user_id}'"),
+        ("personal_spaces", f"owner_user_id = '{user_id}'"),
+        ("financial_accounts", f"owner_user_id = '{user_id}' and is_system_default = true"),
+    ]:
+        count = scalar(f"select count(*) from public.{table} where {predicate};")
+        if count != "1":
+            raise AssertionError(f"Concurrent provisioning produced {count} {table} rows; expected one.")
+
+    private_calls = [
+        "select public.provision_personal_space_for_auth_user("
+        f"'{user_id}', 'x@nka-wari.invalid', '{{}}'::jsonb);",
+        "select public.handle_new_auth_user_provisioning();",
+    ]
+    for role in ("authenticated", "anon"):
+        for statement in private_calls:
+            denied = psql(f"SET ROLE {role}; {statement}")
+            if denied.returncode == 0 or denied.sqlstate != "42501":
+                raise AssertionError(
+                    f"Expected EXECUTE denial for {role} on private provisioning function; "
+                    f"got returncode={denied.returncode}, SQLSTATE={denied.sqlstate}, "
+                    f"stderr={denied.stderr}"
+                )
+    print("PASS: concurrent provisioning is idempotent; anon/authenticated cannot execute private functions")
+
+
 def main() -> int:
     install_test_delay_trigger()
     install_transfer_failure_trigger()
@@ -325,7 +381,8 @@ def main() -> int:
     test_reverse_transfers()
     test_competing_compensations()
     test_transfer_rollback()
-    print("All PostgreSQL 18 multi-session concurrency and rollback checks passed.")
+    test_auth_provisioning_concurrency_and_client_denial()
+    print("All PostgreSQL 18 multi-session concurrency, provisioning and rollback checks passed.")
     return 0
 
 
