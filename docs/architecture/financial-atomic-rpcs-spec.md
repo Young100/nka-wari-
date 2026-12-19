@@ -88,7 +88,7 @@ L'original reste intact. Les deux événements demeurent dans l'historique.
 
 ## 6. Propriétaire et collaborateur : correction de modèle
 
-Dans le DDL v2, `financial_accounts.owner_user_id` représente le propriétaire du compte. Un collaborateur peut agir sans devenir propriétaire. Les RPC doivent donc stocker le propriétaire réel du compte dans les lignes financières, utiliser `auth.uid()` comme acteur pour les contrôles et l'idempotence, et vérifier les permissions de chaque espace. Ne jamais assimiler `actor_user_id` à `owner_user_id`.
+Dans le DDL v2, `financial_accounts.owner_user_id` représente le propriétaire du compte. Un collaborateur peut agir sans devenir propriétaire. Les RPC doivent donc stocker le propriétaire réel du compte dans `owner_user_id`, enregistrer `auth.uid()` dans `created_by_user_id`, utiliser `auth.uid()` comme acteur du registre d'idempotence et vérifier les permissions de chaque espace. Ne jamais assimiler `actor_user_id` ou `created_by_user_id` à `owner_user_id`.
 
 La politique actuelle `transfers_read` autorise seulement `owner_user_id = auth.uid()`. Elle peut empêcher un collaborateur autorisé de lire un transfert professionnel. Revoir la visibilité pour qu'elle corresponde à `ledger.read` sur les espaces source et cible, sans exposer d'autres espaces.
 
