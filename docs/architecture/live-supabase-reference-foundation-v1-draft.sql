@@ -88,7 +88,8 @@ declare
   candidate_reference text;
   workspace_kind text;
 begin
-  if target_workspace_id is null or target_resource_id is null then
+  if target_workspace_id is null or target_resource_id is null
+     or target_prefix is null or target_year is null or target_resource_kind is null then
     raise exception 'Workspace and resource identifiers are required'
       using errcode = '22023';
   end if;
