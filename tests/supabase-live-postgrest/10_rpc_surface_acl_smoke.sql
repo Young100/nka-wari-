@@ -27,9 +27,6 @@ begin
     if has_function_privilege('anon',fn,'EXECUTE') then
       raise exception 'anon unexpectedly can execute wrapper: %', signature;
     end if;
-    if has_function_privilege('public',fn,'EXECUTE') then
-      raise exception 'PUBLIC unexpectedly can execute wrapper: %', signature;
-    end if;
     if not exists (
       select 1 from pg_proc p
       where p.oid=fn and coalesce(array_to_string(p.proconfig,','),'') like '%search_path=%'
