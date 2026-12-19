@@ -12,7 +12,7 @@
 
 begin;
 
-create extension if not exists pgcrypto with schema extensions;
+-- gen_random_uuid() is provided by supported PostgreSQL versions.
 
 -- ---------------------------------------------------------------------------
 -- 1. Identity: auth.users is the sole authentication identity source.
@@ -33,7 +33,7 @@ create table public.profiles (
 -- ---------------------------------------------------------------------------
 
 create table public.personal_spaces (
-  id uuid primary key default extensions.gen_random_uuid(),
+  id uuid primary key default gen_random_uuid(),
   owner_user_id uuid not null unique references auth.users(id) on delete restrict,
   label text not null default 'Mon Espace Personnel',
   primary_currency text not null default 'XOF'
@@ -44,7 +44,7 @@ create table public.personal_spaces (
 );
 
 create table public.business_spaces (
-  id uuid primary key default extensions.gen_random_uuid(),
+  id uuid primary key default gen_random_uuid(),
   owner_user_id uuid not null references auth.users(id) on delete restrict,
   name text not null,
   legal_form text not null default 'ENTREPRISE INDIVIDUELLE',
@@ -59,7 +59,7 @@ create table public.business_spaces (
 );
 
 create table public.activities (
-  id uuid primary key default extensions.gen_random_uuid(),
+  id uuid primary key default gen_random_uuid(),
   business_space_id uuid not null references public.business_spaces(id) on delete restrict,
   code text not null,
   name text not null,
@@ -74,7 +74,7 @@ create unique index uq_activities_business_space_code_norm
   on public.activities (business_space_id, upper(btrim(code)));
 
 create table public.workspace_members (
-  id uuid primary key default extensions.gen_random_uuid(),
+  id uuid primary key default gen_random_uuid(),
   business_space_id uuid not null references public.business_spaces(id) on delete restrict,
   user_id uuid not null references auth.users(id) on delete restrict,
   role text not null check (role in ('ADMIN', 'ACCOUNTANT', 'MEMBER')),
@@ -88,7 +88,7 @@ create table public.workspace_members (
 );
 
 create table public.workspace_member_permissions (
-  id uuid primary key default extensions.gen_random_uuid(),
+  id uuid primary key default gen_random_uuid(),
   membership_id uuid not null references public.workspace_members(id) on delete cascade,
   permission_key text not null,
   effect text not null check (effect in ('ALLOW', 'DENY')),
@@ -139,7 +139,7 @@ $$;
 -- ---------------------------------------------------------------------------
 
 create table public.financial_accounts (
-  id uuid primary key default extensions.gen_random_uuid(),
+  id uuid primary key default gen_random_uuid(),
   owner_user_id uuid not null references auth.users(id) on delete restrict,
   personal_space_id uuid,
   business_space_id uuid,
@@ -163,13 +163,13 @@ create table public.financial_accounts (
     references public.business_spaces(id, owner_user_id) on delete restrict,
   foreign key (activity_id, business_space_id)
     references public.activities(id, business_space_id) on delete restrict,
-  unique (id, owner_user_id, personal_space_id, business_space_id, currency)
+  unique (id, owner_user_id, currency)
 );
 
 -- One transfer is one atomic business operation. Its two ledger entries are
 -- created together by a privileged SQL function in the next implementation lot.
 create table public.transfers (
-  id uuid primary key default extensions.gen_random_uuid(),
+  id uuid primary key default gen_random_uuid(),
   owner_user_id uuid not null references auth.users(id) on delete restrict,
   source_account_id uuid not null,
   target_account_id uuid not null,
@@ -191,7 +191,7 @@ create table public.transfers (
 );
 
 create table public.transactions (
-  id uuid primary key default extensions.gen_random_uuid(),
+  id uuid primary key default gen_random_uuid(),
   owner_user_id uuid not null references auth.users(id) on delete restrict,
   account_id uuid not null,
   personal_space_id uuid,
@@ -227,10 +227,8 @@ create table public.transactions (
     or
     (entry_kind <> 'COMPENSATION' and reversal_of_id is null)
   ),
-  foreign key (account_id, owner_user_id, personal_space_id, business_space_id, currency)
-    references public.financial_accounts(
-      id, owner_user_id, personal_space_id, business_space_id, currency
-    ) on delete restrict,
+  foreign key (account_id, owner_user_id, currency)
+    references public.financial_accounts(id, owner_user_id, currency) on delete restrict,
   foreign key (activity_id, business_space_id)
     references public.activities(id, business_space_id) on delete restrict,
   foreign key (transfer_id, owner_user_id)
@@ -238,6 +236,50 @@ create table public.transactions (
   foreign key (reversal_of_id) references public.transactions(id) on delete restrict,
   unique (owner_user_id, idempotency_key)
 );
+
+-- MATCH SIMPLE skips a composite FK when any component is NULL.
+-- Therefore validate the nullable personal/business scope against the account
+-- explicitly, while the non-null FK above enforces account/owner/currency.
+create or replace function public.assert_transaction_account_scope()
+returns trigger
+language plpgsql
+set search_path = pg_catalog, public
+as $
+declare
+  v_personal_space_id uuid;
+  v_business_space_id uuid;
+  v_activity_id uuid;
+begin
+  select fa.personal_space_id, fa.business_space_id, fa.activity_id
+    into v_personal_space_id, v_business_space_id, v_activity_id
+  from public.financial_accounts fa
+  where fa.id = new.account_id
+    and fa.owner_user_id = new.owner_user_id
+    and fa.currency = new.currency;
+
+  if not found then
+    raise exception 'Financial account not found for owner and currency.'
+      using errcode = '23503';
+  end if;
+
+  if v_personal_space_id is distinct from new.personal_space_id
+     or v_business_space_id is distinct from new.business_space_id then
+    raise exception 'Transaction scope must match its financial account.'
+      using errcode = '23514';
+  end if;
+
+  if v_activity_id is not null and new.activity_id is distinct from v_activity_id then
+    raise exception 'Transaction activity must match the account activity.'
+      using errcode = '23514';
+  end if;
+
+  return new;
+end;
+$;
+
+create trigger trg_transactions_account_scope
+before insert on public.transactions
+for each row execute function public.assert_transaction_account_scope();
 
 create unique index uq_transactions_reversal_once
   on public.transactions(reversal_of_id)
