@@ -230,15 +230,15 @@ jobs:
           test "$(psql -At --no-psqlrc --command "SHOW server_version_num;")" -ge 180000
       - name: Create reduced fixture matching live reference dependencies
         run: |
-          psql --no-psqlrc --set ON_ERROR_STOP=1 \\
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
             --file tests/supabase-live-reference/00_reference_fixture.sql
       - name: Apply additive reference foundation draft
         run: |
-          psql --no-psqlrc --set ON_ERROR_STOP=1 \\
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
             --file docs/architecture/live-supabase-reference-foundation-v1-draft.sql
       - name: Run backfill, allocation, immutability and ACL tests
         run: |
-          psql --no-psqlrc --set ON_ERROR_STOP=1 \\
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
             --file tests/supabase-live-reference/10_reference_foundation_smoke.sql
       - name: Run multi-session allocation concurrency test
         run: |
