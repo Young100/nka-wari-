@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""CI-only concurrency regression for deterministic transaction/account lock order."""
+from __future__ import annotations
+import os
+import subprocess
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+A="30000000-0000-4000-8000-000000000001"
+B="30000000-0000-4000-8000-000000000002"
+C="30000000-0000-4000-8000-000000000003"
+T1="40000000-0000-4000-8000-000000000001"
+T2="40000000-0000-4000-8000-000000000002"
+T3="40000000-0000-4000-8000-000000000003"
+T4="40000000-0000-4000-8000-000000000004"
+
+def run(sql: str):
+    cmd=["psql","--no-psqlrc","-X","-q","-A","-t","-v","ON_ERROR_STOP=1",
+         "-v","VERBOSITY=verbose","-c",sql]
+    return subprocess.run(cmd,text=True,capture_output=True,env=os.environ.copy(),check=False)
+
+def race(calls: list[str], label: str):
+    barrier=threading.Barrier(len(calls))
+    def worker(sql):
+        barrier.wait(timeout=10)
+        return run(sql)
+    with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+        results=list(pool.map(worker,calls))
+    failed=[(r.returncode,r.stdout,r.stderr) for r in results if r.returncode!=0]
+    if failed:
+        if any("40P01" in item[2] for item in failed):
+            raise AssertionError(f"{label}: deadlock detected (SQLSTATE 40P01): {failed}")
+        raise AssertionError(f"{label}: concurrent lock operation failed: {failed}")
+    print(f"PASS: {label}")
+
+def main():
+    # Same two accounts requested in opposite input order. The helper must sort.
+    race([
+      f"begin; select app_private.lock_financial_accounts_in_order(array['{A}','{B}']::uuid[]); select pg_sleep(0.25); commit;",
+      f"begin; select app_private.lock_financial_accounts_in_order(array['{B}','{A}']::uuid[]); select pg_sleep(0.25); commit;",
+    ],"opposite-direction account lock requests")
+
+    # Paired reversal pattern: original transaction rows are locked first in
+    # UUID order, then the full account set is locked in UUID order.
+    race([
+      f"begin; perform_ci := 1; select id from public.transactions where id=any(array['{T1}','{T2}']::uuid[]) order by id for update; select app_private.lock_financial_accounts_in_order(array['{A}','{B}','{C}']::uuid[]); select pg_sleep(0.25); commit;",
+      f"begin; select id from public.transactions where id=any(array['{T2}','{T1}']::uuid[]) order by id for update; select app_private.lock_financial_accounts_in_order(array['{C}','{B}','{A}']::uuid[]); select pg_sleep(0.25); commit;",
+    ],"paired reversal transaction-then-account lock order")
+
+    # Distinct transaction rows sharing overlapping accounts; account lock
+    # order remains canonical even though callers request different arrays.
+    race([
+      f"begin; select id from public.transactions where id='{T3}' for update; select app_private.lock_financial_accounts_in_order(array['{A}','{B}']::uuid[]); select pg_sleep(0.25); commit;",
+      f"begin; select id from public.transactions where id='{T4}' for update; select app_private.lock_financial_accounts_in_order(array['{B}','{A}']::uuid[]); select pg_sleep(0.25); commit;",
+    ],"distinct transaction rows sharing accounts")
+
+    return 0
+
+if __name__=="__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as exc:
+        print(f"FAIL: {exc}",file=sys.stderr)
+        raise
