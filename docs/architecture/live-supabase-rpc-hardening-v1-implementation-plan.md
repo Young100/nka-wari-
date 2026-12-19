@@ -87,15 +87,22 @@ Points d'insertion :
   avant création des écritures ;
 - validation transfert interne : verrouiller source/destination après validation
   du type/état et avant lecture des comptes ;
-- compensation inter-espace : verrouiller les deux comptes après verrou de la
-  demande et vérification des permissions, avant verrouillage des transactions
-  d'origine et avant les deux validations ;
-- compensation ordinaire : une seule ressource compte ; aucun verrou multiple
-  à trier, mais conserver l'ordre transaction puis compte de la validation.
+- compensation inter-espace : verrouiller d'abord la demande, vérifier les
+  permissions, verrouiller les deux transactions d'origine par UUID croissant,
+  puis verrouiller les deux comptes par UUID croissant avant de créer et valider
+  les deux contrepassations ;
+- compensation ordinaire : verrouiller la transaction d'origine, puis laisser
+  `validate_transaction` verrouiller le compte ; une seule ressource compte.
 
-La ligne de demande de transfert reste verrouillée en premier pour sérialiser les
-réponses d'une même demande. Les RPC de création ne prennent jamais un verrou
-sur une demande existante avant de verrouiller les comptes.
+**Ordre global corrigé :** lorsqu'un chemin doit verrouiller à la fois des lignes
+de transactions existantes et des comptes, il acquiert d'abord les transactions
+par UUID croissant, puis les comptes par UUID croissant. Ne jamais prendre un
+verrou de compte avant d'attendre une transaction existante. La demande
+`interspace_transfers` reste verrouillée en premier pour sérialiser ses
+opérations ; vérifier qu'aucun autre chemin ne prend cette demande après avoir
+verrouillé transaction ou compte. Cette correction est détaillée dans
+`live-supabase-rpc-lock-order-correction-v1.md` et remplace le précédent ordre
+décrit pour la compensation inter-espace.
 
 ## 5. Contrat d'idempotence v1
 
