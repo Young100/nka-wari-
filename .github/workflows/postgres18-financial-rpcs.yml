@@ -246,3 +246,53 @@ jobs:
       - name: Verify migration fails closed when business data exists
         run: |
           bash tests/supabase-live-reference/preflight_rejects_existing_data.sh
+
+  validate-live-rpc-lock-order:
+    name: Test live RPC ordered account locking (ephemeral DB)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: nka_wari_live_rpc_lock_order_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d nka_wari_live_rpc_lock_order_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: ci-only-password
+      PGDATABASE: nka_wari_live_rpc_lock_order_ci
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+      - name: Verify isolated PostgreSQL 18
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 --command "SELECT version();"
+          test "$(psql -At --no-psqlrc --command "SHOW server_version_num;")" -ge 180000
+      - name: Create lock-order fixture
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \\
+            --file tests/supabase-live-rpc-lock-order/00_lock_order_fixture.sql
+      - name: Run helper functional and ACL checks
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \\
+            --file tests/supabase-live-rpc-lock-order/10_lock_order_smoke.sql
+      - name: Run multi-session lock-order regressions
+        run: |
+          python3 tests/supabase-live-rpc-lock-order/concurrency_tests.py
+      - name: Check live RPC draft integration contract
+        run: |
+          python3 tests/supabase-live-rpc-lock-order/check_draft_contract.py
