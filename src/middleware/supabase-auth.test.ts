@@ -164,14 +164,24 @@ describe('Supabase Auth Express adapter', () => {
     assert.equal(state.statusCode, 503);
   });
 
-  it('rejects non-HTTPS remote Supabase endpoints', async () => {
+  it('rejects oversized bearer tokens before making an upstream request', async () => {
+    let fetchCalls = 0;
     const middleware = createRequireSupabaseAuth({
-      getConfig: () => null,
+      getConfig: () => ({ url: 'https://project.supabase.co', anonKey: 'public-key' }),
+      fetchImpl: async () => {
+        fetchCalls += 1;
+        return new Response('{}', { status: 200 });
+      },
     });
     const { response, state } = makeResponse();
 
-    await middleware(makeRequest('Bearer token'), response, (() => {}) as NextFunction);
+    await middleware(
+      makeRequest(`Bearer ${'x'.repeat(16_385)}`),
+      response,
+      (() => {}) as NextFunction
+    );
 
-    assert.equal(state.statusCode, 503);
+    assert.equal(state.statusCode, 401);
+    assert.equal(fetchCalls, 0);
   });
 });
