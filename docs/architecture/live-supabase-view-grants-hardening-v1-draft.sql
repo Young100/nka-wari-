@@ -21,7 +21,7 @@ GRANT SELECT
 ON TABLE public.account_available_balances
 TO authenticated;
 
-DO $$
+DO $view_grants_check$
 BEGIN
   IF has_table_privilege('anon', 'public.account_available_balances', 'SELECT')
      OR has_table_privilege('anon', 'public.account_available_balances', 'INSERT')
@@ -68,4 +68,4 @@ BEGIN
     RAISE EXCEPTION 'service_role privileges changed unexpectedly on account_available_balances';
   END IF;
 END;
-$;
+$view_grants_check$;
