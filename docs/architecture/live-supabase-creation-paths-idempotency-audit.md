@@ -220,3 +220,18 @@ Les tests d'autorisation doivent tourner avec `anon` / `authenticated`, JWT `sub
 Le draft de migration additive des fondations NW/TRF/ACT est maintenant préparé et documenté dans [live-supabase-reference-foundation-design.md](./live-supabase-reference-foundation-design.md). Il n'est pas encore validé par CI et n'a pas été appliqué au projet distant. Les adaptations idempotentes des RPC financières restent le lot suivant ; les tables commerciales et leurs RPC seront livrées plus tard avec leurs propres lots.
 
 La règle TRF est maintenant fixée dans le draft : compteur partagé par workspace initiateur et année UTC, pour le transfert interne (en-tête `transactions`) comme pour le parent de transfert inter-espace (`interspace_transfers`). Les jambes comptables inter-espace reçoivent leurs références NW dans leurs workspaces respectifs.
+
+
+## 3.6 Contrat d'idempotence et nouveau chemin de deadlock
+
+L'audit approfondi des définitions live confirme que :
+- `create_interspace_transfer` accepte une clé NULL et ne compare pas tous les champs du payload lors d'un replay ;
+- `accept_interspace_transfer` ne recrée pas les écritures après acceptation, mais son replay ne restitue pas les IDs des transactions existantes ;
+- `reverse_interspace_transfer` refuse un deuxième appel après compensation et ne restitue pas les IDs existants ;
+- `reverse_transaction` retourne un conflit si la contrepassation existe déjà ;
+- `validate_transaction` refuse un retry après validation, même si les écritures ont déjà été postées.
+
+Le contrat de correction est détaillé dans [live-supabase-idempotency-hardening-design.md](./live-supabase-idempotency-hardening-design.md).
+
+Le risque de deadlock couvre maintenant quatre chemins : création inter-espace, acceptation inter-espace, validation d'un transfert même-workspace, et compensation inter-espace. Pour cette dernière, les deux appels successifs à `validate_transaction` verrouillent indirectement les comptes des deux jambes ; `reverse_interspace_transfer` doit donc pré-verrouiller les deux comptes par UUID ASC avant les validations.
+
