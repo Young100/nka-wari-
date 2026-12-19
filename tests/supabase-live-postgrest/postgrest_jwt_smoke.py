@@ -53,9 +53,9 @@ def assert_rpc_reaches_database(name: str, args: dict, token: str):
     )
     if status == 404 and isinstance(payload, dict) and payload.get("code") == "PGRST202":
         raise AssertionError(f"{name}: PostgREST could not resolve the public RPC: {payload}")
-    if status not in (400, 404, 409, 422):
+    if status not in (400, 404, 409, 422, 500):
         raise AssertionError(
-            f"{name}: expected a database validation/not-found response, got HTTP {status}: {payload}"
+            f"{name}: expected a database validation/not-found response (including PostgreSQL P0002 mapped to HTTP 500), got HTTP {status}: {payload}"
         )
     if not isinstance(payload, dict) or payload.get("code") in (None, "PGRST202"):
         raise AssertionError(f"{name}: response did not prove the request reached PostgreSQL: {payload}")
