@@ -1,0 +1,92 @@
+# Réconciliation des migrations Supabase et contrôles de livraison
+
+> État vérifié le 19 décembre 2026. Lecture seule du projet Supabase et du dépôt GitHub ; aucune migration ni aucun déploiement distant n'a été exécuté.
+
+## 1. Historique réellement enregistré dans Supabase
+
+Le projet Supabase `mpsbzyiewkfanjmisogt` retourne 31 migrations enregistrées :
+
+| Version | Nom enregistré |
+|---|---|
+| 20261203204036 | lot_1_identity_workspaces_activities |
+| 20261203204053 | lot_1_membership_fk_indexes |
+| 20261203212123 | fix_suspended_workspace_activity_access |
+| 20261203213028 | block_suspended_workspace_access |
+| 20261203214050 | create_permission_engine |
+| 20261203214407 | secure_custom_permission_updates |
+| 20261203214428 | include_payments_permission |
+| 20261203214533 | harden_permission_rpc_and_audit_indexes |
+| 20261203214600 | align_accountant_payment_default |
+| 20261203225602 | lot_5_10_1_financial_accounts |
+| 20261203225612 | lot_5_10_1_financial_accounts_fk_indexes |
+| 20261203225623 | harden_financial_accounts_table_grants |
+| 20261203230758 | lot_5_10_2_transaction_ledger_core |
+| 20261203230821 | lot_5_10_2_opening_balance_uniqueness |
+| 20261203230916 | lot_5_10_2_reversal_and_fk_indexes |
+| 20261203231017 | lot_5_10_2_fee_posting_and_balance_view |
+| 20261203231043 | lot_5_10_2_harden_reversal_permissions |
+| 20261203231129 | lot_5_10_2_secure_account_balance_view |
+| 20261203232912 | lot_5_10_3_interspace_transfer_schema_and_permissions |
+| 20261203232932 | lot_5_10_3_interspace_transfer_rpcs_balances_and_expiry |
+| 20261203232944 | lot_5_10_3_interspace_transfer_fk_indexes |
+| 20261203232958 | lot_5_10_3_response_actor_semantics |
+| 20261203233014 | lot_5_10_3_pending_reservations_and_paired_reversal_guard |
+| 20261203233032 | lot_5_10_3_exchange_rate_provenance_for_all_transfers |
+| 20261203233049 | lot_5_10_3_atomic_interspace_transfer_reversal |
+| 20261203233101 | lot_5_10_3_secure_available_balance_reservations |
+| 20261203233411 | lot_5_10_3_configurable_overdraft_policy |
+| 20261203233425 | lot_5_10_3_overdraft_policy_upsert_and_trigger_order |
+| 20261203233448 | lot_5_10_3_overdraft_reservation_hardening |
+| 20261203234716 | fix_interspace_transfer_initiator_permissions |
+| 20261203234802 | fix_internal_transfer_balance_guard_permissions |
+
+## 2. Écart de traçabilité Git
+
+L'arbre Git récursif des branches de tête des PR #21 et #22 a été inspecté. Il ne contient pas de répertoire `supabase/migrations/` ni de fichiers versionnés correspondant aux 31 versions ci-dessus.
+
+Les fichiers SQL Supabase actuellement présents dans le dépôt sont des brouillons d'architecture et de tests, notamment :
+- `docs/architecture/supabase-core-ddl-v3-draft.sql`
+- `docs/architecture/supabase-financial-rpcs-v1-draft.sql`
+- `docs/architecture/supabase-auth-provisioning-v1-draft.sql`
+- `docs/architecture/live-supabase-view-grants-hardening-v1-draft.sql`
+
+Les scripts `scripts/pg18_7_a2_2b_1/03_run_migrations.sh` et `03_lib_migration_guard.sh` concernent une campagne historique PostgreSQL 18 distincte. Leur manifeste et leurs postconditions visent notamment les anciennes tables `document_counters` et `transfers`; ils ne constituent pas la source des migrations Supabase listées ci-dessus.
+
+**Conséquence :** le dépôt ne permet pas encore de reconstruire de façon fiable, migration par migration, l'état du schéma Supabase déployé. Ne pas créer des fichiers de migration reconstitués à partir des seuls noms, ni tenter de rejouer ces migrations. Il faut récupérer les SQL exacts qui ont produit l'état actuel, les comparer au schéma live et les enregistrer dans un historique versionné vérifiable.
+
+## 3. Portée réelle de la CI
+
+Le workflow `PostgreSQL 18 financial RPC draft validation` du commit `c1f1dba45c4da865750471b61436d1c4a9226192` est terminé avec succès. Son job applique le DDL core v3, les RPC financières et le brouillon de provisionnement Auth dans un conteneur PostgreSQL éphémère, puis exécute les tests fonctionnels et de concurrence.
+
+Cette réussite ne valide pas :
+- les 31 migrations réellement enregistrées sur le projet Supabase ;
+- l'équivalence exacte du schéma live avec les brouillons DDL v3 ;
+- la migration additive de privilèges sur `account_available_balances`, qui n'est pas incluse dans ce workflow ;
+- GoTrue, JWT et PostgREST réels, ni Cloudflare R2.
+
+## 4. Contrôle Cloudflare
+
+Le commentaire automatique Cloudflare sur la PR #22 rapporte pour le commit `c1f1dba` :
+- Worker : `nka-wari`
+- résultat : `Failed`
+- déploiement : `Not deployed`
+- build : `554d3e61-cc08-480d-aa34-23bc1191d34d`
+
+Le détail des logs de ce build n'est pas disponible via les connexions actuellement accessibles. La cause racine reste donc **non déterminée**. Il ne faut pas attribuer cet échec au SQL ou au workflow PostgreSQL sans preuve. L'échec de build ne signifie pas qu'un déploiement a eu lieu : le statut rapporté est explicitement `Not deployed`.
+
+## 5. Actions de réconciliation avant toute bascule
+
+1. Obtenir les scripts SQL exacts des 31 versions appliquées, depuis la source de déploiement ou les archives d'origine.
+2. Vérifier leurs empreintes, leur ordre, leurs préconditions et leurs effets sur les objets live.
+3. Comparer chaque migration avec les objets du schéma réel ; produire un rapport de dérive et de dépendances.
+4. Construire ensuite un historique de migrations versionné et reproductible, sans rejouer les versions déjà appliquées.
+5. Ajouter un test isolé dédié à `live-supabase-view-grants-hardening-v1-draft.sql`, avec les privilèges attendus pour `anon`, `authenticated` et `service_role`.
+6. Récupérer les logs du build Cloudflare et corriger la cause dans une branche séparée, sans déployer sur production.
+
+## 6. Garde-fous
+
+- Les deux utilisateurs Auth confirmés dans le projet sont des comptes de test explicitement identifiés par le propriétaire ; ils sont exclus du plan de migration et de tout backfill client.
+- Aucun SQL n'a été appliqué au projet Supabase pendant cette réconciliation.
+- Les PR #21 et #22 restent en brouillon et non fusionnées.
+- Aucun déploiement ni aucune suppression de Firebase n'a été effectué.
+- Le DDL core v3 draft ne doit pas être appliqué au projet Supabase existant.
