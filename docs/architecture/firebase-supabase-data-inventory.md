@@ -43,7 +43,17 @@ Le blueprint `firebase-blueprint.json` définit le profil `/users/{userId}` et l
 
 Le dépôt contient aussi `firestore.rules`, qui applique une règle de refus par défaut et isole les documents sous le UID Firebase. Les règles exigent un utilisateur connecté avec adresse e-mail vérifiée. Les transactions et transferts ne peuvent pas être modifiés ni supprimés via les règles client ; les suppressions sont refusées pour toutes les collections listées. Le modèle Firestore actuel est centré sur le propriétaire UID : il ne représente pas le modèle collaboratif granulaire du futur DDL Supabase.
 
-## 3. Inventaire PostgreSQL historique (Drizzle)
+## 3. Couverture réelle du chemin API de repli
+
+Le sélecteur `src/services/data-source.service.ts` choisit les dépôts Firestore si Firebase est configuré et que Firestore est disponible. Sinon, il instancie les dépôts HTTP authentifiés pour les espaces, comptes et journal.
+
+Le contrat `WorkspaceRepositories.operations` est optionnel. Le chemin Firestore lui fournit `FirestoreOperationsRepository`, mais le chemin API de repli ne fournit aucun dépôt `operations`.
+
+Le serveur `server.ts` expose actuellement les routeurs `/api/spaces`, `/api/ledger` et `/api/ai`. Aucun routeur API dédié aux budgets, objectifs d'épargne, CRM, devis, factures, paiements, dépenses, fournisseurs, relances ou notifications n'a été trouvé dans l'arborescence examinée.
+
+**Conséquence :** les domaines opérationnels décrits dans Firestore ne disposent pas d'une parité de persistance via le fallback HTTP actuel. La cible Supabase doit fournir ces domaines avant que Firestore puisse être désactivé sans perte fonctionnelle. Ce constat ne prouve pas quels modules sont actuellement visibles dans chaque build, mais il montre que le chemin de repli n'expose pas aujourd'hui le même contrat de données que le chemin Firestore.
+
+## 4. Inventaire PostgreSQL historique (Drizzle)
 
 Le fichier `src/db/schema.ts` déclare les huit tables suivantes :
 
@@ -62,7 +72,7 @@ Le middleware `src/middleware/auth.ts` valide actuellement les jetons Firebase a
 
 Les dépôts Firestore couvrent des domaines supplémentaires qui ne figurent pas dans le schéma Drizzle actuel. Une migration basée uniquement sur les tables PostgreSQL historiques manquerait donc des données métier actuellement décrites par le blueprint Firestore.
 
-## 4. Matrice de couverture vers Supabase v3
+## 5. Matrice de couverture vers Supabase v3
 
 | Domaine source | Cible Supabase actuelle | État | Travail requis |
 |---|---|---|---|
@@ -88,21 +98,21 @@ Les dépôts Firestore couvrent des domaines supplémentaires qui ne figurent pa
 
 Les tables `workspace_members`, `permission_catalog` et `workspace_member_permissions` sont des capacités nouvelles du modèle cible ; elles ne correspondent pas à une collection Firestore existante dans l'inventaire actuel. `financial_idempotency_keys` est un mécanisme technique cible, pas une collection métier à importer telle quelle.
 
-## 5. Incompatibilités fonctionnelles précises à résoudre
+## 6. Incompatibilités fonctionnelles précises à résoudre
 
-### 5.1 Types de comptes Mobile Money
+### 6.1 Types de comptes Mobile Money
 
 Le blueprint Firestore accepte notamment `ORANGE_MONEY`, `MOOV_MONEY`, `TELECEL_MONEY`, `WAVE`, `BANK` et `SAVINGS`. Le DDL Supabase v3 limite actuellement `financial_accounts.account_kind` à `CASH`, `BANK`, `MOBILE_MONEY_MANUAL` et `SAVINGS`.
 
 Il faut définir un mapping sans perte : soit conserver les opérateurs comme valeurs distinctes dans le modèle cible, soit utiliser un couple type/provider avec une règle de conversion explicite. Ne pas fusionner silencieusement les opérateurs Mobile Money. Le champ `country_code` cible est `char(2)`, alors que le blueprint accepte 2 à 3 caractères ; les valeurs historiques de 3 caractères doivent être identifiées avant import.
 
-### 5.2 Soldes et écritures d'ouverture
+### 6.2 Soldes et écritures d'ouverture
 
 Dans Firestore, un compte conserve `openingBalance` et `computedBalance`. Le dépôt `firestore-accounts.repository.ts` crée aussi, dans la même transaction Firestore, une écriture `OPENING_BALANCE` validée lorsque le solde initial est supérieur à zéro.
 
 Dans le modèle cible, le solde doit être reconstruit à partir du journal ; `financial_accounts` ne stocke pas `openingBalance` ou `computedBalance`. La migration doit donc éviter le double comptage : importer l'écriture d'ouverture existante comme écriture source de vérité, puis recalculer le solde de contrôle à partir du journal. Ne pas importer le solde calculé comme une seconde écriture.
 
-### 5.3 Champs financiers et métadonnées non couverts
+### 6.3 Champs financiers et métadonnées non couverts
 
 Outre les statuts, le schéma Firestore contient des attributs dont l'équivalent n'apparaît pas dans le DDL cible :
 - `transactions.origin`, `reconciled`, `attachmentName` et `accountName` ;
@@ -111,27 +121,27 @@ Outre les statuts, le schéma Firestore contient des attributs dont l'équivalen
 
 Chaque champ doit être classé comme donnée à migrer, donnée dérivable ou donnée à archiver. Les pièces jointes nécessitent en plus l'inventaire du stockage réel (Firestore ne contient ici que le nom de pièce jointe dans le document). Ne pas supprimer ces attributs au moment du mapping sans décision explicite.
 
-### 5.4 Statuts des écritures
+### 6.4 Statuts des écritures
 
 Le blueprint Firestore distingue `DRAFT` et `VALIDATED`. Le DDL Supabase v3 ne comporte actuellement pas de colonne `status` sur `transactions` et ses RPC créent des écritures financières immuables.
 
 Avant migration, il faut décider si les brouillons doivent être conservés dans une table de préparation distincte, ajoutés au modèle avec des règles de transition explicites, ou exclus du grand livre validé après archivage/export. Ne jamais convertir automatiquement un brouillon en écriture validée.
 
-### 5.5 Références et compteurs
+### 6.5 Références et compteurs
 
 Firestore conserve des compteurs atomiques par espace, préfixe et année pour `NW`, `TRF`, `ACT`, `DEV`, `FAC`, `AVO` et `PAY`. Le PostgreSQL historique possède `document_counters`. Le DDL Supabase v3 et les RPC financières actuelles ne définissent pas encore de table ou fonction d'allocation équivalente.
 
 Le générateur de référence doit être conçu côté serveur et transactionnel avant tout cutover. Les références déjà émises doivent être conservées exactement ; ne pas les régénérer à partir d'un ordre de migration.
 
-### 5.6 Montants et précision XOF
+### 6.6 Montants et précision XOF
 
 Firestore stocke les montants en nombre ; le schéma PostgreSQL historique utilise `numeric(18,2)), tandis que le DDL Supabase impose des montants XOF entiers. La migration doit détecter et rapporter toute valeur XOF fractionnaire. Aucun arrondi automatique ne doit être effectué : toute anomalie doit être résolue selon une règle comptable approuvée et traçable.
 
-### 5.7 Collaborateurs et autorisations
+### 6.7 Collaborateurs et autorisations
 
 Les règles Firestore sont fondées sur le UID propriétaire et l'e-mail vérifié. Le modèle Supabase permet des collaborateurs, rôles et permissions `ALLOW/DENY`. Il ne faut pas inventer des membres historiques : les données Firestore actuelles ne fournissent pas de correspondance complète pour ces permissions. Les propriétaires peuvent être migrés ; les collaborateurs doivent être créés via une procédure d'invitation et d'acceptation séparée.
 
-## 6. Conséquence sur la stratégie de migration
+## 7. Conséquence sur la stratégie de migration
 
 La migration doit être organisée par lots fonctionnels, pas en une importation globale aveugle :
 
@@ -142,7 +152,7 @@ La migration doit être organisée par lots fonctionnels, pas en une importation
 
 Pour chaque lot, produire un export source autorisé, une table de correspondance d'identifiants, un import idempotent, un rapport de comptage, un rapprochement des montants par devise et une procédure de reprise. Les IDs Firestore, Firebase UID, IDs Drizzle et UUID Supabase doivent être conservés dans une table de correspondance explicite jusqu'à la fin de la période de vérification.
 
-## 7. Dépendances d'authentification et pièces jointes
+## 8. Dépendances d'authentification et pièces jointes
 
 - Le `package.json` contient `firebase` et `firebase-admin`, mais pas `@supabase/supabase-js`. L'authentification frontend Supabase n'est donc pas encore implémentée dans les dépendances de cette branche.
 - Le dépôt ne présente pas de module ou de client Cloudflare R2/S3 identifiable dans l'arborescence examinée. Le blueprint Firestore prévoit seulement un champ `attachmentName` pour les écritures ; ce champ est un nom de pièce jointe, pas un emplacement ni une preuve que le fichier binaire est stocké dans Firestore.
@@ -150,7 +160,7 @@ Pour chaque lot, produire un export source autorisé, une table de correspondanc
 
 **Conséquence :** le cutover doit traiter l'authentification et le stockage de fichiers comme deux chantiers distincts. Les fichiers binaires ne doivent pas être déduits du seul champ `attachmentName`, ni déplacés ou supprimés automatiquement.
 
-## 8. Contrôles encore impossibles sans accès autorisé aux environnements
+## 9. Contrôles encore impossibles sans accès autorisé aux environnements
 
 Cet inventaire est fondé sur les définitions du dépôt, pas sur des données réellement stockées. Il ne permet pas de connaître :
 - le nombre réel d'utilisateurs, espaces et documents ;
@@ -163,7 +173,7 @@ Cet inventaire est fondé sur les définitions du dépôt, pas sur des données 
 
 Ces points nécessitent un accès en lecture seule explicitement autorisé aux environnements concernés. Aucun secret ni export de données ne doit être ajouté au dépôt.
 
-## 9. Décision technique
+## 10. Décision technique
 
 **Le DDL Supabase v3 n'est pas encore une cible de migration complète pour toutes les fonctionnalités Firestore.** Avant tout remplacement de Firebase, il faut :
 
