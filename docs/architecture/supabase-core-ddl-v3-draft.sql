@@ -499,7 +499,6 @@ create trigger trg_workspace_member_lifecycle
 before insert or update on public.workspace_members
 for each row execute function public.guard_workspace_member_lifecycle();
 
-drop policy workspace_members_owner_manage on public.workspace_members;
 create policy workspace_members_manager_invite on public.workspace_members
   for insert to authenticated
   with check (status = 'INVITED' and invited_by = auth.uid()
