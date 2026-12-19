@@ -62,6 +62,32 @@ begin
 end;
 $assert_idempotency_constraint$;
 
+do $assert_idempotency_key_values$
+begin
+ begin
+  insert into public.interspace_transfers(id,idempotency_key,reference)
+  values('60000000-0000-4000-8000-000000000001',null,'TRF-CI-NULL');
+  raise exception 'Expected NULL idempotency key rejection';
+ exception when not_null_violation then null;
+ end;
+ begin
+  insert into public.interspace_transfers(id,idempotency_key,reference)
+  values('60000000-0000-4000-8000-000000000002',repeat('x',129),'TRF-CI-LONG');
+  raise exception 'Expected overlong idempotency key rejection';
+ exception when check_violation then null;
+ end;
+ begin
+  insert into public.interspace_transfers(id,idempotency_key,reference)
+  values('60000000-0000-4000-8000-000000000003',' padded ','TRF-CI-PAD');
+  raise exception 'Expected padded idempotency key rejection';
+ exception when check_violation then null;
+ end;
+ insert into public.interspace_transfers(id,idempotency_key,reference)
+ values('60000000-0000-4000-8000-000000000004','x','TRF-CI-ONE'),
+       ('60000000-0000-4000-8000-000000000005',repeat('y',128),'TRF-CI-128');
+end;
+$assert_idempotency_key_values$;
+
 do $assert_entry_account_set$
 declare ids uuid[];
 begin
