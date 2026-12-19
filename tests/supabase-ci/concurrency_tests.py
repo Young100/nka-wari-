@@ -258,7 +258,7 @@ def install_transfer_failure_trigger() -> None:
     # parent have been written. The RPC statement must roll all of them back.
     sql = """
     create or replace function public.ci_fail_transfer_credit()
-    returns trigger language plpgsql as $
+    returns trigger language plpgsql as $$
     begin
       if new.entry_kind = 'TRANSFER'
          and new.direction = 'CREDIT'
