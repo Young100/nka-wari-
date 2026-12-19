@@ -206,8 +206,7 @@ exception when unique_violation then
  return jsonb_build_object('transfer_id',existing.id,'status',existing.status,
   'reference',existing.reference,'idempotent_replay',true);
 end;
-$function$
-
+$function$;
 
 -- ===== accept_interspace_transfer =====
 CREATE OR REPLACE FUNCTION app_private.accept_interspace_transfer(target_transfer_id uuid)
@@ -310,8 +309,7 @@ exception when others then
  perform set_config('app_private.interspace_posting','off',true);
  raise;
 end;
-$function$
-
+$function$;
 
 -- ===== validate_transaction =====
 CREATE OR REPLACE FUNCTION app_private.validate_transaction(target_transaction_id uuid)
@@ -507,8 +505,7 @@ exception
     perform set_config('app_private.internal_transaction_write', 'off', true);
     raise;
 end;
-$function$
-
+$function$;
 
 -- ===== reverse_interspace_transfer =====
 CREATE OR REPLACE FUNCTION app_private.reverse_interspace_transfer(target_transfer_id uuid, target_reason text)
@@ -615,8 +612,7 @@ exception when others then
  perform set_config('app_private.internal_transaction_write','off',true);
  raise;
 end;
-$function$
-
+$function$;
 
 -- ===== reverse_transaction =====
 CREATE OR REPLACE FUNCTION app_private.reverse_transaction(target_transaction_id uuid, target_reason text)
@@ -675,7 +671,6 @@ exception when others then
  perform set_config('app_private.internal_transaction_write','off',true);
  raise;
 end;
-$function$
-
+$function$;
 
 commit;
