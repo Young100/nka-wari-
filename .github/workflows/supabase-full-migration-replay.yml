@@ -35,11 +35,22 @@ jobs:
           supabase --version
           grep -F 'major_version = 17' supabase/config.toml
 
-      - name: Start isolated local Supabase database and Auth services
-        run: supabase start -x studio,storage-api,imgproxy,kong,realtime,postgrest,postgres-meta,edge-runtime,logflare,vector,supavisor,mailpit
+      - name: Defer project migrations until bootstrap prerequisites are installed
+        run: |
+          sed -i '/^\[db.migrations\]/,/^\[db.seed\]/s/^enabled = true$/enabled = false/' supabase/config.toml
+          grep -A2 '^\[db.migrations\]' supabase/config.toml
 
-      - name: Rebuild local database from all migrations
-        run: supabase db reset --local
+      - name: Start isolated local Postgres and Supabase platform schema
+        run: supabase db start
+
+      - name: Recreate the deployed pre-migration app_private schema
+        run: |
+          PGPASSWORD=postgres psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+            --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file supabase/baseline/00_app_private_schema.sql
+
+      - name: Replay the 31 tracked migrations in version order
+        run: supabase migration up --local
 
       - name: Assert full schema, Auth, pg_cron and empty financial tables
         run: |
