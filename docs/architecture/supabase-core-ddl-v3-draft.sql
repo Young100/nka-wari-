@@ -263,7 +263,7 @@ create or replace function public.assert_transaction_account_scope()
 returns trigger
 language plpgsql
 set search_path = pg_catalog, public
-as $
+as $$
 declare
   v_personal_space_id uuid;
   v_business_space_id uuid;
@@ -294,7 +294,7 @@ begin
 
   return new;
 end;
-$;
+$$;
 
 create trigger trg_transactions_account_scope
 before insert on public.transactions
@@ -514,7 +514,7 @@ language sql
 stable
 security definer
 set search_path = pg_catalog, public, auth
-as $
+as $$
   select
     p_owner_user_id is not null
     and auth.uid() is not null
@@ -533,7 +533,7 @@ as $
             and public.has_business_space_permission(fa.business_space_id, 'ledger.read'))
         )
     );
-$;
+$$;
 
 revoke all on function public.can_read_transfer(uuid, uuid, uuid) from public, anon;
 grant execute on function public.can_read_transfer(uuid, uuid, uuid) to authenticated;
