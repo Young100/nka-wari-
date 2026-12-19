@@ -203,8 +203,8 @@ $function$;
 revoke all on function app_private.allocate_document_reference(uuid,text,integer,text,uuid)
   from public, anon, authenticated, service_role;
 
--- 3. Colonne code ACT. Nullable pour permettre une transition additive ; les
--- activités existantes sont backfillées dans cette migration.
+-- 3. Colonne code ACT. La table est garantie vide par le preflight ; NOT NULL
+-- est activé après création du trigger d'attribution.
 alter table public.business_activities
   add column if not exists code text;
 
