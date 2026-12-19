@@ -118,9 +118,10 @@ export function createRequireSupabaseAuth(
       });
     }
 
+    const supabaseUrl = config.url.replace(/\\/+$/, '');
     let verifiedUser: SupabaseAuthUser | null;
     try {
-      const response = await fetchImpl(`${config.url}/auth/v1/user`, {
+      const response = await fetchImpl(`${supabaseUrl}/auth/v1/user`, {
         method: 'GET',
         cache: 'no-store',
         redirect: 'error',
