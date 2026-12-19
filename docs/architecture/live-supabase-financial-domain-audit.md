@@ -211,3 +211,16 @@ Pour les trois fonctions, déterminer les deux UUID, verrouiller les comptes dan
 
 La policy live `transactions_insert_authorized` et le privilège SQL INSERT autorisent encore les membres disposant de `transactions.create` à créer directement un brouillon. Le trigger impose l'état draft et vérifie la permission, mais n'exige pas de clé d'idempotence ni de référence. Avant le cutover de l'application, il faudra remplacer ce chemin par des RPC de création référencées, puis retirer l'INSERT direct à authenticated après validation de la couverture fonctionnelle. Aucune révocation n'est effectuée pendant l'audit.
 
+
+
+### Complément — risque de deadlock dans les compensations inter-espace
+
+La relecture de la définition live de `reverse_interspace_transfer` confirme un chemin indirect supplémentaire : la fonction verrouille la demande et les deux transactions d'origine, crée les deux transactions de contrepassation, puis appelle `validate_transaction` successivement pour chaque jambe. Chaque validation verrouille le compte de sa jambe. Deux compensations simultanées de transferts opposés peuvent donc prendre les comptes A puis B et B puis A, même si `validate_transaction` ne traite qu'un compte par contrepassation.
+
+Le correctif complet doit donc couvrir quatre fonctions :
+- `create_interspace_transfer` : verrouiller source/destination en UUID ASC ;
+- `accept_interspace_transfer` : même ordre après verrouillage du parent ;
+- `validate_transaction` : pour un transfert même-workspace, verrouiller les deux comptes en UUID ASC ;
+- `reverse_interspace_transfer` : verrouiller les deux comptes des jambes originales en UUID ASC avant les deux appels à `validate_transaction`.
+
+Tests multi-session à ajouter : compensations simultanées A→B et B→A, en plus des créations et acceptations opposées. Conserver le verrou du parent de transfert avant les verrous comptes pour sérialiser les opérations sur une même demande. Aucune fonction distante n'a été modifiée.
