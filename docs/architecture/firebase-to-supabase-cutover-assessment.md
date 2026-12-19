@@ -1,6 +1,7 @@
 # Nka Wari — Audit de transition Firebase vers Supabase
 
 > **Statut : audit d'architecture et plan de transition uniquement.**
+> **Mise à jour du 19 décembre 2026 :** les sections historiques qui décrivent le DDL Supabase v3 sont conservées comme trace de l'audit initial. Le modèle de référence actuel est le schéma Supabase live réconcilié à partir des 31 migrations exactes ; voir l'addendum de la section 10.
 > Ce document ne déclenche aucune migration, aucun import de données, aucun changement d'authentification et aucune opération sur un service distant.
 
 ## 1. Conclusion exécutive
@@ -140,3 +141,18 @@ Ces écarts doivent être traités avant une migration complète. Le détail des
 ## 9. Décision immédiate
 
 **Ne pas remplacer Firebase dans le code à ce stade.** La première étape est de déterminer quelle base contient réellement les données authentifiées actuellement utilisées et de produire une cartographie complète des données à migrer. Le cutover d'identité et le cutover des données doivent être coordonnés, mais testés séparément.
+
+
+## 10. Addendum — modèle Supabase live réconcilié (19 décembre 2026)
+
+Les descriptions du « DDL Supabase v3 » dans les sections 1, 3 et 8 retracent une première proposition et **ne décrivent pas le schéma actuellement déployé**. La cible de travail est désormais le modèle live reconstitué à partir des 31 migrations versionnées et rejoué en CI sur une stack Supabase locale.
+
+Le schéma live de référence comprend 11 tables : `user_profiles`, `workspaces`, `workspace_members`, `business_activities`, `activity_members`, `permission_audit_logs`, `financial_accounts`, `transactions`, `transaction_entries`, `interspace_transfers` et `financial_overdraft_settings`, ainsi que les vues `account_balances` et `account_available_balances`. Il utilise un journal double entrée, des transactions à états, des transferts inter-espaces avec réservations, des permissions workspace/activité et des soldes dérivés des écritures.
+
+Les fondations Auth, privilèges des vues, références NW/TRF/ACT et durcissement des RPC sont encore des **brouillons additifs** : leur validation CI locale ne signifie pas qu'ils ont été déployés sur le projet hébergé. Les 11 tables applicatives live étaient vides lors du dernier audit ; les deux comptes Auth présents ont été identifiés par le propriétaire comme comptes de test et sont exclus de tout plan de reprise client.
+
+Les écarts métier restent : budgets, objectifs et contributions d'épargne, CRM, devis, factures/avoirs, paiements, dépenses, fournisseurs, relances et notifications. Le modèle live représente déjà les comptes Mobile Money via `account_type='mobile_money'` et `provider_code` contraint à `orange_money`, `moov_money`, `telecel_money` ou `wave`. Les statuts de transaction live comprennent `draft`, `pending`, `validated` et `cancelled`. Les références documentaires sont en cours de préparation dans un brouillon distinct.
+
+La CI du HEAD `62e71d4b9899cb181c6fd6791bb7903e5631175f` a réussi sur les deux workflows : rejeu complet des 31 migrations avec Auth/JWT/PostgREST et tests métier/concurrence via HTTP ; validation PostgreSQL 18. Cela confirme la reproductibilité de l'environnement éphémère et les scénarios testés, pas la migration de données ni la bascule applicative.
+
+**Décision inchangée :** ne pas remplacer Firebase et ne pas écrire sur le projet Supabase hébergé tant que l'inventaire des données réelles, le mapping des identités, la couverture des domaines et le plan de retour arrière ne sont pas validés.
