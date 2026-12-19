@@ -116,3 +116,41 @@ Les types Mobile Money Firestore doivent être normalisés vers `account_type='m
 - Les deux comptes Auth de test restent exclus de toute migration/backfill client.
 - Aucune migration reconstruite à partir de noms seulement.
 - Aucun merge des PR #21/#22, aucun déploiement, aucune suppression Firebase.
+
+
+## 9. Analyse approfondie de la concurrence des transferts
+
+L'inspection directe des fonctions live `app_private.create_interspace_transfer` et `app_private.accept_interspace_transfer` confirme que les comptes sont verrouillés dans l'ordre logique source puis destination :
+
+- `create_interspace_transfer` : verrouille le compte source avec `FOR UPDATE`, puis le compte destination.
+- `accept_interspace_transfer` : verrouille d'abord la demande de transfert, puis le compte source, puis le compte destination.
+
+Deux opérations concurrentes opposées peuvent donc créer un cycle d'attente sur les deux comptes. PostgreSQL détectera le deadlock et annulera l'une des transactions. Ce n'est pas une corruption silencieuse du journal, mais une erreur opérationnelle évitable.
+
+### Correction proposée — ordre total des verrous
+
+Pour toute opération qui doit verrouiller deux comptes, appliquer le même ordre total, indépendant du sens métier :
+1. comparer les deux UUID de comptes ;
+2. verrouiller le compte dont l'UUID est le plus petit ;
+3. verrouiller ensuite le compte dont l'UUID est le plus grand ;
+4. conserver les variables source/destination distinctes pour les validations et écritures métier.
+
+Appliquer cette règle dans `create_interspace_transfer` et `accept_interspace_transfer`. La fonction `reverse_interspace_transfer` verrouille la demande puis les deux entêtes de transaction d'origine ; elle ne verrouille pas directement les comptes dans le code observé. Vérifier néanmoins les verrous pris indirectement par `validate_transaction` avant de conclure à l'absence de cycle global.
+
+Le verrouillage de la ligne `interspace_transfers` dans l'acceptation doit rester avant le posting pour sérialiser les réponses à une même demande. Il faut ensuite maintenir un ordre cohérent entre les lignes de transfert, comptes et transactions dans toutes les RPC qui interagissent.
+
+### Tests de concurrence à ajouter en CI
+
+Sur une base PostgreSQL 18 jetable construite à partir du schéma live et des fonctions live pertinentes (pas à partir du DDL core v3 draft) :
+
+- scénario A : deux créations simultanées A→B et B→A ; aucune session ne doit rester bloquée et aucun deadlock ne doit être signalé ;
+- scénario B : deux acceptations concurrentes de transferts opposés entre les mêmes comptes ; les deux sessions doivent terminer sans deadlock, sous réserve que les fonds disponibles suffisent ;
+- scénario C : deux sessions acceptent la même demande ; une seule paire de jambes comptables doit être postée, l'autre appel doit retourner l'état final idempotent ;
+- scénario D : création simultanée de plusieurs demandes qui consomment presque tout le solde ; les réservations ne doivent jamais dépasser le solde disponible ;
+- scénario E : erreur forcée pendant le posting ; aucun état partiel ne doit persister (demande, entêtes, écritures et frais doivent être rollbackés ensemble).
+
+Les tests doivent capturer SQLSTATE `40P01` (deadlock_detected), `55P03` (lock_not_available) et les résultats finaux. Un retry applicatif borné avec jitter peut être ajouté pour les erreurs transitoires PostgreSQL, mais il ne remplace pas l'ordre déterministe des verrous.
+
+### Limite de validation
+
+La base live n'a pas été modifiée. Une fixture réduite ne suffit pas pour prétendre tester le comportement des fonctions live : les tests doivent réutiliser les définitions et triggers réels ou une fixture reproductible explicitement rapprochée du catalogue live. Les tests de concurrence du DDL v3 draft existant ne couvrent pas automatiquement ce cas du schéma live.
