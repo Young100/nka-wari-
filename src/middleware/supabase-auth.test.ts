@@ -2,15 +2,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { NextFunction, Response } from 'express';
-import {
-  createRequireSupabaseAuth,
-  type SupabaseAuthRequest,
-} from './supabase-auth.ts';
+import type { AuthRequest } from './auth.ts';
+import { createRequireSupabaseAuth } from './supabase-auth.ts';
 
-function makeRequest(authorization?: string): SupabaseAuthRequest {
+function makeRequest(authorization?: string): AuthRequest {
   return {
     headers: authorization ? { authorization } : {},
-  } as SupabaseAuthRequest;
+  } as AuthRequest;
 }
 
 function makeResponse() {
