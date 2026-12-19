@@ -6,6 +6,22 @@
 
 begin;
 
+-- Verrouiller les tables pendant le preflight et l'installation des triggers.
+-- Le draft est destiné au cutover initial, avant toute donnée métier.
+lock table public.business_activities, public.transactions, public.interspace_transfers
+  in access exclusive mode;
+
+do $empty_preflight$
+begin
+  if exists (select 1 from public.business_activities)
+     or exists (select 1 from public.transactions)
+     or exists (select 1 from public.interspace_transfers) then
+    raise exception
+      'Reference foundation v1 requires empty business_activities, transactions and interspace_transfers; use a separately reviewed data backfill plan';
+  end if;
+end;
+$empty_preflight$;
+
 -- 1. Registre et compteurs privés. Les références sont uniques à travers les
 -- transactions, transferts inter-espaces et codes d'activité d'un même workspace.
 create table if not exists app_private.document_counters (
@@ -192,191 +208,14 @@ revoke all on function app_private.allocate_document_reference(uuid,text,integer
 alter table public.business_activities
   add column if not exists code text;
 
--- 4. Backfill des références déjà présentes : seuls les formats canoniques
--- NW/TRF sont admis. Toute référence historique non conforme bloque la migration
--- pour une réconciliation explicite plutôt que de la réécrire silencieusement.
-do $preflight$
-begin
-  if exists (
-    select 1
-    from public.transactions t
-    where t.reference is not null
-      and (
-        t.reference !~ '^(NW|TRF)-[0-9]{4}-[0-9]{6}$'
-        or (t.transaction_type = 'transfer' and t.reference !~ '^TRF-')
-        or (t.transaction_type <> 'transfer' and t.reference !~ '^NW-')
-      )
-  ) then
-    raise exception 'Existing transaction references need manual reconciliation before reference foundation migration';
-  end if;
-end;
-$preflight$;
+-- 4. Colonnes de référence sur les ressources live. Les tables doivent être
+-- vides (preflight ci-dessus) ; aucune écriture financière historique n'est
+-- modifiée ou réécrite par cette migration.
+alter table public.business_activities
+  add column if not exists code text;
 
-insert into app_private.document_reference_registry
-  (workspace_id, prefix, period_year, sequence_number,
-   reference, resource_kind, resource_id)
-select
-  t.workspace_id,
-  pg_catalog.split_part(t.reference, '-', 1),
-  pg_catalog.split_part(t.reference, '-', 2)::integer,
-  pg_catalog.split_part(t.reference, '-', 3)::integer,
-  t.reference,
-  'transaction',
-  t.id
-from public.transactions t
-where t.reference is not null
-on conflict (resource_kind, resource_id) do nothing;
-
-insert into app_private.document_counters as counter_row
-  (workspace_id, prefix, period_year, last_value, updated_at)
-select
-  r.workspace_id, r.prefix, r.period_year,
-  pg_catalog.max(r.sequence_number), pg_catalog.now()
-from app_private.document_reference_registry r
-where r.sequence_number is not null
-group by r.workspace_id, r.prefix, r.period_year
-on conflict (workspace_id, prefix, period_year)
-do update set
-  last_value = greatest(
-    counter_row.last_value,
-    excluded.last_value
-  ),
-  updated_at = pg_catalog.now();
-
--- Attribuer NW aux transactions existantes sans référence.
-do $backfill_transactions$
-declare
-  item record;
-  allocated_reference text;
-  period_year integer;
-begin
-  for item in
-    select t.id, t.workspace_id, t.transaction_type, t.transaction_date
-    from public.transactions t
-    where t.reference is null
-    order by t.workspace_id, t.transaction_date, t.created_at, t.id
-  loop
-    period_year := pg_catalog.date_part(
-      'year', item.transaction_date at time zone 'UTC'
-    )::integer;
-
-    allocated_reference := app_private.allocate_document_reference(
-      item.workspace_id,
-      case when item.transaction_type = 'transfer' then 'TRF' else 'NW' end,
-      period_year,
-      'transaction',
-      item.id
-    );
-
-    update public.transactions
-    set reference = allocated_reference
-    where id = item.id;
-  end loop;
-end;
-$backfill_transactions$;
-
--- Référence TRF sur le parent inter-espace.
 alter table public.interspace_transfers
   add column if not exists reference text;
-
--- Si une version antérieure du champ reference existe déjà, conserver ses
--- valeurs canoniques et les inscrire avant de poursuivre.
-do $preflight_interspace$
-begin
-  if exists (
-    select 1
-    from public.interspace_transfers it
-    where it.reference is not null
-      and it.reference !~ '^TRF-[0-9]{4}-[0-9]{6}$'
-  ) then
-    raise exception 'Existing interspace transfer references need manual reconciliation';
-  end if;
-end;
-$preflight_interspace$;
-
-insert into app_private.document_reference_registry
-  (workspace_id, prefix, period_year, sequence_number,
-   reference, resource_kind, resource_id)
-select
-  it.source_workspace_id,
-  'TRF',
-  pg_catalog.split_part(it.reference, '-', 2)::integer,
-  pg_catalog.split_part(it.reference, '-', 3)::integer,
-  it.reference,
-  'interspace_transfer',
-  it.id
-from public.interspace_transfers it
-where it.reference is not null
-on conflict (resource_kind, resource_id) do nothing;
-
-insert into app_private.document_counters
-  (workspace_id, prefix, period_year, last_value, updated_at)
-select
-  r.workspace_id, r.prefix, r.period_year,
-  pg_catalog.max(r.sequence_number), pg_catalog.now()
-from app_private.document_reference_registry r
-where r.sequence_number is not null
-group by r.workspace_id, r.prefix, r.period_year
-on conflict (workspace_id, prefix, period_year)
-do update set
-  last_value = greatest(
-    app_private.document_counters.last_value,
-    excluded.last_value
-  ),
-  updated_at = pg_catalog.now();
-
-do $backfill_interspace_transfers$
-declare
-  item record;
-  allocated_reference text;
-  period_year integer;
-begin
-  for item in
-    select it.id, it.source_workspace_id, it.created_at
-    from public.interspace_transfers it
-    where it.reference is null
-    order by it.source_workspace_id, it.created_at, it.id
-  loop
-    period_year := pg_catalog.date_part(
-      'year', item.created_at at time zone 'UTC'
-    )::integer;
-
-    allocated_reference := app_private.allocate_document_reference(
-      item.source_workspace_id, 'TRF', period_year,
-      'interspace_transfer', item.id
-    );
-
-    update public.interspace_transfers
-    set reference = allocated_reference
-    where id = item.id;
-  end loop;
-end;
-$backfill_interspace_transfers$;
-
--- Backfill ACT des activités déjà présentes. Les codes personnalisés n'existent
--- pas dans la table live actuelle ; cette première migration crée les codes
--- séquentiels pour les anciennes lignes sans code.
-do $backfill_activities$
-declare
-  item record;
-  allocated_reference text;
-begin
-  for item in
-    select ba.id, ba.workspace_id
-    from public.business_activities ba
-    where ba.code is null
-    order by ba.workspace_id, ba.created_at, ba.id
-  loop
-    allocated_reference := app_private.allocate_document_reference(
-      item.workspace_id, 'ACT', 0, 'activity', item.id
-    );
-
-    update public.business_activities
-    set code = allocated_reference
-    where id = item.id;
-  end loop;
-end;
-$backfill_activities$;
 
 -- 5. Triggers d'attribution serveur et d'immuabilité des références.
 create or replace function app_private.assign_business_activity_code()
@@ -523,19 +362,26 @@ create trigger interspace_transfers_assign_reference
 before insert or update on public.interspace_transfers
 for each row execute function app_private.assign_interspace_transfer_reference();
 
+-- Les triggers remplissent ces colonnes avant l'évaluation des contraintes.
+alter table public.business_activities
+  alter column code set not null;
+
+alter table public.transactions
+  alter column reference set not null;
+
+alter table public.interspace_transfers
+  alter column reference set not null;
+
 -- 6. Indexes d'unicité visibles au niveau des tables métier. Le registre privé
 -- garantit en plus l'unicité commune entre types de ressources d'un workspace.
 create unique index if not exists business_activities_workspace_code_uidx
-  on public.business_activities (workspace_id, pg_catalog.upper(code))
-  where code is not null;
+  on public.business_activities (workspace_id, pg_catalog.upper(code));
 
 create unique index if not exists transactions_workspace_reference_uidx
-  on public.transactions (workspace_id, reference)
-  where reference is not null;
+  on public.transactions (workspace_id, reference);
 
 create unique index if not exists interspace_transfers_source_reference_uidx
-  on public.interspace_transfers (source_workspace_id, reference)
-  where reference is not null;
+  on public.interspace_transfers (source_workspace_id, reference);
 
 comment on table app_private.document_counters is
   'Compteurs atomiques privés des références NW, TRF et ACT.';
