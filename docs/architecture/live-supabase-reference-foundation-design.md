@@ -1,6 +1,6 @@
 # Nka Wari — Fondations des références documentaires live (v1)
 
-> Statut : draft SQL et tests CI préparés, pas encore validés par CI au dernier contrôle. Aucun SQL appliqué au projet Supabase distant.
+> Statut : draft SQL et tests CI préparés ; résultat CI à confirmer. Aucun SQL appliqué au projet Supabase distant.
 > Schéma cible : Supabase live UUID / `workspaces` / `auth.uid()` / `app_private`.
 > Ne pas appliquer le DDL core v3 historique.
 
@@ -34,25 +34,27 @@ Des triggers BEFORE INSERT attribuent les références aux nouvelles ressources 
 - `interspace_transfers` : TRF sur le workspace source.
 - `business_activities` : code ACT automatique si absent ; code manuel normalisé en majuscules si fourni.
 
-Les références/codes sont immuables après création. Le client ne peut pas imposer une référence financière arbitraire : toute valeur `reference` reçue à l'INSERT est remplacée par le trigger serveur.
+Les colonnes `business_activities.code`, `transactions.reference` et `interspace_transfers.reference` deviennent NOT NULL. Les références/codes sont immuables après création. Le client ne peut pas imposer une référence financière arbitraire : toute valeur `reference` reçue à l'INSERT est remplacée par le trigger serveur.
 
 Les codes ACT personnalisés sont conservés (ex. `ACT-SOL`). Si un code manuel occupe un numéro séquentiel (ex. `ACT-03`), le prochain générateur saute cette valeur, comme l'ancien repository Firestore.
 
-## 2. Backfill et garde-fous
+## 2. Précondition de migration : tables métier vides
+
+La relecture du trigger live `guard_transaction_write` montre que les transactions validées/annulées sont immuables. Une mise à jour massive de leurs références pourrait être bloquée et ne doit pas contourner le guard du ledger.
+
+Le projet Supabase a été contrôlé en lecture seule le 19 décembre 2026 :
+- `business_activities` : 0 ligne ;
+- `transactions` : 0 ligne ;
+- `interspace_transfers` : 0 ligne.
 
 Le draft :
-1. ajoute les tables privées et le registre ;
-2. préserve les références NW/TRF canoniques déjà présentes ;
-3. refuse explicitement les formats historiques non reconnus ou incohérents avec le type de transaction ;
-4. reconstruit les compteurs à partir des séquences déjà enregistrées ;
-5. attribue des références aux transactions sans référence ;
-6. ajoute la référence TRF aux transferts inter-espaces existants ;
-7. attribue des codes ACT aux activités existantes ;
-8. installe les triggers et index d'unicité.
+1. verrouille ces trois tables en `ACCESS EXCLUSIVE` ;
+2. vérifie qu'elles sont toujours vides ;
+3. échoue immédiatement si une seule ligne est apparue ;
+4. crée les compteurs, le registre, les colonnes et les triggers ;
+5. impose ensuite `NOT NULL` sur les trois colonnes de référence.
 
-Toute collision du registre, référence existante mal formée ou incohérence provoque l'échec de la transaction de migration. Aucun numéro n'est silencieusement réécrit. Les références annulées/compensées restent dans le registre et ne sont pas recyclées.
-
-La colonne `business_activities.code` reste nullable dans cette première version pour garder une migration additive et éviter de supposer que tous les clients ont déjà été mis à jour. Les nouveaux INSERT obtiennent toutefois un code via trigger. Le passage NOT NULL peut être réalisé après le cutover complet et une vérification des anciennes lignes.
+Il n'effectue **aucun backfill** et ne réécrit aucune écriture comptable existante. Si des données apparaissent avant le déploiement, il faudra concevoir et valider séparément une migration de reprise respectant les protections d'immuabilité. Ne pas désactiver les triggers ni utiliser `session_replication_role` pour contourner les protections.
 
 ## 3. Fichiers préparés
 
@@ -62,21 +64,20 @@ La colonne `business_activities.code` reste nullable dans cette première versio
 - Test multi-session : [concurrency_tests.py](../../tests/supabase-live-reference/concurrency_tests.py)
 - Workflow : job `validate-live-reference-foundation` dans `.github/workflows/postgres18-financial-rpcs.yml`.
 
-## 4. Matrice de tests ajoutée
+## 4. Matrice de tests préparée
 
-- Conservation d'une référence NW existante.
-- Backfill NW après la séquence maximale existante.
-- Référence TRF unique et partagée entre transfert interne et parent inter-espace d'un même workspace source.
-- Backfill ACT des activités existantes.
-- Codes ACT manuels, normalisation, unicité et saut d'une valeur manuelle séquentielle.
-- Écrasement d'une référence financière fournie par le client.
+- Le fixture démarre avec les trois tables métier vides, comme la précondition live.
+- Premier code ACT, codes manuels, normalisation, unicité et saut d'une valeur manuelle séquentielle.
+- NW séquentiel par workspace et année UTC.
+- TRF partagé entre transfert même-workspace et parent inter-espace initié par le même workspace.
+- Année UTC testée avec un timestamp dont l'offset local traverse la limite d'année.
+- Deux workspaces indépendants repartent chacun à leur propre première référence.
+- Référence fournie par le client écrasée par l'allocation serveur.
 - Références immuables après création.
 - Réallocation pour le même resource ID retourne la même référence.
 - Aucun privilège direct sur compteurs/registre/helper pour anon, authenticated et service_role.
-- Année UTC testée avec un timestamp dont l'offset local traverse la limite d'année.
-- Deux workspaces indépendants repartent chacun à leur propre première référence.
-- Code ACT manuel dupliqué rejeté.
 - 60 INSERT multi-sessions : références NW distinctes, séquentielles et sans collision.
+- Le test de précondition doit confirmer que la migration refuse un fixture contenant déjà des données.
 
 ## 5. Ce que ce lot ne résout pas encore
 
@@ -93,5 +94,5 @@ Les références DEV/FAC/AVO/PAY, les permissions commerciales et leurs RPC sont
 
 - Aucun SQL exécuté sur le projet Supabase distant.
 - Aucun accès aux données financières n'a été modifié.
-- Le job CI PostgreSQL 18 a été ajouté mais doit terminer avec succès avant que le draft soit considéré comme validé.
+- Le job CI PostgreSQL 18 a été ajouté ; son résultat doit être vérifié avant de considérer le draft validé.
 - Le fixture CI est un modèle réduit des dépendances live ; il ne prouve pas à lui seul l'intégralité du schéma, RLS, JWT, GoTrue ou PostgREST réels.
