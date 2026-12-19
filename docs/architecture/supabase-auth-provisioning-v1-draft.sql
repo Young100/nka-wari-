@@ -50,7 +50,7 @@ create or replace function public.provision_personal_space_for_auth_user(
 ) returns void
 language plpgsql
 security definer
-set search_path = pg_catalog
+set search_path = pg_catalog, pg_temp
 as $$
 declare
   v_personal_space_id uuid;
@@ -146,7 +146,7 @@ create or replace function public.handle_new_auth_user_provisioning()
 returns trigger
 language plpgsql
 security definer
-set search_path = pg_catalog
+set search_path = pg_catalog, pg_temp
 as $$
 begin
   perform public.provision_personal_space_for_auth_user(
