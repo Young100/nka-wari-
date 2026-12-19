@@ -77,6 +77,28 @@ values
  ('23000000-0000-4000-8000-000000000006','ledger.read','ALLOW'),
  ('23000000-0000-4000-8000-000000000006','ledger.write','ALLOW');
 
+-- The transaction's activity must exactly match its account, including NULL.
+do $activity_scope$
+begin
+  begin
+    insert into public.transactions (
+      owner_user_id, created_by_user_id, account_id, business_space_id,
+      direction, entry_kind, amount, currency, category, label, channel,
+      idempotency_key, occurred_at
+    ) values (
+      '10000000-0000-4000-8000-000000000001',
+      '10000000-0000-4000-8000-000000000001',
+      '30000000-0000-4000-8000-000000000005',
+      '21000000-0000-4000-8000-000000000001',
+      'CREDIT', 'INCOME', 1, 'XOF', 'TEST', 'Missing activity', 'MANUAL',
+      'ci-missing-activity-0001', now()
+    );
+    raise exception 'Transaction with a mismatched account activity was accepted.';
+  exception when check_violation then null;
+  end;
+end
+$activity_scope$;
+
 -- Seed one foreign journal row as the migration/test owner. The authenticated
 -- owner below must not be able to see it through the transactions RLS policy.
 insert into public.transactions (
