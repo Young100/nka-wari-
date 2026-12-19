@@ -6,6 +6,7 @@ on:
       - ci/postgres18-financial-rpcs
       - implementation/supabase-auth-provisioning-v1
       - fix/auth-provisioning-review-findings
+      - fix/auth-provisioning-initial-concurrency
       - fix/p1-financial-scope-membership-xof
   pull_request:
     branches:
