@@ -139,6 +139,19 @@ Toute permission nouvelle doit être ajoutée de manière cohérente dans :
 
 Ne pas élargir silencieusement les droits des rôles existants. Le rôle owner conserve le comportement actuel de propriétaire ; les autres rôles doivent recevoir uniquement les capacités validées par le modèle d'accès.
 
+
+### Proposition de rôles par défaut (à valider avant migration)
+
+Pour limiter les changements et rester proche des capacités actuelles :
+- `activities.create` : owner/admin et manager ; pas accountant/member par défaut.
+- `payments.create` : owner/admin, accountant et manager. Le rôle accountant peut enregistrer les paiements dans le cadre du rapprochement ; manager peut enregistrer les paiements commerciaux.
+- `invoicing.create` reste la permission de création des devis et brouillons de facture ; `invoicing.issue` reste l'autorisation de finaliser/émettre un document fiscal. Le rôle accountant/manager n'obtient pas automatiquement `invoicing.issue`.
+- `invoicing.cancel` ne doit pas automatiquement autoriser l'émission d'un avoir sans règle explicite ; par prudence, l'avoir suit `invoicing.issue` tant qu'une permission dédiée n'est pas décidée.
+- `transactions.create` et `transactions.validate` restent distinctes : la création ne vaut pas validation.
+- `transfers.interspace.send` et `transfers.interspace.accept` restent distinctes et les droits actuels ne sont pas élargis dans ce lot.
+
+Cette matrice est une recommandation de conception, pas une modification du modèle live. Avant le SQL, elle doit être confirmée dans la spécification d'accès et testée avec les rôles owner/admin/accountant/manager/member et les overrides workspace/activity.
+
 ## 5. Décisions de schéma nécessaires avant SQL
 
 1. **Références d'activité :** ajouter `business_activities.code` nullable ou NOT NULL ? Le code est actuellement absent du live, mais le legacy permet un code manuel ou automatique. Recommandation : colonne nullable pendant la migration, puis NOT NULL seulement après backfill contrôlé des activités existantes ; contrainte unique normalisée par workspace. Le schéma live étant vide aujourd'hui, le backfill est trivial pour les lignes actuelles, mais la migration doit rester sûre si des lignes sont créées avant son déploiement.
