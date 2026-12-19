@@ -30,7 +30,7 @@ La fonction verrouille la demande, puis les comptes source et destination dans c
 
 ### reverse_interspace_transfer
 
-La fonction refuse une deuxième compensation même si la première a été validée. Elle ne restitue pas les IDs des contrepassations déjà enregistrées. Elle retourne actuellement fee_reversed=false : les frais ne sont pas compensés.
+La fonction refuse une deuxième compensation même si la première a été validée. Elle ne restitue pas les IDs des contrepassations déjà enregistrées. Elle retourne actuellement fee_reversed=false : les frais ne sont pas compensés. Elle appelle ensuite validate_transaction une fois par jambe ; chacune verrouille son compte. Deux compensations simultanées de transferts opposés peuvent donc acquérir les comptes dans des ordres inverses.
 
 **Correctif cible :** après contrôle des permissions dans les deux espaces, si reversed_at est déjà renseigné, restituer les deux IDs de contrepassation et idempotent_replay=true. Ne pas modifier la politique des frais sans décision produit explicite.
 
@@ -84,10 +84,11 @@ Les types reversal et les jambes inter-espace restent créés uniquement par leu
 
 ## 4. Ordre canonique des verrous
 
-Les fonctions suivantes doivent verrouiller les deux comptes dans l'ordre UUID croissant, puis réaffecter les lignes aux variables source/destination :
+Les fonctions suivantes doivent verrouiller les comptes concernés dans l'ordre UUID croissant, puis réaffecter les lignes aux variables source/destination :
 - create_interspace_transfer ;
 - accept_interspace_transfer ;
-- validate_transaction pour transaction_type='transfer'.
+- validate_transaction pour transaction_type='transfer' ;
+- reverse_interspace_transfer : verrouiller les deux comptes des jambes originales en UUID ASC avant d'appeler validate_transaction sur les deux contrepassations. Sans ce verrou préalable, deux compensations de transferts opposés peuvent prendre A puis B et B puis A à travers les deux appels successifs à validate_transaction.
 
 L'ordre logique des rôles ne doit jamais déterminer l'ordre physique des verrous. Le parent inter-espace peut être verrouillé avant les comptes ; les opérations doivent conserver le même ordre relatif parent → comptes. Les écritures de ledger et les transitions de statut restent dans la même transaction.
 
@@ -101,6 +102,7 @@ Ne pas ajouter un retry SQL général qui masquerait le deadlock : l'ordre déte
 - 2 clés différentes : 2 opérations et 2 références distinctes ;
 - 2 créations opposées A→B et B→A simultanées : aucun deadlock évitable ;
 - acceptations opposées concurrentes : ordre UUID ASC et écritures atomiques ;
+- compensations simultanées de transferts opposés : pré-verrouillage des deux comptes UUID ASC avant les deux appels de validation ;
 - double acceptation même transfert : même résultat et mêmes IDs de transactions ;
 - double compensation même transfert : mêmes IDs de contrepassation ;
 - double compensation même transaction : même ressource si raison identique ; conflit si raison différente ;
@@ -115,7 +117,7 @@ SQLSTATE à surveiller : 40P01 (deadlock), 55P03 (lock not available), 23505 (id
 ## 6. Ordre de livraison
 
 1. Valider la CI du draft de références NW/TRF/ACT.
-2. Corriger l'ordre de verrouillage des trois fonctions financières et ajouter tests multi-session.
+2. Corriger l'ordre de verrouillage de create_interspace_transfer, accept_interspace_transfer, validate_transaction et reverse_interspace_transfer ; ajouter tests multi-session, y compris les compensations opposées.
 3. Rendre create_interspace_transfer strictement idempotente sur tous les champs.
 4. Rendre acceptation, validation et compensations rejouables avec restitution des mêmes IDs.
 5. Créer create_transaction_draft et la RPC atomique compte + ouverture.
