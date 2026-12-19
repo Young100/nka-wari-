@@ -268,7 +268,7 @@ def install_transfer_failure_trigger() -> None:
       end if;
       return new;
     end;
-    $;
+    $$;
     drop trigger if exists trg_ci_fail_transfer_credit on public.transactions;
     create trigger trg_ci_fail_transfer_credit
       before insert on public.transactions
