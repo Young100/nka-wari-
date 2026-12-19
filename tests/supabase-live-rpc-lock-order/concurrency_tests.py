@@ -44,7 +44,7 @@ def main():
     # Paired reversal pattern: original transaction rows are locked first in
     # UUID order, then the full account set is locked in UUID order.
     race([
-      f"begin; perform_ci := 1; select id from public.transactions where id=any(array['{T1}','{T2}']::uuid[]) order by id for update; select app_private.lock_financial_accounts_in_order(array['{A}','{B}','{C}']::uuid[]); select pg_sleep(0.25); commit;",
+      f"begin; select id from public.transactions where id=any(array['{T1}','{T2}']::uuid[]) order by id for update; select app_private.lock_financial_accounts_in_order(array['{A}','{B}','{C}']::uuid[]); select pg_sleep(0.25); commit;",
       f"begin; select id from public.transactions where id=any(array['{T2}','{T1}']::uuid[]) order by id for update; select app_private.lock_financial_accounts_in_order(array['{C}','{B}','{A}']::uuid[]); select pg_sleep(0.25); commit;",
     ],"paired reversal transaction-then-account lock order")
 
