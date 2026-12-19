@@ -271,6 +271,10 @@ begin
 end;
 $backfill_transactions$;
 
+-- Référence TRF sur le parent inter-espace.
+alter table public.interspace_transfers
+  add column if not exists reference text;
+
 -- Si une version antérieure du champ reference existe déjà, conserver ses
 -- valeurs canoniques et les inscrire avant de poursuivre.
 do $preflight_interspace$
@@ -279,9 +283,43 @@ begin
     select 1
     from public.interspace_transfers it
     where it.reference is not null
-      and it.reference !~ '^TRF-[0-9]{4}-[0-9]{6}-- cette colonne ; les demandes existantes sont numérotées selon created_at UTC.
-alter table public.interspace_transfers
-  add column if not exists reference text;
+      and it.reference !~ '^TRF-[0-9]{4}-[0-9]{6}$'
+  ) then
+    raise exception 'Existing interspace transfer references need manual reconciliation';
+  end if;
+end;
+$preflight_interspace$;
+
+insert into app_private.document_reference_registry
+  (workspace_id, prefix, period_year, sequence_number,
+   reference, resource_kind, resource_id)
+select
+  it.source_workspace_id,
+  'TRF',
+  pg_catalog.split_part(it.reference, '-', 2)::integer,
+  pg_catalog.split_part(it.reference, '-', 3)::integer,
+  it.reference,
+  'interspace_transfer',
+  it.id
+from public.interspace_transfers it
+where it.reference is not null
+on conflict (resource_kind, resource_id) do nothing;
+
+insert into app_private.document_counters
+  (workspace_id, prefix, period_year, last_value, updated_at)
+select
+  r.workspace_id, r.prefix, r.period_year,
+  pg_catalog.max(r.sequence_number), pg_catalog.now()
+from app_private.document_reference_registry r
+where r.sequence_number is not null
+group by r.workspace_id, r.prefix, r.period_year
+on conflict (workspace_id, prefix, period_year)
+do update set
+  last_value = greatest(
+    app_private.document_counters.last_value,
+    excluded.last_value
+  ),
+  updated_at = pg_catalog.now();
 
 do $backfill_interspace_transfers$
 declare
