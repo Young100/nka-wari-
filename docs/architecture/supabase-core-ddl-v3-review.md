@@ -32,8 +32,9 @@
 ## Risques / points à vérifier au prochain passage
 
 - Confirmer le comportement de `SECURITY DEFINER` avec les propriétaires de fonctions et les privilèges réels du projet Supabase cible.
-- Ajouter explicitement les privilèges EXECUTE de `can_read_transfer` au rôle `authenticated` après révocation du droit PUBLIC, si cette révocation est appliquée dans le lot de durcissement.
+- Le helper `can_read_transfer` révoque explicitement EXECUTE à `PUBLIC` et `anon`, puis l'accorde à `authenticated` ; vérifier ces privilèges effectifs en environnement de test.
 - Tester que le helper retourne false si un des deux comptes est inaccessible, inexistant ou ne correspond pas au propriétaire du transfert.
+- Le catalogue des permissions expose uniquement la lecture aux utilisateurs authentifiés ; aucune écriture client n'est accordée.
 - Tester les politiques combinées sur `transfers` et `financial_accounts` sans fuite inter-espace.
 - Vérifier que les clés d'idempotence sont toujours créées et finalisées dans une seule transaction RPC.
 
