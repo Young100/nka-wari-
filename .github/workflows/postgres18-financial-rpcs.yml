@@ -8,6 +8,7 @@ on:
   pull_request:
     branches:
       - ci/postgres18-financial-rpcs
+      - fix/p1-financial-scope-membership-xof
   workflow_dispatch:
 
 permissions:
