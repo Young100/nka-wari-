@@ -73,6 +73,9 @@ La colonne `business_activities.code` reste nullable dans cette première versio
 - Références immuables après création.
 - Réallocation pour le même resource ID retourne la même référence.
 - Aucun privilège direct sur compteurs/registre/helper pour anon, authenticated et service_role.
+- Année UTC testée avec un timestamp dont l'offset local traverse la limite d'année.
+- Deux workspaces indépendants repartent chacun à leur propre première référence.
+- Code ACT manuel dupliqué rejeté.
 - 60 INSERT multi-sessions : références NW distinctes, séquentielles et sans collision.
 
 ## 5. Ce que ce lot ne résout pas encore
