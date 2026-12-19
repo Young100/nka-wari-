@@ -286,6 +286,10 @@ jobs:
         run: |
           psql --no-psqlrc --set ON_ERROR_STOP=1 \
             --file tests/supabase-live-rpc-lock-order/00_lock_order_fixture.sql
+      - name: Compile live RPC hardening draft on reduced schema
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file docs/architecture/live-supabase-rpc-lock-order-idempotency-v1-draft.sql
       - name: Run helper functional and ACL checks
         run: |
           psql --no-psqlrc --set ON_ERROR_STOP=1 \
