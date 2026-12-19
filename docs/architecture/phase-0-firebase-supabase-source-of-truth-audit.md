@@ -122,3 +122,17 @@ L'audit statique ne peut pas établir quelle base est réellement utilisée par 
 Cet audit ne confirme pas le contenu réel des bases, la source de vérité de production, ni le nombre d'utilisateurs. Il ne valide pas non plus la couverture des domaines métier absents.
 
 La prochaine tâche autorisée techniquement est un inventaire agrégé en lecture seule des environnements source, puis un rapport de rapprochement. Le cutover d'identité et le cutover des données doivent rester deux chantiers coordonnés mais distincts.
+
+## Confirmation utilisateur — environnement Firebase de test
+
+Le propriétaire du projet a confirmé le 19 décembre 2026 que les données présentes dans Firestore étaient uniquement des données de test et qu'aucune donnée importante n'y était conservée. Il a également confirmé que les comptes Firebase Authentication étaient exclusivement des comptes de test.
+
+Conséquences pour la stratégie de transition :
+- aucune migration des documents Firestore ni reprise des comptes Firebase Auth n'est prévue ;
+- aucun mécanisme de synchronisation historique Firestore → Supabase n'est requis ;
+- les anciens UID Firebase ne doivent pas être convertis ou rapprochés automatiquement des UUID Supabase ;
+- Supabase Auth devient la cible d'identité pour les nouveaux utilisateurs ;
+- les dépendances Firebase dans le frontend et l'API seront retirées après validation du parcours Supabase de bout en bout ;
+- les comptes Supabase de test existants restent exclus de toute reprise automatique.
+
+Cette confirmation est une déclaration du propriétaire du projet ; elle ne constitue pas une inspection indépendante des données Firebase. Aucune suppression de projet, de données ou de configuration Firebase n'a été effectuée.
