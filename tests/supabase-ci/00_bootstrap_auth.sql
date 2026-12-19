@@ -33,3 +33,8 @@ $auth_uid$;
 grant usage on schema auth to anon, authenticated;
 grant execute on function auth.uid() to anon, authenticated;
 grant usage on schema public to anon, authenticated;
+
+-- Supabase-like default client table grants for this isolated test database.
+-- Explicit REVOKE statements in the reviewed DDL still take precedence.
+alter default privileges in schema public
+  grant all on tables to anon, authenticated;
