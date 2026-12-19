@@ -53,6 +53,9 @@ La bascule complète de Firebase/Firestore vers Supabase est donc bloquée tant 
 
 ### 3.3 Compteurs documentaires
 
+> Fondations des références préparées en draft SQL et CI : [live-supabase-reference-foundation-design.md](./live-supabase-reference-foundation-design.md). Le job PostgreSQL 18 teste les compteurs NW/TRF/ACT, les backfills, l'unicité et l'allocation multi-session. Aucun SQL n'est appliqué au projet distant.
+
+
 > Audit des chemins de création, références et idempotence : [live-supabase-creation-paths-idempotency-audit.md](./live-supabase-creation-paths-idempotency-audit.md). Il confirme les colonnes et index d'idempotence live, les permissions manquantes et les chemins legacy qui ne sont pas encore rejouables de façon idempotente.
 
 
