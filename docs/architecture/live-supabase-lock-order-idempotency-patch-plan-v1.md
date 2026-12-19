@@ -7,7 +7,7 @@ Statut : conception technique, aucun SQL appliqué à Supabase.
 
 Les fonctions concernées existent dans `app_private` et sont des fonctions métier privilégiées :
 
-- `create_interspace_transfer(uuid, uuid, numeric, numeric, numeric, numeric, text, text, timestamptz, text, text)`
+- `create_interspace_transfer(uuid, uuid, numeric, numeric, numeric, text, text, timestamptz, numeric, text, text)`
 - `accept_interspace_transfer(uuid)`
 - `validate_transaction(uuid)`
 - `reverse_interspace_transfer(uuid, text)`
