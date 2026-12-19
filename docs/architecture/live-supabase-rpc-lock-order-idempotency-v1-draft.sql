@@ -9,6 +9,30 @@ begin;
 
 do $preflight$
 begin
+ if not exists (
+  select 1 from pg_catalog.pg_attribute
+  where attrelid='public.interspace_transfers'::regclass
+    and attname='reference' and not attisdropped and attnotnull
+ ) or not exists (
+  select 1 from pg_catalog.pg_attribute
+  where attrelid='public.transactions'::regclass
+    and attname='reference' and not attisdropped and attnotnull
+ ) then
+  raise exception 'Preflight failed: apply live document reference foundation before RPC hardening';
+ end if;
+
+ if not exists (
+  select 1 from pg_catalog.pg_trigger
+  where tgrelid='public.interspace_transfers'::regclass
+    and tgname='interspace_transfers_assign_reference' and not tgisinternal
+ ) or not exists (
+  select 1 from pg_catalog.pg_trigger
+  where tgrelid='public.transactions'::regclass
+    and tgname='transactions_assign_reference' and not tgisinternal
+ ) then
+  raise exception 'Preflight failed: document reference assignment triggers are missing';
+ end if;
+
  if exists (
   select 1 from public.interspace_transfers
   where idempotency_key is null or btrim(idempotency_key)=''
