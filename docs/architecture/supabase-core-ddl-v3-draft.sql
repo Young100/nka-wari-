@@ -309,7 +309,7 @@ begin
       using errcode = '23514';
   end if;
 
-  if v_activity_id is not null and new.activity_id is distinct from v_activity_id then
+  if v_activity_id is distinct from new.activity_id then
     raise exception 'Transaction activity must match the account activity.'
       using errcode = '23514';
   end if;
