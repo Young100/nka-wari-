@@ -389,6 +389,8 @@ declare
   v_idempotency_id uuid;
   v_payload jsonb;
   v_transfer_id uuid;
+  v_existing_source_account_id uuid;
+  v_existing_target_account_id uuid;
   v_currency text := upper(btrim(p_currency));
   v_label text := btrim(p_label);
   v_key text := btrim(p_idempotency_key);
@@ -458,13 +460,13 @@ begin
     end if;
     if v_idempotency.status = 'COMPLETED' then
       select source_account_id, target_account_id
-        into v_source.id, v_target.id
+        into v_existing_source_account_id, v_existing_target_account_id
       from public.transfers
       where id = v_idempotency.result_id;
 
       if not found
-         or not public.can_write_financial_account(v_source.id)
-         or not public.can_write_financial_account(v_target.id) then
+         or not public.can_write_financial_account(v_existing_source_account_id)
+         or not public.can_write_financial_account(v_existing_target_account_id) then
         raise exception 'Current ledger.write permission on both accounts is required to replay this result.'
           using errcode = '42501';
       end if;
