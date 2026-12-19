@@ -13,6 +13,10 @@ assert "idempotency_key is distinct from btrim(idempotency_key)" in draft
 assert "alter column idempotency_key set not null" in draft
 assert "revoke all on function app_private.lock_financial_accounts_in_order(uuid[])" in draft
 assert "from public, anon, authenticated, service_role" in draft
+assert draft.count("$function$;") == 6, "helper and five RPC definitions must be terminated as SQL statements"
+for field in ["source_activity_id","destination_activity_id","exchange_rate_source",
+              "exchange_rate_provider","exchange_rate_at","note"]:
+    assert f"existing.{field} is distinct from" in draft, f"missing idempotency payload comparison: {field}"
 
 create=body("create_interspace_transfer","accept_interspace_transfer")
 accept=body("accept_interspace_transfer","validate_transaction")
