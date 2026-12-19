@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 A="30000000-0000-4000-8000-000000000001"
 B="30000000-0000-4000-8000-000000000002"
 C="30000000-0000-4000-8000-000000000003"
+D="30000000-0000-4000-8000-000000000004"
 T1="40000000-0000-4000-8000-000000000001"
 T2="40000000-0000-4000-8000-000000000002"
 T3="40000000-0000-4000-8000-000000000003"
@@ -20,13 +21,16 @@ def run(sql: str):
          "-v","VERBOSITY=verbose","-c",sql]
     return subprocess.run(cmd,text=True,capture_output=True,env=os.environ.copy(),check=False)
 
-def race(calls: list[str], label: str):
+def concurrent_calls(calls: list[str]):
     barrier=threading.Barrier(len(calls))
     def worker(sql):
         barrier.wait(timeout=10)
         return run(sql)
     with ThreadPoolExecutor(max_workers=len(calls)) as pool:
-        results=list(pool.map(worker,calls))
+        return list(pool.map(worker,calls))
+
+def race(calls: list[str], label: str):
+    results=concurrent_calls(calls)
     failed=[(r.returncode,r.stdout,r.stderr) for r in results if r.returncode!=0]
     if failed:
         if any("40P01" in item[2] for item in failed):
@@ -34,7 +38,34 @@ def race(calls: list[str], label: str):
         raise AssertionError(f"{label}: concurrent lock operation failed: {failed}")
     print(f"PASS: {label}")
 
+def test_concurrent_create_idempotency_collision():
+    actor="10000000-0000-4000-8000-000000000001"
+    key="ci-concurrent-collision"
+    calls=[
+      f"select set_config('request.jwt.claim.sub','{actor}',false); "
+      f"select app_private.create_interspace_transfer('{A}','{C}',31,31,null,null,null,null,0,'{key}','race A')->>'transfer_id';",
+      f"select set_config('request.jwt.claim.sub','{actor}',false); "
+      f"select app_private.create_interspace_transfer('{B}','{D}',32,32,null,null,null,null,0,'{key}','race B')->>'transfer_id';",
+    ]
+    results=concurrent_calls(calls)
+    successes=[r for r in results if r.returncode==0]
+    failures=[r for r in results if r.returncode!=0]
+    if len(successes)!=1 or len(failures)!=1:
+        raise AssertionError(f"same-key different-payload race expected one winner: {[(r.returncode,r.stdout,r.stderr) for r in results]}")
+    if "23505" not in failures[0].stderr:
+        raise AssertionError(f"expected idempotency payload conflict SQLSTATE 23505: {failures[0].stderr}")
+    count=run(
+      "select count(*) from public.interspace_transfers "
+      f"where source_workspace_id='20000000-0000-4000-8000-000000000001' "
+      f"and idempotency_key='{key}';"
+    )
+    if count.returncode!=0 or count.stdout.strip()!="1":
+        raise AssertionError(f"expected exactly one persisted transfer for collision key: {count.stdout} {count.stderr}")
+    print("PASS: concurrent create with same key/different payload persists exactly one transfer")
+
 def main():
+    test_concurrent_create_idempotency_collision()
+
     # Same two accounts requested in opposite input order. The helper must sort.
     race([
       f"begin; select app_private.lock_financial_accounts_in_order(array['{A}','{B}']::uuid[]); select pg_sleep(0.25); commit;",
