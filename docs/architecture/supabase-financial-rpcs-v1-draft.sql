@@ -139,7 +139,7 @@ begin
 
   return null;
 end;
-$;
+$$;
 
 revoke all on function public.assert_transfer_has_two_legs()
   from public, anon, authenticated;
