@@ -1,0 +1,161 @@
+# Nka Wari — Audit des chemins de création et d'idempotence (v1)
+
+> Statut : audit de conception uniquement. Aucune migration, RPC ou modification de données n'est appliquée au projet Supabase distant.
+> Branche : `work/firebase-supabase-cutover-assessment`.
+> Sources : code de la branche, blueprint Firestore, ancien SQL Drizzle et catalogue Supabase live consulté en lecture seule le 19 décembre 2026.
+
+## 1. Résumé exécutif
+
+Les références historiques sont actuellement attribuées dans plusieurs couches :
+- ancien backend Drizzle/PostgreSQL : fonction SQL `public.fn_allocate_document_reference()` appelée depuis des transactions applicatives ;
+- Firestore : helpers `readCounterInTransaction()` / `writeCounterSequenceInTransaction()` appelés par les repositories ;
+- frontend : fonctions TypeScript de formatage et de parsing ;
+- Supabase live : aucune table de compteur ni RPC de numérotation n'est encore présente.
+
+Le modèle Supabase live possède déjà des clés d'idempotence sur `transactions` et `interspace_transfers`, mais le simple index unique ne garantit pas que les RPC métier renvoient le résultat antérieur en cas de retry. Ce comportement doit être testé et codé explicitement dans chaque RPC.
+
+**Décision structurante :** le helper de compteur reste privé et non appelable par le client. Chaque RPC métier crée le document et lui attribue sa référence dans une seule transaction SQL. Une allocation isolée exposée au frontend est exclue.
+
+## 2. Cartographie des chemins de création historiques
+
+| Domaine | Chemin observé | Référence | Idempotence observée | Évaluation |
+|---|---|---|---|---|
+| Compte financier | `createLedgerAccount` (Drizzle) | NW si solde initial > 0 | Pas de clé visible sur le compte ; unicité d'ouverture protège l'écriture | Compte + ouverture doivent être atomiques côté serveur ; prévoir clé d'idempotence de création de compte |
+| Transaction ordinaire | `createLedgerTransaction` (Drizzle) / `FirestoreLedgerRepository.createTransaction` | NW | Pas de clé métier dans ces chemins ; ID technique généré par tentative | Risque de doublon et de numéro consommé lors d'un retry après réponse perdue |
+| Transfert interne | `createLedgerTransfer` → `fn_create_transfer_atomic` / Firestore `createTransfer` | TRF + 2 NW | Drizzle : `transferGroupId` obligatoire, verrou advisory, rejeu complet ; Firestore : identifiant technique généré dans l'appel | Drizzle est le meilleur contrat historique ; le modèle live doit garder une clé stable et retourner le même résultat |
+| Compensation | `createLedgerCompensation` / Firestore `createCompensation` | NW | Unicité d'une compensation par écriture d'origine ; retry renvoie actuellement un conflit, pas nécessairement le résultat existant | Ajouter un comportement de rejeu idempotent sur la même clé ou sur l'écriture d'origine |
+| Activité | `POST /api/spaces/business`, `POST /api/spaces/business/:businessId/activities` / Firestore `createActivity` | ACT numérique, ou code manuel | Pas de clé d'idempotence explicite ; unicité manuelle vérifiée en amont dans Firestore, donc risque de course | Ajouter un code persistant et une contrainte unique en base ; protéger le code manuel et le code séquentiel |
+| Devis | Firestore `addQuote` | DEV | ID technique neuf par appel ; transaction compteur + document, mais pas de clé stable | Retry peut consommer un autre numéro et créer un doublon |
+| Facture depuis devis | Firestore `convertQuoteToInvoice` | FAC | Le devis est lu/écrit dans la transaction ; un retry après conversion renvoie une erreur « déjà converti » | Bonne protection contre la double conversion, mais doit retourner la facture déjà créée et liée au devis |
+| Avoir | Firestore `createCreditNote` | AVO | Vérification `creditNoteRef` dans transaction ; retry retourne un conflit, pas le document existant | Préserver unicité facture/avoir et rendre le retry lisible |
+| Paiement | Firestore `addBusinessPayment` | PAY | ID fourni par l'appelant, mais pas de lecture de paiement existant avant incrément compteur | Même ID peut écraser le document avec un nouveau PAY ; le retry doit retourner le paiement initial sans incrément |
+| Dépense | Firestore `addBusinessExpense` | Pas de référence observée | Écriture directe `setDoc`, sans transaction ni clé d'idempotence | À intégrer plus tard à une RPC métier si elle doit poster un mouvement comptable ; ne pas lui attribuer PAY |
+
+Les références des documents commerciaux sont stockées dans les collections Firestore correspondantes. Le modèle historique n'a pas de référence documentaire persistée dans chaque route Express pour les domaines commerciaux : ces chemins sont encore principalement Firestore.
+
+## 3. Constatations Supabase live
+
+### 3.1 Transactions et transferts
+
+Le schéma live possède :
+- `transactions.reference` nullable ;
+- `transactions.idempotency_key` nullable et index unique partiel `(workspace_id, idempotency_key)` ;
+- `transactions.reversal_of_transaction_id` et index unique partiel limitant à une contrepassation par écriture ;
+- `interspace_transfers.idempotency_key` nullable et index unique partiel `(source_workspace_id, idempotency_key)` ;
+- `interspace_transfers` n'a actuellement pas de colonne de référence documentaire ;
+- les transactions ont déjà un `transaction_type` de type transfer et un lien vers `interspace_transfer_id`.
+
+Le modèle live n'est donc pas une copie du modèle Drizzle : il possède une demande de transfert inter-espace et un ledger transactionnel, tandis que l'ancien modèle représentait un transfert interne avec un parent `transfers` et deux écritures.
+
+### 3.2 Activités et compteurs
+
+- `business_activities` possède `id`, `workspace_id`, `workspace_type`, `name`, `description`, `status`, `created_by`, timestamps.
+- Elle ne possède pas de colonne `code).
+- Aucun compteur `document_counters` ou équivalent n'existe dans le schéma public live.
+- La clé logique de compteur par workspace ne doit pas être confondue avec un ID d'activité.
+
+### 3.3 Permissions effectivement autorisées
+
+La fonction `app_private.has_permission(text, uuid, uuid)` possède une allowlist stricte. Elle inclut notamment :
+- `transactions.create`, `transactions.reverse`, `transactions.validate` ;
+- `transfers.interspace.send`, `transfers.interspace.accept` ;
+- `invoicing.create`, `invoicing.issue`, `invoicing.cancel`, `invoicing.update_draft`, `invoicing.read` ;
+- `payments.read` ;
+- `activity.settings.manage`, `workspace.settings.manage`.
+
+Elle ne contient actuellement ni `payments.create), ni `activities.create), ni permissions distinctes `quotes.create), `invoices.create`, `credit_notes.create). `role_has_permission` donne aussi des droits différents selon owner/admin/accountant/manager.
+
+Ne pas utiliser `payments.read` pour autoriser une création. Ne pas utiliser automatiquement `activity.settings.manage` pour créer une activité : ce sont deux opérations différentes. `invoicing.create` et `invoicing.issue` peuvent être réutilisées pour devis/factures uniquement si leur sémantique est explicitement définie dans le produit et dans les tests.
+
+## 4. Matrice cible des créations et permissions
+
+| Objet | Permission cible | Référence | Idempotence et transaction |
+|---|---|---|---|
+| Transaction courante | `transactions.create` | NW | Clé obligatoire, création draft/pending + référence dans une seule RPC ; validation via RPC existante |
+| Écriture d'ouverture | `accounts.create` + politique d'ouverture dans la RPC compte | NW | Création compte + écriture d'ouverture atomiques ; retry renvoie le compte et l'ouverture existants |
+| Compensation | `transactions.reverse` | NW | Une seule contrepassation par origine ; retry retourne la contrepassation existante |
+| Transfert entre comptes du même workspace | `transactions.create` ou permission dédiée si séparation métier | TRF + NW selon contrat produit | Parent/transfert et jambes atomiques ; clé stable ; verrouillage comptes dans ordre UUID total |
+| Transfert inter-espace | `transfers.interspace.send` | TRF à ajouter au parent `interspace_transfers`, NW pour les transactions postées | Clé existante ; création, acceptation et posting séparés par états mais chaque transition idempotente |
+| Création d'activité | Nouvelle permission `activities.create` (ou décision documentée de la rattacher à `workspace.settings.manage`) | ACT facultatif si le code n'est pas requis par le produit | Code généré ou fourni, contrainte unique workspace ; retry par clé |
+| Devis | `invoicing.create` | DEV | Devis + référence + clé d'idempotence atomiques |
+| Facture | `invoicing.create` pour brouillon, `invoicing.issue` pour émission | FAC | Conversion devis→facture avec lien unique et retour du document existant au retry |
+| Avoir | `invoicing.cancel` pour initier une annulation ne suffit pas automatiquement à émettre un avoir ; décider permission dédiée `invoicing.credit_note.create` ou règle d'autorisation explicite | AVO | Avoir + lien facture + mise à jour de statut atomiques ; unicité par facture selon politique métier |
+| Paiement | Nouvelle permission `payments.create` | PAY | Paiement, référence et mise à jour facture/écriture ledger atomiques ; clé obligatoire |
+| Dépense | À définir selon le modèle de dépenses et sa relation avec le ledger | NW si elle génère une écriture comptable, sinon pas de référence comptable | Ne pas créer une deuxième représentation financière concurrente |
+
+Toute permission nouvelle doit être ajoutée de manière cohérente dans :
+1. allowlist de `app_private.has_permission` ;
+2. matrice `app_private.role_has_permission` ;
+3. validation des `permission_overrides` ;
+4. tests owner/admin/accountant/manager/member ;
+5. tests d'isolation workspace et activity.
+
+Ne pas élargir silencieusement les droits des rôles existants. Le rôle owner conserve le comportement actuel de propriétaire ; les autres rôles doivent recevoir uniquement les capacités validées par le modèle d'accès.
+
+## 5. Décisions de schéma nécessaires avant SQL
+
+1. **Références d'activité :** ajouter `business_activities.code` nullable ou NOT NULL ? Le code est actuellement absent du live, mais le legacy permet un code manuel ou automatique. Recommandation : colonne nullable pendant la migration, puis NOT NULL seulement après backfill contrôlé des activités existantes ; contrainte unique normalisée par workspace. Le schéma live étant vide aujourd'hui, le backfill est trivial pour les lignes actuelles, mais la migration doit rester sûre si des lignes sont créées avant son déploiement.
+2. **Référence des transferts inter-espace :** ajouter `interspace_transfers.reference` (TRF) et une unicité par workspace source. Les références TRF legacy étaient associées à un parent de transfert ; le parent live est `interspace_transfers`.
+3. **Référence NW des transactions :** le champ `transactions.reference` existe et doit devenir la référence serveur de type NW pour les écritures concernées. Ne pas créer un champ parallèle `reference_code`.
+4. **Compteurs :** table additive `document_counters` basée sur UUID workspace, préfixe et année ; ACT utilise l'année logique 0. Contraintes de préfixes autorisés, plafond historique 999999 et unicité de la clé.
+5. **Idempotence :** exiger une clé non vide pour les RPC de création financière et documentaire. Les index uniques partiels existants ne sont pas suffisants si les RPC ne détectent pas la collision et ne retournent pas l'objet déjà créé.
+6. **Références déjà consommées :** ne jamais recycler un numéro même si un document est annulé, rejeté, archivé ou compensé.
+
+## 6. Ordre de livraison recommandé
+
+### Lot 1A — Contrats et permissions
+- Décider les permissions manquantes et les rôles qui peuvent les utiliser.
+- Définir les préfixes réellement nécessaires dans le modèle live.
+- Définir la portée de TRF : transferts internes, inter-espace, ou les deux avec une règle sans collision.
+- Fixer les contrats de clé d'idempotence (UUID généré une fois par intention et conservé sur retry).
+
+### Lot 1B — Fondations de référence
+- Ajouter `document_counters` et helper privé d'allocation.
+- Ajouter colonne code activité et référence de transfert avec contraintes adaptées.
+- Ajouter les index uniques de référence.
+- Tester allocation concurrente, rollback, plafond, changement d'année UTC, préfixe interdit, accès anon/authenticated.
+
+### Lot 1C — RPC transactionnelles
+- Adapter/créer RPC de création transaction, compte + solde initial, transfert interne et inter-espace, compensation.
+- Introduire les RPC devis/facture/avoir/paiement uniquement avec les tables de ces domaines.
+- Pour chaque RPC : vérifier permission, valider workspace/activity, vérifier idempotence, allouer, créer et retourner la ressource en transaction unique.
+- Pour transfert inter-espace, ne pas allouer la référence TRF à la demande et aux deux transitions : la référence est créée une seule fois au moment de la demande initiale, puis conservée pendant acceptation/rejet/expiration/compensation.
+
+### Lot 1D — Migration applicative
+- Introduire le client `@supabase/supabase-js` et l'adaptateur auth/repositories seulement après contrats SQL et tests.
+- Remplacer les générateurs de références persistantes côté Firestore/frontend par les références retournées par les RPC Supabase.
+- Maintenir les parseurs/formatteurs TypeScript comme validation et affichage seulement.
+- Garder Firebase disponible jusqu'à couverture de tous les domaines et tests de non-régression.
+
+## 7. Tests bloquants
+
+- 100 créations concurrentes sur même workspace/préfixe/année : aucune référence dupliquée.
+- Deux workspaces indépendants : aucun conflit de compteur.
+- Même clé et même payload : même ressource et même référence, sans nouvel incrément.
+- Même clé et payload différent : conflit explicite, aucune mutation.
+- Deux clés différentes : deux ressources et deux références distinctes.
+- Échec après allocation : rollback du compteur et du document.
+- Création activity avec code manuel en collision : conflit atomique.
+- Création activity sans code : ACT séquentiel unique.
+- Transferts A→B et B→A : ordre de verrouillage déterministe, aucun deadlock évitable.
+- Double acceptation d'un transfert : même résultat, aucune seconde écriture.
+- Compensation rejouée : renvoie la compensation existante.
+- Rôle read-only, membre d'un autre workspace, membre d'une autre activité et anon : aucune allocation ni mutation.
+- Rôle accountant/manager : comportement conforme à la matrice permission approuvée.
+- Référence annulée ou avoir émis : numéro non réutilisé.
+
+Les tests d'autorisation doivent tourner avec `anon` / `authenticated`, JWT `sub` distincts et RLS active, pas uniquement sous superuser.
+
+## 8. Risques et garde-fous
+
+- Le schéma live ne comporte encore aucune table de devis, factures, avoirs, paiements, clients ou fournisseurs. Ne pas écrire maintenant leurs RPC ou permissions complètes comme si les tables existaient.
+- Le code Firestore génère des IDs techniques à chaque appel pour devis, transactions et compensations ; certains chemins commerciaux ont des protections de statut mais ne renvoient pas l'objet existant au retry.
+- Le backend Drizzle historique utilise IDs entiers, `users`, `personal_spaces`, `business_spaces`, `document_counters` et `nkawari.auth_user_id`. Il n'est pas compatible directement avec le schéma Supabase UUID/workspaces/auth.uid().
+- Les deux comptes Auth Supabase actuels sont des comptes de test et restent exclus de toute migration/backfill.
+- Aucun SQL n'est appliqué à Supabase distant par ce travail.
+
+## 9. Recommandation finale
+
+La prochaine livraison doit être une migration additive limitée aux fondations déjà présentes dans le modèle live : compteur, code activité, référence transfert et adaptations idempotentes des RPC financières existantes. Les tables commerciales et leurs RPC seront livrées plus tard avec leurs propres lots.
+
+Avant d'écrire cette migration, la dernière décision produit à verrouiller est le sens exact du préfixe TRF dans le modèle live : il doit identifier le parent d'un transfert interne entre comptes d'un même workspace, le parent d'un transfert inter-espace, ou les deux avec une unicité commune par workspace source. La recommandation technique est d'utiliser TRF pour les deux, dans un compteur workspace source unique, puisque les deux objets représentent un transfert initié par cet espace ; les jambes NW restent attribuées au workspace de chaque écriture.
