@@ -31,6 +31,7 @@
 | A12 | Même acteur, même opération, même clé, même payload | Même UUID ; une seule écriture |
 | A13 | Même acteur, même opération, même clé, payload différent | Conflit ; aucune deuxième écriture |
 | A14 | Deux appels concurrents avec même clé et même payload | Un seul événement ; les deux appels obtiennent le même UUID |
+| A15 | Permission retirée après l'opération initiale, puis retry | Le retry ne retourne pas le résultat sans permission actuelle |
 | A15 | Échec provoqué pendant l'INSERT transactions | Rollback de l'écriture et de la réservation idempotence |
 
 ## B. `create_transfer`
@@ -57,6 +58,7 @@
 | B18 | Lecture par un collaborateur ledger.read sur les deux comptes | Transfert visible |
 | B19 | ledger.read sur un seul compte seulement | Transfert non visible |
 | B20 | Utilisateur d'un espace étranger | Transfert non visible |
+| B21 | Permission ledger.write retirée avant un retry idempotent | Le retry est refusé |
 
 ## C. `compensate_transaction`
 
@@ -74,6 +76,7 @@
 | C10 | Compte archivé, original valide, acteur toujours autorisé | Compensation permise pour corriger le journal historique |
 | C11 | Original inexistant | Refus |
 | C12 | Motif vide ou trop long | Refus |
+| C13 | Permission retirée avant un retry idempotent | Le retry est refusé |
 
 ## D. Privilèges, RLS et journal
 
