@@ -243,3 +243,6 @@ jobs:
       - name: Run multi-session allocation concurrency test
         run: |
           python3 tests/supabase-live-reference/concurrency_tests.py
+      - name: Verify migration fails closed when business data exists
+        run: |
+          bash tests/supabase-live-reference/preflight_rejects_existing_data.sh
