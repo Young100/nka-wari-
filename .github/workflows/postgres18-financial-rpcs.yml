@@ -22,7 +22,40 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: nka-wari-supabase-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
+
+  validate-full-supabase-replay:
+    name: Replay all deployed migrations on local Supabase (ephemeral)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Supabase CLI v2
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.79.0
+      - name: Initialize local Supabase config
+        run: |
+          if [ ! -f supabase/config.toml ]; then
+            supabase init
+          fi
+          supabase --version
+      - name: Start isolated Supabase stack
+        run: supabase start
+      - name: Replay all migrations from an empty local database
+        run: supabase db reset --local
+      - name: Verify full schema, Auth, pg_cron and empty financial ledger
+        run: |
+          supabase db query --local --file tests/supabase-live-replay/10_verify_full_replay.sql
+      - name: Stop isolated Supabase stack
+        if: always()
+        run: supabase stop --no-backup
+
   validate-financial-rpcs:
     name: Apply draft DDL and test atomic RPCs (ephemeral DB)
     runs-on: ubuntu-latest
