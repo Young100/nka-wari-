@@ -62,19 +62,29 @@ client.
 
 ## 4. Stratégie de verrouillage
 
-Ajouter un helper privé unique qui prend deux UUID, ignore les doublons,
-verrouille les lignes présentes par ordre croissant UUID et ne retourne aucune
-donnée métier. Le helper doit être inaccessible aux rôles clients et ne pas
-figurer dans le schéma exposé comme RPC.
+Ajouter un helper privé unique `app_private.lock_financial_accounts_in_order(uuid[])`.
+Il parcourt les UUID distincts non nuls par ordre croissant et verrouille chaque
+compte individuellement. L'argument tableau est nécessaire pour les contrepassations
+dont les écritures d'origine peuvent référencer plusieurs comptes. Le helper ne
+retourne aucune donnée métier, n'est pas exécutable par les rôles clients et ne
+doit pas être exposé comme RPC.
 
 Patron interne :
 
 ```sql
-perform 1
-from public.financial_accounts fa
-where fa.id = any (array[first_account_id, second_account_id]::uuid[])
-order by fa.id
-for update;
+for account_id in
+  select distinct candidate_id
+  from unnest(coalesce(target_account_ids, '{}'::uuid[])) as candidate_id
+  where candidate_id is not null
+  order by candidate_id
+loop
+  perform 1 from public.financial_accounts fa
+  where fa.id = account_id
+  for update;
+  if not found then
+    raise exception 'Financial account not found' using errcode = 'P0002';
+  end if;
+end loop;
 ```
 
 Après ce helper, les fonctions relisent et valident les deux comptes. Les éventuels
@@ -85,14 +95,18 @@ Points d'insertion :
 - création inter-espace : verrouiller les deux comptes avant lecture/validation ;
 - acceptation : verrouiller les deux comptes après le verrou de la demande et
   avant création des écritures ;
-- validation transfert interne : verrouiller source/destination après validation
-  du type/état et avant lecture des comptes ;
+- validation transfert interne : verrouiller source/destination via le
+  helper après validation du type/état et avant lecture des comptes ;
+- validation d'une contrepassation : verrouiller la transaction d'origine,
+  collecter tous les comptes distincts de ses écritures, puis verrouiller ces
+  comptes par UUID croissant avant insertion des écritures inverses ;
 - compensation inter-espace : verrouiller d'abord la demande, vérifier les
   permissions, verrouiller les deux transactions d'origine par UUID croissant,
-  puis verrouiller les deux comptes par UUID croissant avant de créer et valider
-  les deux contrepassations ;
-- compensation ordinaire : verrouiller la transaction d'origine, puis laisser
-  `validate_transaction` verrouiller le compte ; une seule ressource compte.
+  collecter les comptes de leurs écritures, puis verrouiller ces comptes par
+  UUID croissant avant de créer et valider les deux contrepassations ;
+- compensation ordinaire : verrouiller la transaction d'origine ; la validation
+  de la contrepassation applique ensuite le même helper sur tous les comptes
+  présents dans le journal d'origine.
 
 **Ordre global corrigé :** lorsqu'un chemin doit verrouiller à la fois des lignes
 de transactions existantes et des comptes, il acquiert d'abord les transactions
