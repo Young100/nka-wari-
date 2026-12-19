@@ -373,6 +373,12 @@ begin
      ) then
     raise exception 'authenticated unexpectedly has execute privilege on the private account helper.';
   end if;
+
+  if has_function_privilege(
+       'anon', 'public.has_business_space_permission(uuid,text)', 'EXECUTE'
+     ) then
+    raise exception 'anon unexpectedly has execute privilege on the business permission helper.';
+  end if;
 end
 $tests$;
 
