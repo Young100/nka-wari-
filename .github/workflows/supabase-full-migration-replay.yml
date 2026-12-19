@@ -35,8 +35,8 @@ jobs:
           supabase --version
           grep -F 'major_version = 17' supabase/config.toml
 
-      - name: Start clean local Supabase stack
-        run: supabase start
+      - name: Start isolated local Supabase database and Auth services
+        run: supabase start -x studio,storage-api,imgproxy,kong,realtime,postgrest,postgres-meta,edge-runtime,logflare,vector,supavisor,mailpit
 
       - name: Rebuild local database from all migrations
         run: supabase db reset --local
