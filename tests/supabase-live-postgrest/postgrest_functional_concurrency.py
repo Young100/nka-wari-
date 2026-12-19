@@ -65,7 +65,7 @@ def psql(sql: str):
 def seed_fixture(actor_id: str):
     ids = {name: str(uuid.uuid4()) for name in (
         "business_workspace_id", "activity_id", "personal_account_id", "business_account_id",
-        "personal_opening_id", "business_opening_id", "ordinary_transaction_id",
+        "personal_opening_id", "business_opening_id", "ordinary_transaction_id",\n        "concurrent_transaction_a_id", "concurrent_transaction_b_id",
     )}
     command = [
         "psql", DB_URL, "--no-psqlrc", "-X", "-v", "ON_ERROR_STOP=1",
@@ -121,7 +121,7 @@ def main():
         if not isinstance(result, dict) or result.get("status") != "validated" or not result.get("transaction_id"):
             raise AssertionError(f"validate_transaction did not validate {transaction_id}: {result}")
 
-    personal = ids["personal_account_id"]
+    validated_pair = concurrent_pair(\n        lambda: rpc("validate_transaction", {"target_transaction_id": ids["concurrent_transaction_a_id"]}, token),\n        lambda: rpc("validate_transaction", {"target_transaction_id": ids["concurrent_transaction_b_id"]}, token),\n        "two income validations on the same account",\n    )\n    if any(item.get("status") != "validated" for item in validated_pair):\n        raise AssertionError(f"Concurrent validations did not both complete: {validated_pair}")\n\n    personal = ids["personal_account_id"]
     business = ids["business_account_id"]
 
     # Full valid transfer lifecycle, including idempotent create/accept/reverse.
@@ -243,7 +243,7 @@ def main():
         "select financial_account_id, sum(amount)::numeric(18,2) as total from public.transaction_entries "
         f"where financial_account_id in ('{personal}','{business}') group by financial_account_id) s;"
     )
-    expected = {personal: "49998.00", business: "50000.00"}
+    expected = {personal: "50058.00", business: "50000.00"}
     actual = dict(item.split("=", 1) for item in balances.split(","))
     if actual != expected:
         raise AssertionError(f"Unexpected final ledger balances (fee remains un-reversed by current policy): {actual}; expected {expected}")
