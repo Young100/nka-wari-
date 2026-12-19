@@ -62,6 +62,7 @@ Il n'effectue **aucun backfill** et ne réécrit aucune écriture comptable exis
 - Fixture CI : [00_reference_fixture.sql](../../tests/supabase-live-reference/00_reference_fixture.sql)
 - Tests smoke : [10_reference_foundation_smoke.sql](../../tests/supabase-live-reference/10_reference_foundation_smoke.sql)
 - Test multi-session : [concurrency_tests.py](../../tests/supabase-live-reference/concurrency_tests.py)
+- Test precondition non-empty : [preflight_rejects_existing_data.sh](../../tests/supabase-live-reference/preflight_rejects_existing_data.sh)
 - Workflow : job `validate-live-reference-foundation` dans `.github/workflows/postgres18-financial-rpcs.yml`.
 
 ## 4. Matrice de tests préparée
@@ -77,7 +78,7 @@ Il n'effectue **aucun backfill** et ne réécrit aucune écriture comptable exis
 - Réallocation pour le même resource ID retourne la même référence.
 - Aucun privilège direct sur compteurs/registre/helper pour anon, authenticated et service_role.
 - 60 INSERT multi-sessions : références NW distinctes, séquentielles et sans collision.
-- Le test de précondition doit confirmer que la migration refuse un fixture contenant déjà des données.
+- Le test de précondition confirme que la migration refuse un fixture contenant déjà des données et qu'aucune modification de schéma partielle ne subsiste.
 
 ## 5. Ce que ce lot ne résout pas encore
 
