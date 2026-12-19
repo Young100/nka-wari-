@@ -91,6 +91,29 @@ Recommandation de mapping :
 
 Le compteur TRF est partagé par workspace initiateur, quelle que soit la catégorie de transfert. Cela évite deux espaces de numérotation qui pourraient se chevaucher pour des transferts initiés par le même workspace. Cette règle remplace l'idée legacy de créer des NW distincts pour chaque jambe d'un transfert interne, car le modèle de ledger live est différent.
 
+
+## 3.5 Point de contrôle supplémentaire : INSERT direct sur transactions
+
+L'inspection des policies, privilèges et triggers live révèle un écart important à corriger avant la mise en production de la numérotation :
+
+- `authenticated` possède actuellement le privilège SQL `INSERT` sur `public.transactions`.
+- La policy `transactions_insert_authorized` autorise l'insertion d'une ligne si `has_permission('transactions.create', workspace_id, activity_id)` retourne vrai.
+- Le trigger `guard_transaction_write` exige que la transaction soit créée en état `draft`, vérifie la permission, renseigne l'auteur et les timestamps, mais n'exige ni `idempotency_key` ni `reference`, et n'alloue pas lui-même la référence.
+- Il est donc actuellement possible, pour un membre autorisé, de créer directement un brouillon sans référence documentaire. L'index unique d'idempotence ne s'applique qu'aux clés non NULL.
+
+Ce n'est pas une preuve d'accès non autorisé aux données : RLS et le trigger contrôlent toujours le périmètre et les permissions. C'est néanmoins un contournement fonctionnel du futur service de numérotation si le client conserve l'INSERT direct.
+
+### Contrat recommandé au cutover
+
+1. Introduire des RPC métier `SECURITY DEFINER` pour créer les brouillons : transaction ordinaire, transfert même workspace, compte avec ouverture, etc.
+2. Dans chaque RPC : vérifier `auth.uid()`, `has_permission`, workspace/activity, clé d'idempotence obligatoire, rejeu exact ou conflit de payload, allouer la référence puis insérer le document.
+3. Révoquer `INSERT` direct sur `public.transactions` pour `authenticated` et supprimer/remplacer la policy d'insertion directe, après migration de tous les clients et vérification que les RPC couvrent chaque chemin légitime.
+4. Conserver `validate_transaction` comme transition métier distincte : elle valide un brouillon déjà référencé et crée les lignes du ledger ; elle n'alloue pas une nouvelle référence.
+5. Examiner également `financial_accounts` : l'ouverture de compte avec une écriture initiale doit être créée par une seule RPC transactionnelle. Ne pas permettre un compte dont le solde d'ouverture attendu serait posté dans une requête séparée.
+6. Les privilèges directs ne doivent être révoqués qu'au moment où l'application utilise effectivement les RPC Supabase ; aucune révocation distante n'est effectuée pendant l'audit.
+
+La fonction `validate_transaction` verrouille actuellement les comptes source et destination d'un transfert même-workspace dans l'ordre source puis destination. Pour des transferts opposés simultanés, elle doit aussi adopter le verrouillage UUID ASC, comme `create_interspace_transfer` et `accept_interspace_transfer`. Les trois chemins doivent partager le même ordre canonique.
+
 ## 4. Matrice cible des créations et permissions
 
 | Objet | Permission cible | Référence | Idempotence et transaction |
