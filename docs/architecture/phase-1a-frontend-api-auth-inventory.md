@@ -113,3 +113,16 @@ Remaining before implementation:
 5. implement the Supabase client/context and token verification in isolated, testable commits.
 
 No secrets were requested or read. No production data, hosted Auth settings, hosted schema, or Firebase resources were changed.
+
+
+## 9. Package manager and CI detail
+
+The repository uses Bun: `bun.lock` is present; npm, pnpm and Yarn lockfiles are absent. Dependency changes must update `package.json` and `bun.lock` together, using a Bun version compatible with the lockfile's `lockfileVersion: 2`. Do not hand-edit dependency resolution records.
+
+The existing CI workflows verified in the migration work are focused on PostgreSQL/Supabase replay and SQL/RPC checks. The documentation-only commit did not produce a workflow run, so no application build/typecheck result is claimed for this branch. Before the first auth code commit, add or confirm an application CI job that runs:
+- `bun install --frozen-lockfile`;
+- `bun run lint` (TypeScript no-emit);
+- `bun run build`;
+- targeted auth/middleware tests and the existing Supabase migration/JWT suites.
+
+This is a release prerequisite: a green database-only workflow is not a substitute for a green frontend/Express build.
