@@ -184,3 +184,18 @@ Ces points nécessitent un accès en lecture seule explicitement autorisé aux e
 - tester le parcours réel Supabase Auth / JWT / PostgREST sur un projet de développement isolé.
 
 Aucun changement de code applicatif ni aucune migration de données n'est autorisé par ce document.
+
+
+## 11. Addendum — inventaire de la cible Supabase live (19 décembre 2026)
+
+Les sections 1, 5 et 10 décrivent la première cible DDL v3 proposée. Elles sont historiques et ne doivent pas être utilisées comme description du schéma live actuel.
+
+Le schéma Supabase live réconcilié contient 11 tables : `user_profiles`, `workspaces`, `workspace_members`, `business_activities`, `activity_members`, `permission_audit_logs`, `financial_accounts`, `transactions`, `transaction_entries`, `interspace_transfers` et `financial_overdraft_settings`. Les soldes sont dérivés du journal `transactions` / `transaction_entries` et exposés par `account_balances` et `account_available_balances`. Les comptes Mobile Money utilisent `account_type='mobile_money'` avec `provider_code` parmi `orange_money`, `moov_money`, `telecel_money` et `wave`. Le modèle inclut les états `draft`, `pending`, `validated`, `cancelled`, les transferts inter-espaces, les réservations de fonds et les permissions au niveau workspace/activité.
+
+Les 31 migrations exactes ont été restaurées dans Git et leur rejeu sur une stack Supabase locale a réussi. Les tests PostgREST avec JWT réel couvrent maintenant des validations, transferts, contrepassations, rejeux idempotents et scénarios concurrents. Ces tests restent synthétiques et n'importent aucune donnée Firebase.
+
+La cible live ne couvre toujours pas les domaines Firestore budgets, épargne, CRM, devis, factures/avoirs, paiements métier, dépenses, fournisseurs, relances et notifications. Ils doivent être conçus en migrations additives séparées avant de pouvoir désactiver Firestore sans perte fonctionnelle.
+
+Les 11 tables applicatives étaient vides lors du dernier audit. Les deux utilisateurs Auth présents sont des comptes de test confirmés et ne doivent pas être inclus dans une reprise client. Aucun export Firestore, inventaire des données de production ou rapprochement des soldes réels n'a été effectué.
+
+**Conséquence :** le présent document décrit l'inventaire statique du code et du blueprint Firestore, complété par un inventaire structurel du schéma Supabase live. Il ne prouve pas le contenu des bases Firebase/Firestore actives ni la source de vérité effectivement utilisée par chaque déploiement. L'accès en lecture seule aux environnements sources et le rapprochement de données restent des étapes distinctes, soumises à autorisation.
