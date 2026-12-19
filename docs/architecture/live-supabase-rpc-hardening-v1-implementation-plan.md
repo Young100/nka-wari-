@@ -73,10 +73,10 @@ Patron interne :
 
 ```sql
 for account_id in
-  select distinct candidate_id
-  from unnest(coalesce(target_account_ids, '{}'::uuid[])) as candidate_id
-  where candidate_id is not null
-  order by candidate_id
+  select distinct u.candidate_id
+  from pg_catalog.unnest(coalesce(target_account_ids, '{}'::uuid[])) as u(candidate_id)
+  where u.candidate_id is not null
+  order by u.candidate_id
 loop
   perform 1 from public.financial_accounts fa
   where fa.id = account_id
