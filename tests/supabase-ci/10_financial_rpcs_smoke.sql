@@ -2,14 +2,14 @@
 -- ephemeral PostgreSQL 18 service container.
 \set ON_ERROR_STOP on
 
-insert into auth.users (id, email) values
-  ('10000000-0000-4000-8000-000000000001', 'owner@nka-wari.invalid'),
-  ('10000000-0000-4000-8000-000000000002', 'other@nka-wari.invalid'),
-  ('10000000-0000-4000-8000-000000000003', 'reader@nka-wari.invalid'),
-  ('10000000-0000-4000-8000-000000000004', 'writer@nka-wari.invalid'),
-  ('10000000-0000-4000-8000-000000000005', 'denied@nka-wari.invalid'),
-  ('10000000-0000-4000-8000-000000000006', 'suspended@nka-wari.invalid'),
-  ('10000000-0000-4000-8000-000000000007', 'outsider@nka-wari.invalid');
+insert into auth.users (id, email, raw_user_meta_data) values
+  ('10000000-0000-4000-8000-000000000001', 'owner@nka-wari.invalid', '{}'::jsonb),
+  ('10000000-0000-4000-8000-000000000002', 'other@nka-wari.invalid', '{}'::jsonb),
+  ('10000000-0000-4000-8000-000000000003', 'reader@nka-wari.invalid', '{}'::jsonb),
+  ('10000000-0000-4000-8000-000000000004', 'writer@nka-wari.invalid', '{}'::jsonb),
+  ('10000000-0000-4000-8000-000000000005', 'denied@nka-wari.invalid', '{}'::jsonb),
+  ('10000000-0000-4000-8000-000000000006', 'suspended@nka-wari.invalid', '{}'::jsonb),
+  ('10000000-0000-4000-8000-000000000007', 'outsider@nka-wari.invalid', '{}'::jsonb);
 
 insert into public.personal_spaces (id, owner_user_id, label)
 values

@@ -27,6 +27,12 @@ Le script `concurrency_tests.py` orchestre des sessions PostgreSQL séparées à
 - XOF entier au niveau SQL et RPC ; EUR/USD à deux décimales.
 - Tests RLS du propriétaire, lecteur, rédacteur, refus explicite, membre suspendu et utilisateur externe, avec vérification de l'attribution propriétaire/acteur.
 
+## Provisionnement Supabase Auth (brouillon)
+
+Le script `docs/architecture/supabase-auth-provisioning-v1-draft.sql` installe un trigger `AFTER INSERT` sur le shim `auth.users`, crée le profil, réutilise ou crée l'espace personnel et provisionne une caisse XOF vide. Il exécute aussi un backfill idempotent des identités déjà présentes. Dans le workflow, il est appliqué après les smoke tests financiers pour préserver leurs fixtures historiques avant la phase de backfill.
+
+Le test `20_auth_provisioning_smoke.sql` vérifie le backfill, l'inscription, l'idempotence, l'absence de solde initial fictif, l'absence d'espace professionnel implicite, les privilèges des fonctions privées et le rollback complet lorsqu'une création de compte échoue.
+
 ## Limites importantes
 
 - Le shim Auth n'est **pas** Supabase Auth et ne valide ni JWT, ni GoTrue, ni PostgREST.
