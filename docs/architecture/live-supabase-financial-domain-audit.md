@@ -196,3 +196,18 @@ La policy UPDATE de `transactions` autorise en `WITH CHECK` les statuts `draft`,
 ### Exigence de fixture
 
 Ces cas doivent être exécutés avec des rôles `anon` et `authenticated`, des claims JWT `sub` distincts et des membres synthétiques A/B. Il faut définir `request.jwt.claim.sub`/les claims comme le fait PostgREST, et non seulement appeler les fonctions comme superuser. Les tests doivent vérifier les lignes retournées, les SQLSTATE et l'absence de modifications après chaque tentative.
+
+
+### Complément — ordre de verrouillage du transfert même-workspace
+
+La relecture de `app_private.validate_transaction(uuid)` confirme un troisième chemin de verrouillage : pour `transaction_type='transfer'`, la fonction verrouille d'abord le compte source puis le compte destination. Deux validations simultanées de transferts opposés peuvent donc prendre les deux mêmes comptes dans l'ordre inverse.
+
+Le correctif de l'ordre total UUID ASC doit couvrir les trois fonctions suivantes, et pas seulement les deux RPC inter-espace :
+- `create_interspace_transfer` ;
+- `accept_interspace_transfer` ;
+- `validate_transaction` pour `transaction_type='transfer'`.
+
+Pour les trois fonctions, déterminer les deux UUID, verrouiller les comptes dans l'ordre croissant avec `FOR UPDATE`, puis recharger les lignes source/destination par ID. La vérification du rôle, des devises et du solde reste rattachée aux rôles source/destination, indépendamment de l'ordre physique des verrous.
+
+La policy live `transactions_insert_authorized` et le privilège SQL INSERT autorisent encore les membres disposant de `transactions.create` à créer directement un brouillon. Le trigger impose l'état draft et vérifie la permission, mais n'exige pas de clé d'idempotence ni de référence. Avant le cutover de l'application, il faudra remplacer ce chemin par des RPC de création référencées, puis retirer l'INSERT direct à authenticated après validation de la couverture fonctionnelle. Aucune révocation n'est effectuée pendant l'audit.
+
