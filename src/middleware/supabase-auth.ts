@@ -118,6 +118,7 @@ export function createRequireSupabaseAuth(
       });
     }
 
+    let verifiedUser: SupabaseAuthUser | null;
     try {
       const response = await fetchImpl(`${config.url}/auth/v1/user`, {
         method: 'GET',
@@ -143,20 +144,20 @@ export function createRequireSupabaseAuth(
         });
       }
 
-      const verifiedUser = mapVerifiedUser(await response.json());
+      verifiedUser = mapVerifiedUser(await response.json());
       if (!verifiedUser) {
         return res.status(401).json({
           error: 'Identité Supabase invalide ou incomplète.',
         });
       }
-
-      req.user = verifiedUser;
-      return next();
     } catch {
       return res.status(503).json({
         error: 'Impossible de joindre le service de vérification Supabase.',
       });
     }
+
+    req.user = verifiedUser;
+    return next();
   };
 }
 
