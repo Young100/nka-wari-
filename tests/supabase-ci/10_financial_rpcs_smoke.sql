@@ -438,7 +438,7 @@ begin
         'create_transfer',
         'compensate_transaction'
       )
-      and coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=pg_catalog%'
+      and coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=pg_catalog, pg_temp%'
   ) then
     raise exception 'A SECURITY DEFINER function does not pin search_path to pg_catalog.';
   end if;
