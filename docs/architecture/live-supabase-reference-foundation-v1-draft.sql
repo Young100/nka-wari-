@@ -211,9 +211,6 @@ alter table public.business_activities
 -- 4. Colonnes de référence sur les ressources live. Les tables doivent être
 -- vides (preflight ci-dessus) ; aucune écriture financière historique n'est
 -- modifiée ou réécrite par cette migration.
-alter table public.business_activities
-  add column if not exists code text;
-
 alter table public.interspace_transfers
   add column if not exists reference text;
 
