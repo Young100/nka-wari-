@@ -44,6 +44,26 @@ Les références DEV/FAC/AVO/PAY acceptent historiquement des références à tr
 
 Les codes ACT peuvent aussi être alphanumériques et saisis manuellement ; tous les codes ACT ne sont donc pas nécessairement issus du compteur numérique. Une unicité normalisée par espace professionnel doit protéger aussi les codes manuels.
 
+
+## 2.4 Implémentation PostgreSQL historique et code serveur existants
+
+L'examen complémentaire de `src/db/sql/a2_2b_1/001_phase1_foundation.sql` confirme que l'ancien backend PostgreSQL possède déjà `public.fn_allocate_document_reference()`. Elle :
+- valide le contexte applicatif `nkawari.auth_user_id` et l'égalité avec `p_user_id` ;
+- valide le propriétaire de l'espace personnel/professionnel ;
+- calcule NW/TRF en année UTC et ACT avec `year=0`, réservé aux espaces BUSINESS ;
+- utilise un UPSERT sur `document_counters` ;
+- retourne NW/TRF sur six chiffres et ACT sur au moins deux chiffres ;
+- évite les collisions ACT avec les codes déjà présents ;
+- impose actuellement un plafond de 999999 pour tous les compteurs dans ce script historique.
+
+Le service `src/server/modules/ledger/ledger.service.ts` appelle cette fonction pour attribuer une référence NW avant l'insertion de transaction, dans la même transaction Drizzle. La création ordinaire de transaction ne montre toutefois pas de clé d'idempotence métier : un retry après un succès dont la réponse a été perdue pourrait créer une seconde transaction avec une nouvelle référence. Ce chemin doit être corrigé avant la bascule.
+
+Le même service appelle `public.fn_create_transfer_atomic()` pour les transferts. Le SQL historique de cette fonction sérialise les retries par `transferGroupId`, verrouille les comptes par ID croissant, alloue les trois références (TRF, NW débit, NW crédit) dans un ordre canonique, puis insère le transfert maître et ses deux jambes dans une seule transaction. La migration historique `004_transfer_idempotency.sql` renforce le rejeu idempotent.
+
+**Séparation essentielle :** ces fonctions appartiennent à l'ancien modèle PostgreSQL/Drizzle (IDs entiers, `users`, `personal_spaces`, `business_spaces`, `document_counters`, contexte `nkawari.auth_user_id`). Elles ne sont pas les fonctions du schéma Supabase live, qui utilise UUID, `workspaces`, `auth.uid()`, `app_private` et un ledger différent. Il est interdit de copier ou d'appliquer directement ces scripts à la base Supabase live.
+
+Le plafond historique de 999999 entre en tension avec les fonctions TypeScript qui acceptent des séquences arbitrairement longues après le padding minimum. Pour le portage, la décision prudente est de conserver le plafond 999999 afin de ne pas changer le contrat de production historique sans validation ; l'éventuel passage à `bigint` sans plafond fonctionnel doit faire l'objet d'une décision et de tests explicites.
+
 ## 3. Portée et clés d'unicité
 
 La clé logique recommandée est :
