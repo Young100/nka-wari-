@@ -1,0 +1,307 @@
+-- CI ONLY. Runs only after the draft schema and RPC scripts on an
+-- ephemeral PostgreSQL 18 service container.
+\set ON_ERROR_STOP on
+
+insert into auth.users (id, email) values
+  ('10000000-0000-4000-8000-000000000001', 'owner@nka-wari.invalid'),
+  ('10000000-0000-4000-8000-000000000002', 'other@nka-wari.invalid');
+
+insert into public.personal_spaces (id, owner_user_id, label)
+values
+  ('20000000-0000-4000-8000-000000000001',
+   '10000000-0000-4000-8000-000000000001', 'CI personal space'),
+  ('20000000-0000-4000-8000-000000000002',
+   '10000000-0000-4000-8000-000000000002', 'CI foreign personal space');
+
+insert into public.financial_accounts (
+  id, owner_user_id, personal_space_id, name, account_kind, currency
+) values
+  ('30000000-0000-4000-8000-000000000001',
+   '10000000-0000-4000-8000-000000000001',
+   '20000000-0000-4000-8000-000000000001',
+   'CI cash source', 'CASH', 'XOF'),
+  ('30000000-0000-4000-8000-000000000002',
+   '10000000-0000-4000-8000-000000000001',
+   '20000000-0000-4000-8000-000000000001',
+   'CI cash target', 'CASH', 'XOF'),
+  ('30000000-0000-4000-8000-000000000003',
+   '10000000-0000-4000-8000-000000000001',
+   '20000000-0000-4000-8000-000000000001',
+   'CI EUR account', 'BANK', 'EUR'),
+  ('30000000-0000-4000-8000-000000000004',
+   '10000000-0000-4000-8000-000000000002',
+   '20000000-0000-4000-8000-000000000002',
+   'CI foreign account', 'CASH', 'XOF');
+
+-- Seed one foreign journal row as the migration/test owner. The authenticated
+-- owner below must not be able to see it through the transactions RLS policy.
+insert into public.transactions (
+  owner_user_id, created_by_user_id, account_id, personal_space_id,
+  direction, entry_kind, amount, currency, category, label, channel,
+  idempotency_key, occurred_at
+) values (
+  '10000000-0000-4000-8000-000000000002',
+  '10000000-0000-4000-8000-000000000002',
+  '30000000-0000-4000-8000-000000000004',
+  '20000000-0000-4000-8000-000000000002',
+  'CREDIT', 'INCOME', 99, 'XOF', 'TEST', 'Foreign seed', 'MANUAL',
+  'ci-foreign-seed-0001', '2026-12-19T11:00:00Z'
+);
+
+set role authenticated;
+select set_config(
+  'request.jwt.claim.sub',
+  '10000000-0000-4000-8000-000000000001',
+  false
+);
+
+do $tests$
+declare
+  v_income_id uuid;
+  v_income_retry_id uuid;
+  v_transfer_id uuid;
+  v_transfer_retry_id uuid;
+  v_compensation_id uuid;
+  v_count integer;
+begin
+  -- RLS: the authenticated owner sees their account, not another owner's.
+  select count(*) into v_count
+  from public.financial_accounts
+  where id = '30000000-0000-4000-8000-000000000004';
+  if v_count <> 0 then
+    raise exception 'RLS exposed a financial account owned by another user.';
+  end if;
+
+  select count(*) into v_count
+  from public.transactions
+  where idempotency_key = 'ci-foreign-seed-0001';
+  if v_count <> 0 then
+    raise exception 'RLS exposed another owner''s journal entry.';
+  end if;
+
+  -- Manual income + idempotent replay.
+  v_income_id := public.create_manual_transaction(
+    '30000000-0000-4000-8000-000000000001',
+    'INCOME', 1250, 'XOF', 'VENTE', 'Test income', 'MANUAL',
+    '2026-12-19T12:00:00Z', 'ci-income-key-0001'
+  );
+  v_income_retry_id := public.create_manual_transaction(
+    '30000000-0000-4000-8000-000000000001',
+    'INCOME', 1250, 'XOF', 'VENTE', 'Test income', 'MANUAL',
+    '2026-12-19T12:00:00Z', 'ci-income-key-0001'
+  );
+  if v_income_id <> v_income_retry_id then
+    raise exception 'Manual transaction idempotency replay returned a different UUID.';
+  end if;
+
+  select count(*) into v_count
+  from public.transactions
+  where id = v_income_id and direction = 'CREDIT'
+    and owner_user_id = auth.uid() and created_by_user_id = auth.uid();
+  if v_count <> 1 then
+    raise exception 'Manual income did not create exactly one correctly attributed CREDIT.';
+  end if;
+
+  -- Reusing the same key with a different payload must fail.
+  begin
+    perform public.create_manual_transaction(
+      '30000000-0000-4000-8000-000000000001',
+      'INCOME', 1251, 'XOF', 'VENTE', 'Changed payload', 'MANUAL',
+      '2026-12-19T12:00:00Z', 'ci-income-key-0001'
+    );
+    raise exception 'Expected idempotency payload conflict was not raised.';
+  exception when sqlstate '22023' then
+    null;
+  end;
+
+  -- Invalid amount, currency mismatch and cross-owner account access fail closed.
+  begin
+    perform public.create_manual_transaction(
+      '30000000-0000-4000-8000-000000000001',
+      'EXPENSE', 0, 'XOF', 'TEST', 'Zero amount', 'MANUAL',
+      '2026-12-19T12:02:00Z', 'ci-zero-amount-0001'
+    );
+    raise exception 'Zero amount was unexpectedly accepted.';
+  exception when sqlstate '22023' then
+    null;
+  end;
+
+  begin
+    perform public.create_manual_transaction(
+      '30000000-0000-4000-8000-000000000001',
+      'EXPENSE', 10, 'EUR', 'TEST', 'Wrong currency', 'MANUAL',
+      '2026-12-19T12:03:00Z', 'ci-wrong-currency-0001'
+    );
+    raise exception 'Account currency mismatch was unexpectedly accepted.';
+  exception when sqlstate '22023' then
+    null;
+  end;
+
+  begin
+    perform public.create_manual_transaction(
+      '30000000-0000-4000-8000-000000000004',
+      'INCOME', 10, 'XOF', 'TEST', 'Foreign account', 'MANUAL',
+      '2026-12-19T12:04:00Z', 'ci-foreign-account-0001'
+    );
+    raise exception 'Cross-owner account write was unexpectedly accepted.';
+  exception when sqlstate '42501' then
+    null;
+  end;
+
+  -- Atomic transfer creates exactly one DEBIT and one CREDIT.
+  v_transfer_id := public.create_transfer(
+    '30000000-0000-4000-8000-000000000001',
+    '30000000-0000-4000-8000-000000000002',
+    500, 'XOF', 'CI transfer', '2026-12-19T12:01:00Z',
+    'ci-transfer-key-0001'
+  );
+  v_transfer_retry_id := public.create_transfer(
+    '30000000-0000-4000-8000-000000000001',
+    '30000000-0000-4000-8000-000000000002',
+    500, 'XOF', 'CI transfer', '2026-12-19T12:01:00Z',
+    'ci-transfer-key-0001'
+  );
+  if v_transfer_id <> v_transfer_retry_id then
+    raise exception 'Transfer idempotency replay returned a different UUID.';
+  end if;
+
+  select count(*) into v_count
+  from public.transactions
+  where transfer_id = v_transfer_id;
+  if v_count <> 2 then
+    raise exception 'Transfer must have exactly two journal legs; found %.', v_count;
+  end if;
+
+  select count(*) into v_count
+  from public.transactions
+  where transfer_id = v_transfer_id
+    and ((direction = 'DEBIT' and account_id = '30000000-0000-4000-8000-000000000001')
+      or (direction = 'CREDIT' and account_id = '30000000-0000-4000-8000-000000000002'));
+  if v_count <> 2 then
+    raise exception 'Transfer legs do not match source DEBIT and target CREDIT.';
+  end if;
+
+  -- Invalid transfers: same account, mixed currencies and different owners.
+  begin
+    perform public.create_transfer(
+      '30000000-0000-4000-8000-000000000001',
+      '30000000-0000-4000-8000-000000000001',
+      5, 'XOF', 'Same account', '2026-12-19T12:05:00Z',
+      'ci-same-account-0001'
+    );
+    raise exception 'Transfer to the same account was unexpectedly accepted.';
+  exception when sqlstate '22023' then
+    null;
+  end;
+
+  begin
+    perform public.create_transfer(
+      '30000000-0000-4000-8000-000000000001',
+      '30000000-0000-4000-8000-000000000003',
+      5, 'XOF', 'Mixed currency', '2026-12-19T12:06:00Z',
+      'ci-mixed-currency-0001'
+    );
+    raise exception 'Mixed-currency transfer was unexpectedly accepted.';
+  exception when sqlstate '22023' then
+    null;
+  end;
+
+  begin
+    perform public.create_transfer(
+      '30000000-0000-4000-8000-000000000001',
+      '30000000-0000-4000-8000-000000000004',
+      5, 'XOF', 'Foreign owner', '2026-12-19T12:07:00Z',
+      'ci-foreign-owner-transfer-0001'
+    );
+    raise exception 'Cross-owner transfer was unexpectedly accepted.';
+  exception when sqlstate '42501' then
+    null;
+  end;
+
+  -- Compensate the original income; original remains unchanged.
+  v_compensation_id := public.compensate_transaction(
+    v_income_id, 'CI correction', 'ci-comp-key-0001'
+  );
+
+  select count(*) into v_count
+  from public.transactions
+  where id = v_compensation_id
+    and entry_kind = 'COMPENSATION'
+    and direction = 'DEBIT'
+    and reversal_of_id = v_income_id;
+  if v_count <> 1 then
+    raise exception 'Compensation entry was not created with inverse direction.';
+  end if;
+
+  select count(*) into v_count
+  from public.transactions
+  where id = v_income_id and direction = 'CREDIT'
+    and entry_kind = 'INCOME';
+  if v_count <> 1 then
+    raise exception 'Original transaction was modified or removed.';
+  end if;
+
+  -- A second compensation with a new key must be rejected.
+  begin
+    perform public.compensate_transaction(
+      v_income_id, 'Duplicate correction', 'ci-comp-key-0002'
+    );
+    raise exception 'Duplicate compensation was unexpectedly accepted.';
+  exception when sqlstate '23505' then
+    null;
+  end;
+
+  -- Transfer legs cannot be compensated by the single-entry RPC.
+  begin
+    perform public.compensate_transaction(
+      (select id from public.transactions
+       where transfer_id = v_transfer_id and direction = 'DEBIT'),
+      'Attempt transfer-leg correction', 'ci-transfer-comp-0001'
+    );
+    raise exception 'Transfer-leg compensation was unexpectedly accepted.';
+  exception when sqlstate '22023' then
+    null;
+  end;
+
+  -- Client privileges: no direct journal/idempotency mutation or helper access.
+  if has_table_privilege('authenticated', 'public.transactions', 'INSERT')
+     or has_table_privilege('authenticated', 'public.transactions', 'UPDATE')
+     or has_table_privilege('authenticated', 'public.transactions', 'DELETE') then
+    raise exception 'authenticated unexpectedly has direct transaction DML privileges.';
+  end if;
+
+  if has_table_privilege('authenticated', 'public.financial_idempotency_keys', 'SELECT')
+     or has_table_privilege('authenticated', 'public.financial_idempotency_keys', 'INSERT')
+     or has_table_privilege('authenticated', 'public.financial_idempotency_keys', 'UPDATE')
+     or has_table_privilege('authenticated', 'public.financial_idempotency_keys', 'DELETE') then
+    raise exception 'authenticated unexpectedly has direct idempotency-table privileges.';
+  end if;
+
+  if has_function_privilege(
+       'anon',
+       'public.create_manual_transaction(uuid,text,numeric,text,text,text,text,timestamptz,text)',
+       'EXECUTE'
+     )
+     or has_function_privilege(
+       'anon',
+       'public.create_transfer(uuid,uuid,numeric,text,text,timestamptz,text)',
+       'EXECUTE'
+     )
+     or has_function_privilege(
+       'anon',
+       'public.compensate_transaction(uuid,text,text)',
+       'EXECUTE'
+     ) then
+    raise exception 'anon unexpectedly has execute privileges on financial RPCs.';
+  end if;
+
+  if has_function_privilege(
+       'authenticated', 'public.can_write_financial_account(uuid)', 'EXECUTE'
+     ) then
+    raise exception 'authenticated unexpectedly has execute privilege on the private account helper.';
+  end if;
+end
+$tests$;
+
+reset role;
+select 'PostgreSQL 18 financial RPC extended smoke and RLS tests passed' as result;

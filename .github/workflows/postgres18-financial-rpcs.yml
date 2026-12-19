@@ -1,0 +1,78 @@
+name: PostgreSQL 18 financial RPC draft validation
+
+on:
+  push:
+    branches:
+      - ci/postgres18-financial-rpcs
+  pull_request:
+    branches:
+      - ci/postgres18-financial-rpcs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-financial-rpcs:
+    name: Apply draft DDL and test atomic RPCs (ephemeral DB)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: nka_wari_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d nka_wari_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: ci-only-password
+      PGDATABASE: nka_wari_ci
+      PGOPTIONS: "-c client_min_messages=warning"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+
+      - name: Verify isolated PostgreSQL server
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 --command \
+            "SELECT version();"
+          test "$(psql -At --no-psqlrc --command "SHOW server_version_num;")" -ge 180000
+
+      - name: Bootstrap minimal Supabase Auth compatibility
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file tests/supabase-ci/00_bootstrap_auth.sql
+
+      - name: Apply core DDL v3 draft
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file docs/architecture/supabase-core-ddl-v3-draft.sql
+
+      - name: Apply financial RPC v1 draft
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file docs/architecture/supabase-financial-rpcs-v1-draft.sql
+
+      - name: Run financial RPC smoke and invariant tests
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file tests/supabase-ci/10_financial_rpcs_smoke.sql
+
+      - name: Run multi-session financial RPC concurrency tests
+        run: |
+          python3 tests/supabase-ci/concurrency_tests.py
