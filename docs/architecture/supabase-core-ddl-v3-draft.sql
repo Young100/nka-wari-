@@ -87,15 +87,6 @@ create table public.workspace_members (
   unique (id, business_space_id, user_id)
 );
 
-create table public.workspace_member_permissions (
-  id uuid primary key default gen_random_uuid(),
-  membership_id uuid not null references public.workspace_members(id) on delete cascade,
-  permission_key text not null references public.permission_catalog(permission_key) on delete restrict,
-  effect text not null check (effect in ('ALLOW', 'DENY')),
-  created_at timestamptz not null default now(),
-  unique (membership_id, permission_key)
-);
-
 -- Catalog prevents misspelled or invented permission keys.
 create table public.permission_catalog (
   permission_key text primary key,
@@ -112,6 +103,15 @@ insert into public.permission_catalog(permission_key, description) values
   ('accounts.write', 'Create and update financial accounts'),
   ('ledger.read', 'Read the financial journal and transfers'),
   ('ledger.write', 'Create financial entries and transfers');
+
+create table public.workspace_member_permissions (
+  id uuid primary key default gen_random_uuid(),
+  membership_id uuid not null references public.workspace_members(id) on delete cascade,
+  permission_key text not null references public.permission_catalog(permission_key) on delete restrict,
+  effect text not null check (effect in ('ALLOW', 'DENY')),
+  created_at timestamptz not null default now(),
+  unique (membership_id, permission_key)
+);
 
 -- Security-definer helper avoids recursive RLS evaluation through memberships.
 -- The caller's JWT identity is always auth.uid(); no user ID is accepted from UI.
