@@ -4,7 +4,7 @@ These tests are CI-only and run against an ephemeral PostgreSQL 18 instance.
 
 ## What they prove
 
-- The complete RPC hardening draft is applied to a reduced, rowtype-complete
+- The complete RPC hardening draft applies to a reduced, rowtype-complete
   schema fixture; PostgreSQL compiles all five `CREATE OR REPLACE FUNCTION`
   definitions.
 - The private helper locks a variable-size set of account UUIDs in ascending
@@ -12,25 +12,27 @@ These tests are CI-only and run against an ephemeral PostgreSQL 18 instance.
   `P0002`.
 - `anon`, `authenticated` and `service_role` cannot execute the helper
   directly.
-- Concurrent callers passing the same accounts in opposite array orders
-  complete without SQLSTATE `40P01`.
-- The paired-reversal lock pattern locks existing transaction rows in UUID
-  order before taking ordered account locks.
-- A static contract check confirms the current draft calls the helper at the
-  intended sites and authorizes accepted/reversed replays before returning IDs.
+- Runtime smoke tests exercise interspace transfer creation, acceptance,
+  paired reversal, ordinary reversal and internal-transfer validation.
+- Replayed create/accept/reverse calls return the original persisted IDs;
+  incompatible payloads or reversal reasons return a conflict.
+- Concurrent create calls using one idempotency key and disjoint account pairs
+  persist exactly one transfer and reject the conflicting payload.
+- Concurrent callers passing account UUID arrays in opposite orders complete
+  without SQLSTATE `40P01`.
+- A static contract check verifies the intended lock-order integration points.
 
 ## What they do not prove
 
 The reduced fixture stubs `auth.uid()`, permission checks and document-reference
-triggers. It does not reproduce the complete deployed RLS policies, financial
-triggers, permission engine or all table constraints. The tests do not execute
-the five RPCs end-to-end with real JWT claims, balances, reservations, postings,
-idempotency collisions or rollback behavior.
+triggers. It does not reproduce the deployed RLS policies, financial guard
+triggers, full permission engine, overdraft reservations or all table
+constraints. The tests do not run through real GoTrue/PostgREST JWT claims or
+prove balance correctness under every production policy.
 
-A passing job therefore proves PostgreSQL compilation and the lock primitive,
-not full functional parity with the live project. A complete live-schema
-integration fixture and PostgREST/JWT tests remain required before staging
-deployment.
+A passing job is meaningful PostgreSQL functional/concurrency coverage, but it
+is not a substitute for a final integration test against a staging clone of the
+complete live schema. Staging deployment remains a separate approval gate.
 
 Run locally with the workflow's PostgreSQL 18 service environment:
 
