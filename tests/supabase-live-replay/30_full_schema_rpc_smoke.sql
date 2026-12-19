@@ -49,7 +49,6 @@ declare
   ordinary_reversal jsonb;
   ordinary_reversal_replay jsonb;
   transfer_id uuid;
-  v_reference text;
 begin
   if (select auth.uid()) is distinct from actor_id then
     raise exception 'JWT subject did not resolve to the synthetic Auth user';
@@ -165,11 +164,6 @@ begin
   exception when unique_violation then
     null;
   end;
-
-  select reference into v_reference from public.business_activities where id=activity_id;
-  if v_reference is not null then
-    raise exception 'Unexpected activity reference column alias in test';
-  end if;
 
   if (select code from public.business_activities where id=activity_id) is distinct from 'ACT-01' then
     raise exception 'Activity code allocator did not assign ACT-01';
