@@ -95,6 +95,16 @@ begin
     raise exception 'Expected 22 SECURITY DEFINER app_private functions; got %',private_definer_count;
   end if;
 
+  if to_regnamespace('app_private') is null
+     or not has_schema_privilege('postgres','app_private','USAGE')
+     or not has_schema_privilege('postgres','app_private','CREATE')
+     or not has_schema_privilege('authenticated','app_private','USAGE')
+     or has_schema_privilege('authenticated','app_private','CREATE')
+     or has_schema_privilege('anon','app_private','USAGE')
+     or has_schema_privilege('service_role','app_private','USAGE') then
+    raise exception 'app_private schema owner/ACL baseline does not match deployed project';
+  end if;
+
   if to_regnamespace('cron') is null or not exists (
     select 1 from pg_catalog.pg_extension where extname='pg_cron'
   ) then
