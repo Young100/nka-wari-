@@ -5,15 +5,15 @@ Statut : plan d'implémentation vérifié, aucun SQL exécuté sur Supabase rée
 
 ## 1. CI et état du dépôt
 
-Le workflow PostgreSQL 18 run `50518888643`, commit
-`124dacd85d4d6aaca6aca25607a15738bb723fef`, est terminé avec 4/4 jobs réussis :
+Le workflow PostgreSQL 18 run `50520439930` est terminé avec **5/5 jobs réussis** :
 
-- DDL/RPC financiers et concurrence multi-session ;
+- DDL/RPC financiers du DDL v3 historique et concurrence multi-session ;
 - ACL/RLS de `account_available_balances` ;
 - fondation des références NW/TRF/ACT, concurrence et preflight fail-closed ;
-- provisionnement Auth, idempotence, RLS et rollback.
+- provisionnement Auth, idempotence, RLS et rollback ;
+- helper de verrouillage des comptes, tests multi-session sur fixture réduite et contrôle statique des points d'intégration du nouveau draft.
 
-Le run teste des fixtures isolées. Il ne constitue pas une validation des fonctions live avec GoTrue/PostgREST/JWT réels.
+Le cinquième job valide le helper isolément et les contrats statiques du brouillon ; il **ne compile ni n'exécute encore les cinq RPC live modifiées**. Aucun job actuel ne remplace une validation intégrée du patch complet contre une fixture reproduisant les 31 migrations live, ni des appels réels via GoTrue/PostgREST/JWT.
 
 ## 2. Signatures live exactes
 
@@ -192,6 +192,27 @@ Pour les tests de deadlock, utiliser deux sessions contrôlées avec barrières 
 de forcer l'interleaving qui provoquait l'inversion. Capturer SQLSTATE `40P01`,
 `55P03` et `23505`. Le critère est absence de deadlock sous le scénario
 déterministe, pas seulement que PostgreSQL annule une transaction.
+
+## 6 bis. Artefacts source et portée des tests actuels
+
+Les définitions déployées ont été capturées en lecture seule depuis
+`pg_get_functiondef` et versionnées sous
+`docs/architecture/snapshots/` :
+
+- `create_interspace_transfer-live-2026-12-19.sql`
+- `accept_interspace_transfer-live-2026-12-19.sql`
+- `validate_transaction-live-2026-12-19.sql`
+- `reverse_interspace_transfer-live-2026-12-19.sql`
+- `reverse_transaction-live-2026-12-19.sql`
+
+Le nouveau job `validate-live-rpc-lock-order` vérifie le helper privé,
+l'absence d'EXECUTE client/service_role, des appels concurrents avec tableaux
+d'UUID inversés et les positions d'intégration dans le draft. Sa fixture est
+volontairement réduite : elle n'embarque pas les tables, triggers, politiques RLS
+et fonctions de permission du schéma live complet. Le draft SQL complet reste
+donc **non compilé/non exécuté en CI à ce stade**. La prochaine barrière avant
+toute proposition de migration est une fixture d'intégration fondée sur le
+schéma live réel, puis les tests fonctionnels et de concurrence des cinq RPC.
 
 ## 7. Séquence de livraison
 
