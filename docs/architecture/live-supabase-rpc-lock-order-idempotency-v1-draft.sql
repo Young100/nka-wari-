@@ -536,6 +536,7 @@ begin
  if actor_id is null then raise exception 'Authentication required' using errcode='42501'; end if;
  if target_reason is null or char_length(btrim(target_reason)) not between 3 and 1000 then
   raise exception 'A reversal reason between 3 and 1000 characters is required' using errcode='23514'; end if;
+ normalized_reason := btrim(target_reason);
 
  select * into tr from public.interspace_transfers where id=target_transfer_id for update;
  if not found then raise exception 'Interspace transfer not found' using errcode='P0002'; end if;
