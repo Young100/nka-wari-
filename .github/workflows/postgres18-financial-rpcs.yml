@@ -3,6 +3,7 @@ name: PostgreSQL 18 financial RPC draft validation
 on:
   push:
     branches:
+      - work/firebase-supabase-cutover-assessment
       - ci/postgres18-financial-rpcs
       - implementation/supabase-auth-provisioning-v1
       - fix/auth-provisioning-review-findings
