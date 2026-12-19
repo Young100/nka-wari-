@@ -21,12 +21,12 @@ Avant les RPC, ajouter `public.financial_idempotency_keys` avec au minimum :
 - `actor_user_id UUID NOT NULL REFERENCES auth.users(id)` ;
 - `operation TEXT NOT NULL` limité à `MANUAL_TRANSACTION`, `TRANSFER`, `COMPENSATION` ;
 - `idempotency_key TEXT NOT NULL` avec longueur bornée ;
-- `request_hash TEXT NOT NULL`, calculé côté serveur depuis une représentation canonique des paramètres métier ;
+- `request_payload JSONB NOT NULL`, construit côté serveur à partir des paramètres métier validés et normalisés ;
 - `status TEXT NOT NULL` limité à `PROCESSING` ou `COMPLETED` ;
 - `result_id UUID`, `created_at`, `completed_at` ;
 - contrainte unique `(actor_user_id, operation, idempotency_key)`.
 
-Réservation de clé, écriture métier, écritures du journal et passage à `COMPLETED` doivent appartenir à la même transaction PostgreSQL. Une erreur annule l'ensemble. Un appel concurrent portant la même clé attend le premier puis relit son résultat. Les clés techniques internes des deux jambes d'un transfert doivent être distinctes et générées par le serveur.
+Les RPC construisent elles-mêmes un payload JSONB canonique ; le client ne transmet jamais de hash faisant autorité. Une clé rejouée compare le payload JSONB stocké au payload normalisé de la nouvelle requête : égalité = retry identique, différence = conflit. Réservation de clé, écriture métier, écritures du journal et passage à `COMPLETED` doivent appartenir à la même transaction PostgreSQL. Une erreur annule l'ensemble. Un appel concurrent portant la même clé attend le premier puis relit son résultat. Les clés techniques internes des deux jambes d'un transfert doivent être distinctes et générées par le serveur.
 
 ## 3. RPC `create_manual_transaction`
 
