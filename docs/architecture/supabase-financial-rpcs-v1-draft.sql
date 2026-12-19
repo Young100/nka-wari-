@@ -276,6 +276,16 @@ begin
         using errcode = '22023';
     end if;
     if v_idempotency.status = 'COMPLETED' then
+      select fa.*
+        into v_account
+      from public.transactions tx
+      join public.financial_accounts fa on fa.id = tx.account_id
+      where tx.id = v_idempotency.result_id;
+
+      if not found or not public.can_write_financial_account(v_account.id) then
+        raise exception 'Current ledger.write permission is required to replay this result.'
+          using errcode = '42501';
+      end if;
       return v_idempotency.result_id;
     end if;
     raise exception 'Matching operation is not completed; retry shortly.'
@@ -447,6 +457,17 @@ begin
         using errcode = '22023';
     end if;
     if v_idempotency.status = 'COMPLETED' then
+      select source_account_id, target_account_id
+        into v_source.id, v_target.id
+      from public.transfers
+      where id = v_idempotency.result_id;
+
+      if not found
+         or not public.can_write_financial_account(v_source.id)
+         or not public.can_write_financial_account(v_target.id) then
+        raise exception 'Current ledger.write permission on both accounts is required to replay this result.'
+          using errcode = '42501';
+      end if;
       return v_idempotency.result_id;
     end if;
     raise exception 'Matching operation is not completed; retry shortly.'
@@ -621,6 +642,16 @@ begin
         using errcode = '22023';
     end if;
     if v_idempotency.status = 'COMPLETED' then
+      select fa.*
+        into v_account
+      from public.transactions tx
+      join public.financial_accounts fa on fa.id = tx.account_id
+      where tx.id = v_idempotency.result_id;
+
+      if not found or not public.can_write_financial_account(v_account.id) then
+        raise exception 'Current ledger.write permission is required to replay this result.'
+          using errcode = '42501';
+      end if;
       return v_idempotency.result_id;
     end if;
     raise exception 'Matching operation is not completed; retry shortly.'
