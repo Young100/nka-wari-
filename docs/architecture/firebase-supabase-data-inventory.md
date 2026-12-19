@@ -94,7 +94,7 @@ Les tables `workspace_members`, `permission_catalog` et `workspace_member_permis
 
 Le blueprint Firestore accepte notamment `ORANGE_MONEY`, `MOOV_MONEY`, `TELECEL_MONEY`, `WAVE`, `BANK` et `SAVINGS`. Le DDL Supabase v3 limite actuellement `financial_accounts.account_kind` à `CASH`, `BANK`, `MOBILE_MONEY_MANUAL` et `SAVINGS`.
 
-Il faut définir un mapping sans perte : soit conserver les opérateurs comme valeurs distinctes dans le modèle cible, soit utiliser un couple type/provider avec une règle de conversion explicite. Ne pas fusionner silencieusement les opérateurs Mobile Money.
+Il faut définir un mapping sans perte : soit conserver les opérateurs comme valeurs distinctes dans le modèle cible, soit utiliser un couple type/provider avec une règle de conversion explicite. Ne pas fusionner silencieusement les opérateurs Mobile Money. Le champ `country_code` cible est `char(2)`, alors que le blueprint accepte 2 à 3 caractères ; les valeurs historiques de 3 caractères doivent être identifiées avant import.
 
 ### 5.2 Soldes et écritures d'ouverture
 
@@ -102,23 +102,32 @@ Dans Firestore, un compte conserve `openingBalance` et `computedBalance`. Le dé
 
 Dans le modèle cible, le solde doit être reconstruit à partir du journal ; `financial_accounts` ne stocke pas `openingBalance` ou `computedBalance`. La migration doit donc éviter le double comptage : importer l'écriture d'ouverture existante comme écriture source de vérité, puis recalculer le solde de contrôle à partir du journal. Ne pas importer le solde calculé comme une seconde écriture.
 
-### 5.3 Statuts des écritures
+### 5.3 Champs financiers et métadonnées non couverts
+
+Outre les statuts, le schéma Firestore contient des attributs dont l'équivalent n'apparaît pas dans le DDL cible :
+- `transactions.origin`, `reconciled`, `attachmentName` et `accountName` ;
+- `financial_accounts.openingBalance` et `computedBalance` (les soldes cibles sont dérivés du journal) ;
+- le canal `CARD` autorisé dans le blueprint Firestore, mais absent du CHECK `transactions.channel` cible, qui accepte notamment `OTHER`.
+
+Chaque champ doit être classé comme donnée à migrer, donnée dérivable ou donnée à archiver. Les pièces jointes nécessitent en plus l'inventaire du stockage réel (Firestore ne contient ici que le nom de pièce jointe dans le document). Ne pas supprimer ces attributs au moment du mapping sans décision explicite.
+
+### 5.4 Statuts des écritures
 
 Le blueprint Firestore distingue `DRAFT` et `VALIDATED`. Le DDL Supabase v3 ne comporte actuellement pas de colonne `status` sur `transactions` et ses RPC créent des écritures financières immuables.
 
 Avant migration, il faut décider si les brouillons doivent être conservés dans une table de préparation distincte, ajoutés au modèle avec des règles de transition explicites, ou exclus du grand livre validé après archivage/export. Ne jamais convertir automatiquement un brouillon en écriture validée.
 
-### 5.4 Références et compteurs
+### 5.5 Références et compteurs
 
 Firestore conserve des compteurs atomiques par espace, préfixe et année pour `NW`, `TRF`, `ACT`, `DEV`, `FAC`, `AVO` et `PAY`. Le PostgreSQL historique possède `document_counters`. Le DDL Supabase v3 et les RPC financières actuelles ne définissent pas encore de table ou fonction d'allocation équivalente.
 
 Le générateur de référence doit être conçu côté serveur et transactionnel avant tout cutover. Les références déjà émises doivent être conservées exactement ; ne pas les régénérer à partir d'un ordre de migration.
 
-### 5.5 Montants et précision XOF
+### 5.6 Montants et précision XOF
 
 Firestore stocke les montants en nombre ; le schéma PostgreSQL historique utilise `numeric(18,2)), tandis que le DDL Supabase impose des montants XOF entiers. La migration doit détecter et rapporter toute valeur XOF fractionnaire. Aucun arrondi automatique ne doit être effectué : toute anomalie doit être résolue selon une règle comptable approuvée et traçable.
 
-### 5.6 Collaborateurs et autorisations
+### 5.7 Collaborateurs et autorisations
 
 Les règles Firestore sont fondées sur le UID propriétaire et l'e-mail vérifié. Le modèle Supabase permet des collaborateurs, rôles et permissions `ALLOW/DENY`. Il ne faut pas inventer des membres historiques : les données Firestore actuelles ne fournissent pas de correspondance complète pour ces permissions. Les propriétaires peuvent être migrés ; les collaborateurs doivent être créés via une procédure d'invitation et d'acceptation séparée.
 
