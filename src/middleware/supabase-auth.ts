@@ -108,6 +108,12 @@ export function createRequireSupabaseAuth(
     }
 
     const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+    if (token.length > 16_384) {
+      return res.status(401).json({
+        error: 'Jeton d’authentification invalide.',
+      });
+    }
+
     const config = getConfig();
     if (!config) {
       return res.status(503).json({
@@ -118,6 +124,9 @@ export function createRequireSupabaseAuth(
     try {
       const response = await fetchImpl(`${config.url}/auth/v1/user`, {
         method: 'GET',
+        cache: 'no-store',
+        redirect: 'error',
+        signal: AbortSignal.timeout(8_000),
         headers: {
           apikey: config.anonKey,
           Authorization: `Bearer ${token}`,
