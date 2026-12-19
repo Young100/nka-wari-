@@ -29,12 +29,17 @@ const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
 export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { pathname } = useLocation();
-  const spaceKind: SpaceKind = pathname.startsWith(ROUTES.BUSINESS.ROOT)
-    ? 'BUSINESS'
-    : 'PERSONAL';
+  const isBusinessPath = pathname.startsWith(ROUTES.BUSINESS.ROOT);
+  const spaceKind: SpaceKind = isBusinessPath ? 'BUSINESS' : 'PERSONAL';
+  const businessSegments = isBusinessPath
+    ? pathname.slice(ROUTES.BUSINESS.ROOT.length).split('/').filter(Boolean)
+    : [];
+  const activeRouteBusinessId = businessSegments[0]
+    ? decodeURIComponent(businessSegments[0])
+    : null;
 
   // Instance unique du contrôleur métier partagée dans toute l'application
-  const controller = useWorkspaceController(spaceKind);
+  const controller = useWorkspaceController(spaceKind, activeRouteBusinessId);
 
   const [darkMode, setDarkMode] = useState(false);
   const [hideBalances, setHideBalances] = useState(false);

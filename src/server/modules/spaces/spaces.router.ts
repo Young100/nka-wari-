@@ -88,16 +88,36 @@ export interface SpacesRouterDependencies {
   runAuthTransaction?: typeof runAuthenticatedTransaction;
 }
 
+export interface SpacesHttpErrorMetadata {
+  cause?: unknown;
+  sqlState?: string | null;
+  constraintName?: string | null;
+  tableName?: string | null;
+  columnName?: string | null;
+}
+
 export class SpacesHttpError extends Error {
   readonly statusCode: 400 | 401 | 403 | 404 | 409 | 500;
+  readonly sqlState: string | null;
+  readonly constraintName: string | null;
+  readonly tableName: string | null;
+  readonly columnName: string | null;
 
   constructor(
     statusCode: 400 | 401 | 403 | 404 | 409 | 500,
-    message: string
+    message: string,
+    metadata?: SpacesHttpErrorMetadata
   ) {
-    super(message);
+    super(
+      message,
+      metadata?.cause !== undefined ? { cause: metadata.cause } : undefined
+    );
     this.name = 'SpacesHttpError';
     this.statusCode = statusCode;
+    this.sqlState = metadata?.sqlState ?? null;
+    this.constraintName = metadata?.constraintName ?? null;
+    this.tableName = metadata?.tableName ?? null;
+    this.columnName = metadata?.columnName ?? null;
   }
 }
 

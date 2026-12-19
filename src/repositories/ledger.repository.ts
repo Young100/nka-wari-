@@ -128,8 +128,54 @@ export class DemoLedgerRepository implements LedgerRepository {
       );
     }
 
-    const grp = createTechnicalId('trf');
-    const nowIso = new Date().toISOString();
+    const rawGroup =
+      typeof input.transferGroupId === 'string' ? input.transferGroupId.trim().toLowerCase() : '';
+    const grp = rawGroup
+      ? rawGroup.startsWith('trf-')
+        ? rawGroup
+        : `trf-${rawGroup}`
+      : createTechnicalId('trf');
+    const nowIso =
+      typeof input.occurredAt === 'string' && input.occurredAt.trim()
+        ? new Date(input.occurredAt).toISOString()
+        : new Date().toISOString();
+
+    const existingPair = this.store.transactions.filter(
+      (t) => t.entryKind === 'TRANSFER' && t.transferGroupId === grp
+    );
+    if (existingPair.length > 0) {
+      const existingDebit = existingPair.find((t) => t.direction === 'DEBIT');
+      const existingCredit = existingPair.find((t) => t.direction === 'CREDIT');
+      const expectedDebitLabel = `${input.label} (Sortie vers ${tgt.name})`;
+      const sameOperation =
+        existingPair.length === 2 &&
+        existingDebit &&
+        existingCredit &&
+        existingDebit.accountId === src.id &&
+        existingCredit.accountId === tgt.id &&
+        existingDebit.amount === input.amount &&
+        existingCredit.amount === input.amount &&
+        existingDebit.occurredAt === nowIso &&
+        existingDebit.label === expectedDebitLabel;
+
+      if (!sameOperation) {
+        throw new AppError(
+          'Conflit d’idempotence : cette clé de transfert est déjà utilisée pour une autre opération.',
+          { code: 'CONFLICT', status: 409, retryable: false }
+        );
+      }
+
+      const originMatch = /Transfert lié \((TRF-\d{4}-\d{6})\)/.exec(
+        existingDebit.origin ?? ''
+      );
+      return {
+        transferGroupId: grp,
+        entriesCount: 2,
+        transferReference: originMatch?.[1] ?? null,
+        debitReferenceCode: existingDebit.referenceCode ?? null,
+        creditReferenceCode: existingCredit.referenceCode ?? null,
+      };
+    }
 
     const srcScope = resolveTransactionCounterScope(
       { spaceType: src.spaceType, businessSpaceId: src.businessSpaceId ?? null },
@@ -347,9 +393,46 @@ export class AuthenticatedLedgerRepository implements LedgerRepository {
   async createTransfer(
     input: CreateTransferInput
   ): Promise<RawApiTransferResultDto> {
+    const uuidRegex =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const rawGroupId =
+      typeof input.transferGroupId === 'string'
+        ? input.transferGroupId.trim().toLowerCase()
+        : '';
+    if (
+      !rawGroupId ||
+      !uuidRegex.test(rawGroupId) ||
+      rawGroupId === '00000000-0000-0000-0000-000000000000'
+    ) {
+      throw new AppError(
+        'La clé d’idempotence transferGroupId doit être un UUID valide.',
+        { code: 'VALIDATION', retryable: false }
+      );
+    }
+
+    const rawOccurredAt =
+      typeof input.occurredAt === 'string' ? input.occurredAt.trim() : '';
+    const parsedTime = rawOccurredAt ? Date.parse(rawOccurredAt) : Number.NaN;
+    if (
+      !rawOccurredAt ||
+      !rawOccurredAt.includes('T') ||
+      Number.isNaN(parsedTime) ||
+      !Number.isFinite(parsedTime)
+    ) {
+      throw new AppError(
+        'La date d’opération occurredAt est obligatoire et doit être au format ISO valide.',
+        { code: 'VALIDATION', retryable: false }
+      );
+    }
+    const normalizedOccurredAt = new Date(parsedTime).toISOString();
+
     const raw = await this.api.post<RawApiTransferResultDto>(
       '/api/ledger/transfers',
-      input,
+      {
+        ...input,
+        transferGroupId: rawGroupId,
+        occurredAt: normalizedOccurredAt,
+      },
       'Erreur lors de l’enregistrement du transfert.'
     );
     const transferGroupId =

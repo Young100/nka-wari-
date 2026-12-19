@@ -21,12 +21,26 @@ import {
 import { formatMoney } from '../utils/format.ts';
 import { useAsyncAction } from '../hooks/useAsyncAction.ts';
 import { useModalDialogBehavior } from '../hooks/useModalDialogBehavior.ts';
+import type {
+  TransferIntentPersistenceContext,
+  TransferIntentUiState,
+} from '../hooks/useWorkspaceController.ts';
+import {
+  buildCanonicalTransferAttemptFingerprint,
+  buildTransferIntentSpaceContext,
+  classifyTransferFailure,
+  createBrowserTransferIntentStorage,
+  type PersistedTransferIntent,
+} from '../utils/transfer-intent-storage.ts';
 
 interface TransferWizardModalProps {
   open: boolean;
   onClose: () => void;
   accounts: FinancialAccount[];
   onCreateTransfer: (payload: CreateTransferDto) => Promise<TransferExecutionResult>;
+  transferIntentState?: TransferIntentUiState;
+  onReconcileTransferIntent?: () => void;
+  persistenceContext?: TransferIntentPersistenceContext;
 }
 
 interface TransferReceiptData {
@@ -50,7 +64,34 @@ interface TransferReceiptData {
   label: string;
 }
 
+interface TransferAttemptContext {
+  transferGroupId: string;
+  occurredAt: string;
+  fingerprint: string;
+}
+
 const DEFAULT_TRANSFER_LABEL = 'Transfert interne de trésorerie';
+
+function generateTransferGroupUuid(): string {
+  const cryptoApi = globalThis.crypto;
+  if (cryptoApi && typeof cryptoApi.randomUUID === 'function') {
+    const uuid = cryptoApi.randomUUID();
+    if (typeof uuid === 'string' && uuid.length > 0) {
+      return uuid.toLowerCase();
+    }
+  }
+  if (cryptoApi && typeof cryptoApi.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16);
+    cryptoApi.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  throw new Error(
+    'Impossible de générer une clé d’idempotence sécurisée (crypto.randomUUID indisponible).'
+  );
+}
 
 function pickInitialAccountPair(accounts: FinancialAccount[]): {
   first: string;
@@ -71,6 +112,9 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
   onClose,
   accounts,
   onCreateTransfer,
+  transferIntentState,
+  onReconcileTransferIntent,
+  persistenceContext,
 }) => {
   const activeAccounts = useMemo(
     () => accounts.filter((a) => a.status !== 'ARCHIVÉ'),
@@ -99,19 +143,165 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
   });
 
   const [receiptData, setReceiptData] = useState<TransferReceiptData | null>(null);
+  const attemptRef = useRef<TransferAttemptContext | null>(null);
   const prevOpenRef = useRef(false);
   const activeAccountsRef = useRef(activeAccounts);
   activeAccountsRef.current = activeAccounts;
+  const userEditedDraftRef = useRef(false);
+
+  const isControlledPersistence = transferIntentState !== undefined;
+  const standaloneStorage = useMemo(
+    () => persistenceContext?.storage ?? createBrowserTransferIntentStorage(),
+    [persistenceContext?.storage]
+  );
+  const standaloneScope = useMemo(
+    () => ({
+      mode: persistenceContext?.mode ?? ('DEMO' as const),
+      ownerUid: persistenceContext?.ownerUid ?? 'standalone',
+      spaceKind: persistenceContext?.spaceKind ?? ('PERSONAL' as const),
+      activeBusinessId: persistenceContext?.activeBusinessId ?? null,
+      personalSpaceId: persistenceContext?.personalSpaceId ?? null,
+      nowMs: persistenceContext?.nowMs,
+    }),
+    [
+      persistenceContext?.activeBusinessId,
+      persistenceContext?.mode,
+      persistenceContext?.nowMs,
+      persistenceContext?.ownerUid,
+      persistenceContext?.personalSpaceId,
+      persistenceContext?.spaceKind,
+    ]
+  );
+
+  const loadStandaloneState = useMemo(
+    () => (currentAccounts: FinancialAccount[]): TransferIntentUiState => {
+      const loaded = standaloneStorage.loadActive({
+        mode: standaloneScope.mode,
+        ownerUid: standaloneScope.ownerUid,
+        spaceKind: standaloneScope.spaceKind,
+        activeBusinessId: standaloneScope.activeBusinessId,
+        accounts: currentAccounts,
+        nowMs: standaloneScope.nowMs,
+      });
+      if (loaded.status === 'UNAVAILABLE') {
+        return {
+          status: 'UNAVAILABLE',
+          intent: null,
+          message: loaded.message,
+          storageAvailable: false,
+        };
+      }
+      if (loaded.status === 'CORRUPTED') {
+        return {
+          status: 'CORRUPTED',
+          intent: null,
+          message: loaded.message,
+          storageAvailable: true,
+        };
+      }
+      if (loaded.status === 'EXPIRED') {
+        return {
+          status: 'EXPIRED',
+          intent: loaded.intent,
+          message: loaded.message,
+          storageAvailable: true,
+        };
+      }
+      if (loaded.status === 'CONFLICT') {
+        return {
+          status: 'CONFLICT',
+          intent: loaded.intent,
+          message: loaded.message,
+          storageAvailable: true,
+        };
+      }
+      if (loaded.status === 'RESTORED') {
+        return {
+          status: 'RESTORED',
+          intent: loaded.intent,
+          message: loaded.message,
+          storageAvailable: true,
+        };
+      }
+      return {
+        status: 'NONE',
+        intent: null,
+        message: null,
+        storageAvailable: true,
+      };
+    },
+    [standaloneScope, standaloneStorage]
+  );
+
+  const [standaloneIntentState, setStandaloneIntentState] =
+    useState<TransferIntentUiState>(() => ({
+      status: 'NONE',
+      intent: null,
+      message: null,
+      storageAvailable: true,
+    }));
+
+  const effectiveIntentState = isControlledPersistence
+    ? transferIntentState!
+    : standaloneIntentState;
+
+  const applyRestoredIntentToWizard = useMemo(
+    () => (intent: PersistedTransferIntent) => {
+      attemptRef.current = {
+        transferGroupId: intent.transferGroupId,
+        occurredAt: intent.occurredAt,
+        fingerprint: intent.fingerprint,
+      };
+      userEditedDraftRef.current = false;
+      setSourceId(intent.payload.sourceAccountId);
+      setTargetId(intent.payload.targetAccountId);
+      setAmountStr(String(intent.payload.amount));
+      setLabel(intent.payload.label);
+      setExchangeRateStr(
+        intent.payload.exchangeRate && intent.payload.exchangeRate !== 1
+          ? String(intent.payload.exchangeRate)
+          : ''
+      );
+      setFeesStr(
+        intent.payload.fees !== undefined ? String(intent.payload.fees) : '0'
+      );
+      setReceiptData(null);
+      setFieldErrors({});
+      clearError();
+      setStep(3);
+    },
+    [clearError]
+  );
 
   useEffect(() => {
     const wasOpen = prevOpenRef.current;
     prevOpenRef.current = open;
 
     if (!wasOpen && open) {
-      setStep(1);
+      userEditedDraftRef.current = false;
       clearError();
       setFieldErrors({});
       setReceiptData(null);
+
+      const currentIntentState = isControlledPersistence
+        ? transferIntentState!
+        : loadStandaloneState(activeAccountsRef.current);
+
+      if (!isControlledPersistence) {
+        setStandaloneIntentState(currentIntentState);
+      }
+
+      if (
+        (currentIntentState.status === 'RESTORED' ||
+          currentIntentState.status === 'CONFLICT') &&
+        currentIntentState.intent
+      ) {
+        applyRestoredIntentToWizard(currentIntentState.intent);
+        return;
+      }
+
+      attemptRef.current = null;
+      setStep(1);
       const { first, second } = pickInitialAccountPair(activeAccountsRef.current);
       setSourceId(first);
       setTargetId(second);
@@ -123,6 +313,9 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
     }
 
     if (wasOpen && !open) {
+      // Fermeture de la modale : on réinitialise l'état visuel local sans jamais supprimer une intention non résolue dans sessionStorage.
+      userEditedDraftRef.current = false;
+      attemptRef.current = null;
       setStep(1);
       clearError();
       setFieldErrors({});
@@ -134,7 +327,36 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
       setFeesStr('0');
       setLabel(DEFAULT_TRANSFER_LABEL);
     }
-  }, [open, clearError]);
+  }, [
+    open,
+    clearError,
+    isControlledPersistence,
+    transferIntentState,
+    loadStandaloneState,
+    applyRestoredIntentToWizard,
+  ]);
+
+  // Si les comptes ou l'état de restauration arrivent juste après l'ouverture de la modale, restaurer l'intention si l'utilisateur n'a pas saisi d'autre opération.
+  useEffect(() => {
+    if (!open || step === 4 || receiptData !== null || userEditedDraftRef.current) {
+      return;
+    }
+    if (
+      (effectiveIntentState.status === 'RESTORED' ||
+        effectiveIntentState.status === 'CONFLICT') &&
+      effectiveIntentState.intent &&
+      attemptRef.current?.transferGroupId !==
+        effectiveIntentState.intent.transferGroupId
+    ) {
+      applyRestoredIntentToWizard(effectiveIntentState.intent);
+    }
+  }, [
+    open,
+    step,
+    receiptData,
+    effectiveIntentState,
+    applyRestoredIntentToWizard,
+  ]);
 
   useEffect(() => {
     if (!open || step === 4 || receiptData !== null) return;
@@ -168,6 +390,63 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
     clearError();
     setFieldErrors({});
     onClose();
+  };
+
+  const handleManualReconcile = () => {
+    if (submitting) return;
+    if (isControlledPersistence) {
+      onReconcileTransferIntent?.();
+    } else {
+      if (effectiveIntentState.status === 'CORRUPTED') {
+        standaloneStorage.clearCorruptedKey(
+          standaloneScope.mode,
+          standaloneScope.ownerUid
+        );
+      } else if (effectiveIntentState.intent) {
+        standaloneStorage.removeIntent({
+          mode: standaloneScope.mode,
+          ownerUid: standaloneScope.ownerUid,
+          transferGroupId: effectiveIntentState.intent.transferGroupId,
+        });
+      }
+      setStandaloneIntentState(loadStandaloneState(activeAccounts));
+    }
+    userEditedDraftRef.current = false;
+    attemptRef.current = null;
+    clearError();
+    setFieldErrors({});
+    const { first, second } = pickInitialAccountPair(activeAccounts);
+    setSourceId(first);
+    setTargetId(second);
+    setAmountStr('');
+    setExchangeRateStr('');
+    setFeesStr('0');
+    setLabel(DEFAULT_TRANSFER_LABEL);
+    setStep(1);
+  };
+
+  const markDraftExplicitlyEdited = () => {
+    userEditedDraftRef.current = true;
+    const prevAttemptId = attemptRef.current?.transferGroupId;
+    attemptRef.current = null;
+    // Si l'utilisateur édite explicitement les paramètres métier à l'étape 1/2 pour préparer une autre opération,
+    // on ne réutilise jamais l'ancienne clé d'idempotence.
+    if (
+      prevAttemptId &&
+      effectiveIntentState.status === 'RESTORED' &&
+      effectiveIntentState.intent?.transferGroupId === prevAttemptId
+    ) {
+      if (isControlledPersistence) {
+        onReconcileTransferIntent?.();
+      } else {
+        standaloneStorage.removeIntent({
+          mode: standaloneScope.mode,
+          ownerUid: standaloneScope.ownerUid,
+          transferGroupId: prevAttemptId,
+        });
+        setStandaloneIntentState(loadStandaloneState(activeAccounts));
+      }
+    }
   };
 
   const { containerRef, titleId } = useModalDialogBehavior({
@@ -204,7 +483,16 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
     });
   };
 
+  const isHardBlockedByPersistence =
+    effectiveIntentState.status === 'CONFLICT' ||
+    effectiveIntentState.status === 'EXPIRED' ||
+    effectiveIntentState.status === 'CORRUPTED' ||
+    effectiveIntentState.status === 'UNAVAILABLE' ||
+    !effectiveIntentState.storageAvailable;
+
   const handleSwap = () => {
+    if (isHardBlockedByPersistence) return;
+    markDraftExplicitlyEdited();
     setError(null);
     setFieldErrors({});
     setSourceId(targetId);
@@ -285,9 +573,16 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
 
   const handleConfirmTransfer = async () => {
     if (!sourceAcc || !targetAcc || submitting) return;
+    if (isHardBlockedByPersistence) {
+      setError(
+        effectiveIntentState.message ||
+          'Cette opération est bloquée en attente de réconciliation.'
+      );
+      return;
+    }
     setFieldErrors({});
 
-    const validation = validateTransferWithAccounts(
+    const preValidation = validateTransferWithAccounts(
       {
         sourceAccountId: sourceAcc.id,
         targetAccountId: targetAcc.id,
@@ -297,15 +592,110 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
         fees: isInterSpaceMultiCurrency ? feesStr : 0,
       },
       activeAccounts,
-      { checkClientBalance: true }
+      { checkClientBalance: false }
     );
-    if (!validation.ok) {
-      setFieldErrors(validation.fieldErrors);
-      setError(validation.message);
+    if (!preValidation.ok) {
+      setFieldErrors(preValidation.fieldErrors);
+      setError(preValidation.message);
       return;
     }
 
-    const result = await run(async () => onCreateTransfer(validation.data));
+    const existingAttempt = attemptRef.current;
+    const tentativeOccurredAt =
+      existingAttempt?.occurredAt ?? new Date().toISOString();
+    const tentativeGroupId =
+      existingAttempt?.transferGroupId ?? generateTransferGroupUuid();
+
+    const candidateDto: CreateTransferDto = {
+      ...preValidation.data,
+      transferGroupId: tentativeGroupId,
+      occurredAt: tentativeOccurredAt,
+    };
+    const fingerprint = buildCanonicalTransferAttemptFingerprint(
+      candidateDto,
+      candidateDto
+    );
+    const isRetrySameOperation =
+      existingAttempt !== null && existingAttempt.fingerprint === fingerprint;
+
+    // Sur première tentative d'une nouvelle intention, on conserve la pré-validation client de solde.
+    // Sur rejeu d'une même tentative (ex. réponse perdue), on laisse le serveur trancher idempotemment.
+    if (!isRetrySameOperation) {
+      const firstAttemptValidation = validateTransferWithAccounts(
+        {
+          sourceAccountId: sourceAcc.id,
+          targetAccountId: targetAcc.id,
+          amount: amountStr,
+          label,
+          exchangeRate: isInterSpaceMultiCurrency ? exchangeRateStr : undefined,
+          fees: isInterSpaceMultiCurrency ? feesStr : 0,
+        },
+        activeAccounts,
+        { checkClientBalance: true }
+      );
+      if (!firstAttemptValidation.ok) {
+        setFieldErrors(firstAttemptValidation.fieldErrors);
+        setError(firstAttemptValidation.message);
+        return;
+      }
+    }
+
+    const activeAttempt: TransferAttemptContext = isRetrySameOperation
+      ? existingAttempt
+      : {
+          transferGroupId:
+            existingAttempt !== null ? generateTransferGroupUuid() : tentativeGroupId,
+          occurredAt:
+            existingAttempt !== null ? new Date().toISOString() : tentativeOccurredAt,
+          fingerprint: '',
+        };
+
+    const transferPayload: CreateTransferDto = {
+      ...preValidation.data,
+      transferGroupId: activeAttempt.transferGroupId,
+      occurredAt: activeAttempt.occurredAt,
+    };
+    const finalFingerprint = buildCanonicalTransferAttemptFingerprint(
+      transferPayload,
+      transferPayload
+    );
+    activeAttempt.fingerprint = finalFingerprint;
+    attemptRef.current = activeAttempt;
+    userEditedDraftRef.current = false;
+
+    if (!isControlledPersistence) {
+      const saveRes = standaloneStorage.saveInitiated({
+        mode: standaloneScope.mode,
+        ownerUid: standaloneScope.ownerUid,
+        spaceContext: buildTransferIntentSpaceContext({
+          mode: standaloneScope.mode,
+          spaceKind: standaloneScope.spaceKind,
+          activeBusinessId: standaloneScope.activeBusinessId,
+          personalSpaceId: standaloneScope.personalSpaceId,
+          accounts: activeAccounts,
+          sourceAccountId: transferPayload.sourceAccountId,
+          targetAccountId: transferPayload.targetAccountId,
+        }),
+        payload: transferPayload,
+        fingerprint: finalFingerprint,
+        nowMs: standaloneScope.nowMs,
+      });
+      if (!saveRes.ok) {
+        setStandaloneIntentState(loadStandaloneState(activeAccounts));
+        setError(saveRes.message);
+        return;
+      }
+    }
+
+    let caughtError: unknown = null;
+    const result = await run(async () => {
+      try {
+        return await onCreateTransfer(transferPayload);
+      } catch (err) {
+        caughtError = err;
+        throw err;
+      }
+    });
 
     if (result.ok) {
       const transferResult = result.data;
@@ -314,15 +704,37 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
           ? transferResult.transferGroupId.trim()
           : '';
       if (!realReference) {
+        if (!isControlledPersistence) {
+          standaloneStorage.markUncertain({
+            mode: standaloneScope.mode,
+            ownerUid: standaloneScope.ownerUid,
+            transferGroupId: activeAttempt.transferGroupId,
+            errorMessage:
+              'Le transfert a été enregistré mais aucune référence de groupe valide n’a été retournée.',
+            nowMs: standaloneScope.nowMs,
+          });
+          setStandaloneIntentState(loadStandaloneState(activeAccounts));
+        }
         setError(
           'Le transfert a été enregistré mais aucune référence de groupe valide n’a été retournée.'
         );
         return;
       }
 
-      const srcAmount = validation.data.sourceAmount ?? validation.data.amount;
-      const tgtAmount = validation.data.targetAmount ?? validation.data.amount;
-      const feesVal = validation.data.fees ?? 0;
+      // Clôture propre de la tentative confirmée : suppression sessionStorage et libération de la référence locale.
+      if (!isControlledPersistence) {
+        standaloneStorage.removeIntent({
+          mode: standaloneScope.mode,
+          ownerUid: standaloneScope.ownerUid,
+          transferGroupId: activeAttempt.transferGroupId,
+        });
+        setStandaloneIntentState(loadStandaloneState(activeAccounts));
+      }
+      attemptRef.current = null;
+
+      const srcAmount = transferPayload.sourceAmount ?? transferPayload.amount;
+      const tgtAmount = transferPayload.targetAmount ?? transferPayload.amount;
+      const feesVal = transferPayload.fees ?? 0;
 
       const hasSyncedSource =
         typeof transferResult.sourceBalanceAfter === 'number' &&
@@ -358,22 +770,49 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
           year: 'numeric',
           hour: '2-digit',
           minute: '2-digit',
-        }).format(new Date()),
+        }).format(new Date(activeAttempt.occurredAt)),
         sourceName: sourceAcc.name,
         targetName: targetAcc.name,
         sourceAmount: srcAmount,
         targetAmount: tgtAmount,
-        sourceCurrency: validation.data.sourceCurrency ?? sourceAcc.currency,
-        targetCurrency: validation.data.targetCurrency ?? targetAcc.currency,
-        exchangeRate: validation.data.exchangeRate ?? 1,
+        sourceCurrency: transferPayload.sourceCurrency ?? sourceAcc.currency,
+        targetCurrency: transferPayload.targetCurrency ?? targetAcc.currency,
+        exchangeRate: transferPayload.exchangeRate ?? 1,
         fees: feesVal,
-        isInterSpace: validation.data.transferScope === 'INTER_SPACE',
+        isInterSpace: transferPayload.transferScope === 'INTER_SPACE',
         sourceAfter: balancesSynced ? transferResult.sourceBalanceAfter! : null,
         targetAfter: balancesSynced ? transferResult.targetBalanceAfter! : null,
         balancesSynced,
-        label: validation.data.label,
+        label: transferPayload.label,
       });
       setStep(4);
+    } else if (!isControlledPersistence) {
+      const failure = classifyTransferFailure(caughtError);
+      if (failure.disposition === 'CONFLICT') {
+        standaloneStorage.markConflict({
+          mode: standaloneScope.mode,
+          ownerUid: standaloneScope.ownerUid,
+          transferGroupId: activeAttempt.transferGroupId,
+          errorMessage: failure.message,
+          nowMs: standaloneScope.nowMs,
+        });
+      } else if (failure.disposition === 'DEFINITIVE_REJECTION') {
+        standaloneStorage.removeIntent({
+          mode: standaloneScope.mode,
+          ownerUid: standaloneScope.ownerUid,
+          transferGroupId: activeAttempt.transferGroupId,
+        });
+        attemptRef.current = null;
+      } else {
+        standaloneStorage.markUncertain({
+          mode: standaloneScope.mode,
+          ownerUid: standaloneScope.ownerUid,
+          transferGroupId: activeAttempt.transferGroupId,
+          errorMessage: failure.message,
+          nowMs: standaloneScope.nowMs,
+        });
+      }
+      setStandaloneIntentState(loadStandaloneState(activeAccounts));
     }
   };
 
@@ -508,6 +947,71 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
         </div>
 
         <div className="p-6 space-y-4">
+          {effectiveIntentState.status === 'RESTORED' &&
+            effectiveIntentState.intent &&
+            step !== 4 && (
+              <div
+                data-testid="transfer-intent-recovery-banner"
+                className="rounded-lg border border-[#B7791F]/35 bg-[#B7791F]/10 px-3.5 py-2.5 text-xs text-[#975A16] dark:text-[#E8B75D] space-y-1.5"
+              >
+                <p className="font-semibold">
+                  Reprise sécurisée d’une tentative précédente
+                </p>
+                <p>
+                  Une tentative précédente n’a pas encore reçu de confirmation serveur. La clé d’idempotence{' '}
+                  <span className="font-mono-code font-semibold">
+                    {effectiveIntentState.intent.transferGroupId}
+                  </span>{' '}
+                  est restaurée pour éviter tout doublon.
+                </p>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleManualReconcile}
+                  className="underline font-semibold hover:opacity-80 disabled:opacity-40"
+                >
+                  Abandonner la reprise (après vérification)
+                </button>
+              </div>
+            )}
+
+          {isHardBlockedByPersistence && step !== 4 && (
+            <div
+              role="alert"
+              data-testid="transfer-intent-blocking-banner"
+              className="rounded-lg border border-[#B9314F]/35 bg-[#B9314F]/10 px-3.5 py-3 text-xs text-[#B9314F] dark:text-[#F07891] space-y-2"
+            >
+              <p className="font-semibold">
+                {effectiveIntentState.status === 'CONFLICT'
+                  ? 'Conflit d’idempotence bloquant détecté'
+                  : effectiveIntentState.status === 'EXPIRED'
+                  ? 'Tentative de transfert expirée (> 7 jours)'
+                  : effectiveIntentState.status === 'CORRUPTED'
+                  ? 'Anomalie de persistance détectée dans sessionStorage'
+                  : 'Persistance temporaire indisponible (sessionStorage bloqué)'}
+              </p>
+              <p>{effectiveIntentState.message}</p>
+              {effectiveIntentState.intent && (
+                <p className="font-mono-code text-[11px]">
+                  Clé : {effectiveIntentState.intent.transferGroupId} · Date :{' '}
+                  {effectiveIntentState.intent.occurredAt}
+                </p>
+              )}
+              {(effectiveIntentState.status === 'CONFLICT' ||
+                effectiveIntentState.status === 'EXPIRED' ||
+                effectiveIntentState.status === 'CORRUPTED') && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleManualReconcile}
+                  className="rounded-md border border-current/35 bg-white/80 dark:bg-[#172A3A] px-2.5 py-1 text-[11px] font-semibold hover:opacity-90"
+                >
+                  J’ai vérifié mon historique — réinitialiser la reprise
+                </button>
+              )}
+            </div>
+          )}
+
           {error && (
             <div
               role="alert"
@@ -617,6 +1121,7 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
                     <select
                       value={sourceId}
                       onChange={(e) => {
+                        markDraftExplicitlyEdited();
                         setSourceId(e.target.value);
                         clearFieldError('sourceAccountId');
                       }}
@@ -651,6 +1156,7 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
                     <select
                       value={targetId}
                       onChange={(e) => {
+                        markDraftExplicitlyEdited();
                         setTargetId(e.target.value);
                         clearFieldError('targetAccountId');
                       }}
@@ -677,8 +1183,9 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
                     </button>
                     <button
                       type="button"
+                      disabled={isHardBlockedByPersistence}
                       onClick={handleNextFromStep1}
-                      className="px-5 py-2 rounded-lg bg-[#172A3A] dark:bg-[#208AAE] text-xs font-semibold text-white"
+                      className="px-5 py-2 rounded-lg bg-[#172A3A] dark:bg-[#208AAE] text-xs font-semibold text-white disabled:opacity-50"
                     >
                       Continuer
                     </button>
@@ -703,6 +1210,7 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
                         autoFocus
                         value={amountStr}
                         onChange={(e) => {
+                          markDraftExplicitlyEdited();
                           setAmountStr(e.target.value);
                           clearFieldError('amount');
                         }}
@@ -728,6 +1236,7 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
                           step="any"
                           value={exchangeRateStr}
                           onChange={(e) => {
+                            markDraftExplicitlyEdited();
                             setExchangeRateStr(e.target.value);
                             clearFieldError('exchangeRate');
                           }}
@@ -748,6 +1257,7 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
                           step="0.01"
                           value={feesStr}
                           onChange={(e) => {
+                            markDraftExplicitlyEdited();
                             setFeesStr(e.target.value);
                             clearFieldError('fees');
                           }}
@@ -773,6 +1283,7 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
                     <input
                       value={label}
                       onChange={(e) => {
+                        markDraftExplicitlyEdited();
                         setLabel(e.target.value);
                         clearFieldError('label');
                       }}
@@ -796,8 +1307,9 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
                     </button>
                     <button
                       type="button"
+                      disabled={isHardBlockedByPersistence}
                       onClick={handleNextFromStep2}
-                      className="px-5 py-2 rounded-lg bg-[#172A3A] dark:bg-[#208AAE] text-xs font-semibold text-white"
+                      className="px-5 py-2 rounded-lg bg-[#172A3A] dark:bg-[#208AAE] text-xs font-semibold text-white disabled:opacity-50"
                     >
                       Vérifier le transfert
                     </button>
@@ -868,7 +1380,7 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
                   <div className="flex justify-end gap-2 pt-2">
                     <button
                       type="button"
-                      disabled={submitting}
+                      disabled={submitting || isHardBlockedByPersistence}
                       onClick={() => {
                         clearError();
                         setFieldErrors({});
@@ -880,7 +1392,7 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
                     </button>
                     <button
                       type="button"
-                      disabled={submitting}
+                      disabled={submitting || isHardBlockedByPersistence}
                       onClick={handleConfirmTransfer}
                       className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#176C89] dark:bg-[#208AAE] text-xs font-semibold text-white disabled:opacity-50"
                     >

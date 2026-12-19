@@ -12,7 +12,10 @@ import {
 } from '../../repositories/ledger.repository.ts';
 import { createDemoWorkspaceStore } from '../../services/data-source.service.ts';
 import type { ApiService } from '../../services/api.service.ts';
-import { executeTransferWithSync } from '../../hooks/useWorkspaceController.ts';
+import {
+  createTransferAttemptRegistry,
+  executeTransferWithSync,
+} from '../../hooks/useWorkspaceController.ts';
 import { TransferWizardModal } from '../TransferWizardModal.tsx';
 
 function makeAccounts(
@@ -73,12 +76,17 @@ describe('Lot A1.1 — Tests unitaires contrat transfert & repositories', () => 
     const src = sameCurrencyAccounts[0];
     const tgt = sameCurrencyAccounts[1];
 
+    const demoGroupId = '550e8400-e29b-41d4-a716-446655440001';
+    const demoOccurredAt = '2026-12-09T10:00:00.000Z';
+
     const result = await executeTransferWithSync({
       payload: {
         sourceAccountId: src.id,
         targetAccountId: tgt.id,
         amount: 5000,
         label: 'Test transfert démo',
+        transferGroupId: demoGroupId,
+        occurredAt: demoOccurredAt,
       },
       accounts: store.accounts,
       mode: 'DEMO',
@@ -89,25 +97,26 @@ describe('Lot A1.1 — Tests unitaires contrat transfert & repositories', () => 
       }),
     });
 
-    assert.match(
-      result.transferGroupId,
-      /^trf-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-    );
+    assert.equal(result.transferGroupId, `trf-${demoGroupId}`);
     assert.equal(result.entriesCount, 2);
     assert.equal(result.balancesSynced, true);
     assert.equal(result.sourceBalanceAfter, src.computedBalance - 5000);
     assert.equal(result.targetBalanceAfter, tgt.computedBalance + 5000);
   });
 
-  it('T4-unit (Auth): AuthenticatedLedgerRepository + executeTransferWithSync propagent le UUID serveur et gèrent un échec de post-sync sans throw', async () => {
+  it('T4-unit (Auth): AuthenticatedLedgerRepository + executeTransferWithSync propagent la clé UUID + occurredAt et gèrent un échec de post-sync sans throw', async () => {
     const serverUuid = '8b1e3f2a-4c5d-4e6f-9a0b-1234567890ab';
+    const sentBodies: unknown[] = [];
     const fakeApi = {
-      post: async <T,>(_path: string, _body: unknown) =>
-        ({ transferGroupId: serverUuid, entriesCount: 2 }) as T,
+      post: async <T,>(_path: string, body: unknown) => {
+        sentBodies.push(body);
+        return { transferGroupId: serverUuid, entriesCount: 2 } as T;
+      },
     } as unknown as ApiService;
 
     const repo = new AuthenticatedLedgerRepository(fakeApi);
     const initialAccounts = makeAccounts(100000, 20000);
+    const fixedOccurredAt = '2026-12-09T11:30:00.000Z';
 
     const syncedResult = await executeTransferWithSync({
       payload: {
@@ -115,6 +124,8 @@ describe('Lot A1.1 — Tests unitaires contrat transfert & repositories', () => 
         targetAccountId: 'acc-tgt',
         amount: 15000,
         label: 'Transfert API authentifié',
+        transferGroupId: serverUuid,
+        occurredAt: fixedOccurredAt,
       },
       accounts: initialAccounts,
       mode: 'AUTHENTICATED',
@@ -130,6 +141,8 @@ describe('Lot A1.1 — Tests unitaires contrat transfert & repositories', () => 
     assert.equal(syncedResult.balancesSynced, true);
     assert.equal(syncedResult.sourceBalanceAfter, 85000);
     assert.equal(syncedResult.targetBalanceAfter, 35000);
+    assert.equal((sentBodies[0] as { transferGroupId?: string }).transferGroupId, serverUuid);
+    assert.equal((sentBodies[0] as { occurredAt?: string }).occurredAt, fixedOccurredAt);
 
     const unsyncedResult = await executeTransferWithSync({
       payload: {
@@ -137,6 +150,8 @@ describe('Lot A1.1 — Tests unitaires contrat transfert & repositories', () => 
         targetAccountId: 'acc-tgt',
         amount: 15000,
         label: 'Transfert avec erreur post-sync',
+        transferGroupId: serverUuid,
+        occurredAt: fixedOccurredAt,
       },
       accounts: initialAccounts,
       mode: 'AUTHENTICATED',
@@ -152,7 +167,7 @@ describe('Lot A1.1 — Tests unitaires contrat transfert & repositories', () => 
     assert.equal(unsyncedResult.targetBalanceAfter, null);
   });
 
-  it('T4-unit (Validation DTO serveur): rejette une réponse API sans transferGroupId valide', async () => {
+  it('T4-unit (Validation DTO client & serveur): rejette une clé transferGroupId / occurredAt absente ou invalide et une réponse API sans transferGroupId valide', async () => {
     const brokenApi = {
       post: async <T,>() => ({ transferGroupId: '   ', entriesCount: 2 }) as T,
     } as unknown as ApiService;
@@ -164,7 +179,35 @@ describe('Lot A1.1 — Tests unitaires contrat transfert & repositories', () => 
           sourceAccountId: 'acc-src',
           targetAccountId: 'acc-tgt',
           amount: 1000,
-          label: 'Test',
+          label: 'Test sans clé',
+          transferGroupId: '',
+          occurredAt: '2026-12-09T10:00:00.000Z',
+        }),
+      /transferGroupId/i
+    );
+
+    await assert.rejects(
+      () =>
+        repo.createTransfer({
+          sourceAccountId: 'acc-src',
+          targetAccountId: 'acc-tgt',
+          amount: 1000,
+          label: 'Test date absente',
+          transferGroupId: '550e8400-e29b-41d4-a716-446655440002',
+          occurredAt: 'invalid-date',
+        }),
+      /occurredAt/i
+    );
+
+    await assert.rejects(
+      () =>
+        repo.createTransfer({
+          sourceAccountId: 'acc-src',
+          targetAccountId: 'acc-tgt',
+          amount: 1000,
+          label: 'Test réponse cassée',
+          transferGroupId: '550e8400-e29b-41d4-a716-446655440002',
+          occurredAt: '2026-12-09T10:00:00.000Z',
         }),
       /référence de groupe valide/i
     );
@@ -233,6 +276,7 @@ describe('Lot A1.1 — Tests d’intégration DOM React/JSDOM (TransferWizardMod
       root = null;
     }
     container?.remove();
+    dom.window.sessionStorage.clear();
     URL.createObjectURL = prevCreateObjectURL;
     URL.revokeObjectURL = prevRevokeObjectURL;
   });
@@ -570,5 +614,492 @@ describe('Lot A1.1 — Tests d’intégration DOM React/JSDOM (TransferWizardMod
     assert.ok(successText.includes(retryUuid));
     assert.match(successText, /108[\s\u00a0\u202f]?000/);
     assert.match(successText, /47[\s\u00a0\u202f]?000/);
+  });
+
+  it('T6-idempotence (Lot 2.3-C.1): génère UUID transferGroupId + occurredAt, les préserve après erreur réseau et sur retry même si le solde rafraîchi baisse', async () => {
+    const capturedPayloads: CreateTransferDto[] = [];
+    let rerenderFn!: (next: { accounts?: FinancialAccount[] }) => Promise<void>;
+
+    const rerender = await mountWizard({
+      open: true,
+      accounts: makeAccounts(120000, 35000),
+      onCreateTransfer: async (payload) => {
+        capturedPayloads.push(payload);
+        if (capturedPayloads.length === 1) {
+          throw new Error('Réponse réseau perdue (timeout)');
+        }
+        return {
+          transferGroupId: payload.transferGroupId,
+          entriesCount: 2,
+          transferReference: 'TRF-2026-000001',
+          debitReferenceCode: 'NW-2026-000003',
+          creditReferenceCode: 'NW-2026-000004',
+          balancesSynced: true,
+          sourceBalanceAfter: 20000,
+          targetBalanceAfter: 135000,
+        };
+      },
+    });
+    rerenderFn = rerender;
+
+    await advanceToStep3AndConfirm('100000', 'Transfert idempotent');
+    assert.equal(capturedPayloads.length, 1);
+
+    const firstPayload = capturedPayloads[0];
+    assert.match(
+      firstPayload.transferGroupId,
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+    );
+    assert.ok(!Number.isNaN(Date.parse(firstPayload.occurredAt)));
+    assert.match(firstPayload.occurredAt, /^\d{4}-\d{2}-\d{2}T/);
+
+    // Simule une synchro en arrière-plan qui abaisse le solde source sous le montant après réponse perdue
+    await rerenderFn({ accounts: makeAccounts(20000, 135000) });
+
+    await act(async () => {
+      findButtonByText(container, 'Confirmer le transfert').click();
+    });
+
+    assert.equal(capturedPayloads.length, 2);
+    const secondPayload = capturedPayloads[1];
+    assert.equal(secondPayload.transferGroupId, firstPayload.transferGroupId);
+    assert.equal(secondPayload.occurredAt, firstPayload.occurredAt);
+    assert.match(container.textContent ?? '', /Étape 4\/4/);
+  });
+
+  it('T7-idempotence (Lot 2.3-C.1): génère une nouvelle clé UUID si les paramètres changent ou après un transfert déjà confirmé', async () => {
+    const capturedPayloads: CreateTransferDto[] = [];
+    let failFirst = true;
+
+    const rerender = await mountWizard({
+      open: true,
+      accounts: makeAccounts(120000, 35000),
+      onCreateTransfer: async (payload) => {
+        capturedPayloads.push(payload);
+        if (failFirst) {
+          failFirst = false;
+          throw new Error('Erreur réseau temporaire');
+        }
+        return {
+          transferGroupId: payload.transferGroupId,
+          entriesCount: 2,
+          transferReference: 'TRF-2026-000009',
+          debitReferenceCode: 'NW-2026-000020',
+          creditReferenceCode: 'NW-2026-000021',
+          balancesSynced: true,
+          sourceBalanceAfter: 100000,
+          targetBalanceAfter: 55000,
+        };
+      },
+    });
+
+    // 1. Premier essai -> échoue
+    await advanceToStep3AndConfirm('25000', 'Intention initiale');
+    assert.equal(capturedPayloads.length, 1);
+    const initialKey = capturedPayloads[0].transferGroupId;
+
+    // 2. Retour étape 2 et modification du montant -> doit générer une NOUVELLE clé
+    await act(async () => {
+      findButtonByText(container, 'Modifier').click();
+    });
+    assert.match(container.textContent ?? '', /Étape 2\/4/);
+    const numInput = container.querySelector('input[type="number"]') as HTMLInputElement;
+    await act(async () => {
+      setReactInputValue(numInput, '20000');
+    });
+    await act(async () => {
+      findButtonByText(container, 'Vérifier le transfert').click();
+    });
+    await act(async () => {
+      findButtonByText(container, 'Confirmer le transfert').click();
+    });
+
+    assert.equal(capturedPayloads.length, 2);
+    const modifiedKey = capturedPayloads[1].transferGroupId;
+    assert.notEqual(modifiedKey, initialKey);
+    assert.match(container.textContent ?? '', /Étape 4\/4/);
+
+    // 3. Fermeture et réouverture pour un second transfert avec paramètres identiques -> nouvelle clé obligatoire
+    await rerender({ open: false });
+    await rerender({ open: true, accounts: makeAccounts(100000, 55000) });
+    await advanceToStep3AndConfirm('20000', 'Intention initiale');
+
+    assert.equal(capturedPayloads.length, 3);
+    const secondTransferKey = capturedPayloads[2].transferGroupId;
+    assert.notEqual(secondTransferKey, modifiedKey);
+    assert.notEqual(secondTransferKey, initialKey);
+  });
+
+  it('T6b-idempotence (C.1-FIX-01): chaîne complète TransferWizardModal -> executeTransferWithSync -> AuthenticatedLedgerRepository sur perte réseau puis solde rafraîchi', async () => {
+    const registry = createTransferAttemptRegistry();
+    const serverRequests: CreateTransferDto[] = [];
+    let currentAccounts = makeAccounts(120000, 35000);
+    let failFirstResponse = true;
+
+    const fakeApi = {
+      post: async <T,>(_path: string, body: unknown) => {
+        const dto = body as CreateTransferDto;
+        serverRequests.push(dto);
+        if (failFirstResponse) {
+          failFirstResponse = false;
+          // Simule un transfert bien enregistré côté serveur avant coupure réseau
+          currentAccounts = makeAccounts(20000, 135000);
+          throw new Error('Réponse réseau perdue');
+        }
+        return {
+          transferGroupId: dto.transferGroupId,
+          entriesCount: 2,
+          transferReference: 'TRF-2026-000101',
+          debitReferenceCode: 'NW-2026-000301',
+          creditReferenceCode: 'NW-2026-000302',
+        } as T;
+      },
+    } as unknown as ApiService;
+
+    const repo = new AuthenticatedLedgerRepository(fakeApi);
+
+    const rerender = await mountWizard({
+      open: true,
+      accounts: currentAccounts,
+      onCreateTransfer: (payload) =>
+        executeTransferWithSync({
+          payload,
+          accounts: currentAccounts,
+          mode: 'AUTHENTICATED',
+          initiatedAttempts: registry,
+          createTransfer: (input) => repo.createTransfer(input),
+          syncAfterTransfer: async () => ({
+            ok: true,
+            accounts: currentAccounts,
+          }),
+        }),
+    });
+
+    await advanceToStep3AndConfirm('100000', 'Chaîne complète P1-01');
+    assert.equal(serverRequests.length, 1);
+    assert.match(container.textContent ?? '', /Étape 3\/4/);
+
+    // Le solde local actualisé reflète désormais 20 000 (< 100 000)
+    await rerender({ accounts: currentAccounts });
+
+    await act(async () => {
+      findButtonByText(container, 'Confirmer le transfert').click();
+    });
+
+    assert.equal(serverRequests.length, 2);
+    assert.equal(serverRequests[1].transferGroupId, serverRequests[0].transferGroupId);
+    assert.equal(serverRequests[1].occurredAt, serverRequests[0].occurredAt);
+    assert.equal(serverRequests[1].amount, 100000);
+    assert.match(container.textContent ?? '', /Étape 4\/4/);
+    assert.ok((container.textContent ?? '').includes('TRF-2026-000101'));
+
+    // Un nouveau transfert ultérieur de 50 000 alors que le solde est à 20 000 reste bloqué localement
+    await rerender({ open: false });
+    await rerender({ open: true, accounts: currentAccounts });
+    await act(async () => {
+      findButtonByText(container, 'Continuer').click();
+    });
+    const numInput = container.querySelector('input[type="number"]') as HTMLInputElement;
+    const textInputs = Array.from(container.querySelectorAll('input')).filter(
+      (i) => i.type !== 'number'
+    );
+    const labelInput = textInputs[textInputs.length - 1] as HTMLInputElement;
+    assert.ok(numInput && labelInput);
+    await act(async () => {
+      setReactInputValue(numInput, '50000');
+      setReactInputValue(labelInput, 'Nouveau transfert sans solde');
+    });
+    await act(async () => {
+      findButtonByText(container, 'Vérifier le transfert').click();
+    });
+    assert.match(container.textContent ?? '', /Solde insuffisant/);
+    assert.equal(serverRequests.length, 2);
+  });
+
+  it('T8-fix02 (C.1-FIX-02): fermeture puis réouverture de la modale restaure clé, date et payload après erreur réseau, puis réussit même si le solde a baissé', async () => {
+    const sentPayloads: CreateTransferDto[] = [];
+    let currentAccounts = makeAccounts(120000, 35000);
+    let failFirst = true;
+
+    const rerender = await mountWizard({
+      open: true,
+      accounts: currentAccounts,
+      onCreateTransfer: async (payload) => {
+        sentPayloads.push(payload);
+        if (failFirst) {
+          failFirst = false;
+          currentAccounts = makeAccounts(20000, 135000);
+          throw new Error('Coupure réseau après traitement serveur');
+        }
+        return {
+          transferGroupId: payload.transferGroupId,
+          entriesCount: 2,
+          transferReference: 'TRF-2026-000501',
+          balancesSynced: true,
+          sourceBalanceAfter: 20000,
+          targetBalanceAfter: 135000,
+        };
+      },
+    });
+
+    await advanceToStep3AndConfirm('100000', 'Reprise après fermeture');
+    assert.equal(sentPayloads.length, 1);
+
+    // Fermeture puis réouverture avec solde rafraîchi abaissé à 20 000
+    await rerender({ open: false, accounts: currentAccounts });
+    await rerender({ open: true, accounts: currentAccounts });
+
+    const reopenedText = container.textContent ?? '';
+    assert.match(reopenedText, /Étape 3\/4/);
+    assert.match(reopenedText, /Reprise sécurisée d’une tentative précédente/);
+    assert.ok(reopenedText.includes(sentPayloads[0].transferGroupId));
+    assert.match(reopenedText, /Reprise après fermeture/);
+
+    await act(async () => {
+      findButtonByText(container, 'Confirmer le transfert').click();
+    });
+
+    assert.equal(sentPayloads.length, 2);
+    assert.equal(sentPayloads[1].transferGroupId, sentPayloads[0].transferGroupId);
+    assert.equal(sentPayloads[1].occurredAt, sentPayloads[0].occurredAt);
+    assert.equal(sentPayloads[1].amount, 100000);
+    assert.match(container.textContent ?? '', /Étape 4\/4/);
+    assert.ok((container.textContent ?? '').includes('TRF-2026-000501'));
+  });
+
+  it('T9-fix02 (C.1-FIX-02): démontage puis remontage complet du composant React restaure exactement la tentative dans sessionStorage', async () => {
+    const sentPayloads: CreateTransferDto[] = [];
+    let failFirst = true;
+
+    await mountWizard({
+      open: true,
+      accounts: makeAccounts(120000, 35000),
+      onCreateTransfer: async (payload) => {
+        sentPayloads.push(payload);
+        if (failFirst) {
+          failFirst = false;
+          throw new Error('503 Service Unavailable');
+        }
+        return {
+          transferGroupId: payload.transferGroupId,
+          entriesCount: 2,
+          transferReference: 'TRF-2026-000502',
+          balancesSynced: true,
+          sourceBalanceAfter: 40000,
+          targetBalanceAfter: 115000,
+        };
+      },
+    });
+
+    await advanceToStep3AndConfirm('80000', 'Reprise après démontage');
+    assert.equal(sentPayloads.length, 1);
+
+    // Démontage total du composant React
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+    container.remove();
+
+    // Remontage d'une toute nouvelle instance React sur le même sessionStorage
+    await mountWizard({
+      open: true,
+      accounts: makeAccounts(40000, 115000),
+      onCreateTransfer: async (payload) => {
+        sentPayloads.push(payload);
+        return {
+          transferGroupId: payload.transferGroupId,
+          entriesCount: 2,
+          transferReference: 'TRF-2026-000502',
+          balancesSynced: true,
+          sourceBalanceAfter: 40000,
+          targetBalanceAfter: 115000,
+        };
+      },
+    });
+
+    const remountedText = container.textContent ?? '';
+    assert.match(remountedText, /Étape 3\/4/);
+    assert.ok(remountedText.includes(sentPayloads[0].transferGroupId));
+    assert.match(remountedText, /Reprise après démontage/);
+
+    await act(async () => {
+      findButtonByText(container, 'Confirmer le transfert').click();
+    });
+
+    assert.equal(sentPayloads.length, 2);
+    assert.equal(sentPayloads[1].transferGroupId, sentPayloads[0].transferGroupId);
+    assert.equal(sentPayloads[1].occurredAt, sentPayloads[0].occurredAt);
+    assert.match(container.textContent ?? '', /Étape 4\/4/);
+  });
+
+  it('T10-fix02 (C.1-FIX-02): bloque proprement en UI si sessionStorage est indisponible ou en cas de CONFLICT / EXPIRED / CORRUPTED', async () => {
+    const { createBrowserTransferIntentStorage } = await import(
+      '../../utils/transfer-intent-storage.ts'
+    );
+
+    const blockedStorage = createBrowserTransferIntentStorage({
+      getItem: () => {
+        throw new Error('SecurityError');
+      },
+      setItem: () => {
+        throw new Error('SecurityError');
+      },
+      removeItem: () => {
+        throw new Error('SecurityError');
+      },
+    });
+
+    let calls = 0;
+    await act(async () => {
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRootFn(container);
+      root.render(
+        React.createElement(TransferWizardModal, {
+          open: true,
+          onClose: () => {},
+          accounts: makeAccounts(120000, 35000),
+          persistenceContext: {
+            storage: blockedStorage,
+            mode: 'DEMO',
+            ownerUid: 'standalone',
+            spaceKind: 'PERSONAL',
+            activeBusinessId: null,
+            personalSpaceId: null,
+          },
+          onCreateTransfer: async () => {
+            calls += 1;
+            return {
+              transferGroupId: '77777777-7777-4777-8777-777777777701',
+              entriesCount: 2,
+            };
+          },
+        })
+      );
+    });
+
+    const blockedBanner = container.querySelector(
+      '[data-testid="transfer-intent-blocking-banner"]'
+    );
+    assert.ok(blockedBanner);
+    assert.match(blockedBanner.textContent ?? '', /sessionStorage bloqué/i);
+    assert.equal(findButtonByText(container, 'Continuer').disabled, true);
+    assert.equal(calls, 0);
+  });
+
+  it('T11-fix02 (C.1-FIX-02): bloque CONFLICT (409), EXPIRED (>7j) et CORRUPTED en UI sans régénérer de clé et permet la réconciliation manuelle explicite', async () => {
+    const { TRANSFER_INTENT_TTL_MS, buildTransferIntentStorageKey } = await import(
+      '../../utils/transfer-intent-storage.ts'
+    );
+    const { AppError } = await import('../../utils/errors.ts');
+
+    // 1. Conflit 409 lors de la soumission -> bloque l'UI et conserve la clé en CONFLICT même après réouverture
+    const sentPayloads: CreateTransferDto[] = [];
+    const rerender = await mountWizard({
+      open: true,
+      accounts: makeAccounts(120000, 35000),
+      onCreateTransfer: async (payload) => {
+        sentPayloads.push(payload);
+        throw new AppError('Conflit d’idempotence serveur.', {
+          code: 'CONFLICT',
+          status: 409,
+        });
+      },
+    });
+
+    await advanceToStep3AndConfirm('25000', 'Conflit 409');
+    assert.equal(sentPayloads.length, 1);
+    assert.match(
+      container.textContent ?? '',
+      /Conflit d’idempotence bloquant détecté/
+    );
+    assert.equal(findButtonByText(container, 'Confirmer le transfert').disabled, true);
+
+    // Fermeture puis réouverture -> toujours bloqué en CONFLICT avec la même clé (pas de nouvelle clé générée)
+    await rerender({ open: false });
+    await rerender({ open: true });
+    assert.match(
+      container.textContent ?? '',
+      /Conflit d’idempotence bloquant détecté/
+    );
+    assert.ok((container.textContent ?? '').includes(sentPayloads[0].transferGroupId));
+    assert.equal(findButtonByText(container, 'Confirmer le transfert').disabled, true);
+
+    // Réconciliation manuelle explicite -> débloque et revient à l'étape 1
+    await act(async () => {
+      findButtonByText(container, 'réinitialiser la reprise').click();
+    });
+    assert.match(container.textContent ?? '', /Étape 1\/4/);
+    assert.equal(findButtonByText(container, 'Continuer').disabled, false);
+
+    // 2. Données corrompues dans sessionStorage -> bloque sans reconstruire ni régénérer de clé
+    await rerender({ open: false });
+    const standaloneKey = buildTransferIntentStorageKey('DEMO', 'standalone');
+    dom.window.sessionStorage.setItem(standaloneKey, '{broken-json');
+    await rerender({ open: true });
+    assert.match(
+      container.textContent ?? '',
+      /Anomalie de persistance détectée/
+    );
+    assert.equal(findButtonByText(container, 'Continuer').disabled, true);
+
+    await act(async () => {
+      findButtonByText(container, 'réinitialiser la reprise').click();
+    });
+    assert.equal(dom.window.sessionStorage.getItem(standaloneKey), null);
+
+    // 3. Tentative expirée (> 7 jours) -> bloque et signale sans auto-conversion
+    await rerender({ open: false });
+    const expiredDate = new Date(
+      Date.now() - TRANSFER_INTENT_TTL_MS - 60_000
+    ).toISOString();
+    const {
+      buildCanonicalTransferAttemptFingerprint,
+      buildTransferIntentSpaceContext,
+    } = await import('../../utils/transfer-intent-storage.ts');
+    const expiredPayload: CreateTransferDto = {
+      sourceAccountId: 'acc-src',
+      targetAccountId: 'acc-tgt',
+      amount: 15000,
+      label: 'Transfert expiré',
+      transferGroupId: '88888888-8888-4888-8888-888888888801',
+      occurredAt: expiredDate,
+    };
+    dom.window.sessionStorage.setItem(
+      standaloneKey,
+      JSON.stringify({
+        version: 1,
+        intents: [
+          {
+            version: 1,
+            ownerUid: 'standalone',
+            spaceContext: buildTransferIntentSpaceContext({
+              mode: 'DEMO',
+              spaceKind: 'PERSONAL',
+              activeBusinessId: null,
+              personalSpaceId: null,
+              accounts: makeAccounts(),
+              sourceAccountId: expiredPayload.sourceAccountId,
+              targetAccountId: expiredPayload.targetAccountId,
+            }),
+            transferGroupId: expiredPayload.transferGroupId,
+            occurredAt: expiredPayload.occurredAt,
+            payload: expiredPayload,
+            fingerprint: buildCanonicalTransferAttemptFingerprint(expiredPayload),
+            createdAt: expiredDate,
+            updatedAt: expiredDate,
+            state: 'UNCERTAIN',
+            lastErrorMessage: 'Timeout',
+          },
+        ],
+      })
+    );
+    await rerender({ open: true });
+    assert.match(container.textContent ?? '', /Tentative de transfert expirée/);
+    assert.ok(
+      (container.textContent ?? '').includes(expiredPayload.transferGroupId)
+    );
+    assert.equal(findButtonByText(container, 'Continuer').disabled, true);
   });
 });

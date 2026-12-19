@@ -411,6 +411,8 @@ export const AppShellLayout: React.FC = () => {
     handleCreateAccount,
     handleCreateTransaction,
     handleCreateTransfer,
+    transferIntentState,
+    reconcileTransferIntent,
     executeCompensation,
     darkMode,
     setDarkMode,
@@ -1199,6 +1201,36 @@ export const AppShellLayout: React.FC = () => {
           </div>
         )}
 
+        {/* Alerte de reprise / blocage d'intention de transfert persistée */}
+        {transferIntentState.status !== 'NONE' &&
+          transferIntentState.status !== 'UNAVAILABLE' && (
+            <div className="px-4 sm:px-8 pt-4 max-w-[1280px] w-full mx-auto">
+              <div
+                role="alert"
+                className={`rounded-xl border px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs font-medium ${
+                  transferIntentState.status === 'RESTORED'
+                    ? 'border-[#B7791F]/35 bg-[#B7791F]/10 text-[#975A16] dark:text-[#E8B75D]'
+                    : 'border-[#B9314F]/35 bg-[#B9314F]/10 text-[#B9314F] dark:text-[#F07891]'
+                }`}
+              >
+                <span>
+                  {transferIntentState.status === 'RESTORED'
+                    ? 'Une tentative de transfert non confirmée a été restaurée. Reprenez-la avec sa clé d’idempotence d’origine pour éviter tout doublon.'
+                    : transferIntentState.message}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setModal('new_transfer')}
+                  className="rounded-lg border border-current/30 bg-white/80 dark:bg-[#172A3A] px-3 py-1 text-[11px] font-semibold hover:opacity-90 whitespace-nowrap"
+                >
+                  {transferIntentState.status === 'RESTORED'
+                    ? 'Reprendre le transfert'
+                    : 'Vérifier / Résoudre'}
+                </button>
+              </div>
+            </div>
+          )}
+
         {/* Notifications de retour */}
         {feedback && (
           <div className="px-4 sm:px-8 pt-4 max-w-[1280px] w-full mx-auto">
@@ -1508,6 +1540,8 @@ export const AppShellLayout: React.FC = () => {
         }}
         onCreateTransaction={handleCreateTransaction}
         onCreateTransfer={handleCreateTransfer}
+        transferIntentState={transferIntentState}
+        onReconcileTransferIntent={reconcileTransferIntent}
       />
 
       {/* Confirmation avant écriture compensatoire */}

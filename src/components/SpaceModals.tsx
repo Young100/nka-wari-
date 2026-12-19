@@ -21,6 +21,7 @@ import { createTransactionFormSchema } from '../schemas/transactions.schema.ts';
 import { formatMoney } from '../utils/format.ts';
 import { useAsyncAction } from '../hooks/useAsyncAction.ts';
 import { useModalDialogBehavior } from '../hooks/useModalDialogBehavior.ts';
+import type { TransferIntentUiState } from '../hooks/useWorkspaceController.ts';
 import { TransferWizardModal } from './TransferWizardModal.tsx';
 
 export type ModalKind =
@@ -69,6 +70,8 @@ interface SpaceModalsProps {
     attachmentName?: string;
   }) => Promise<void>;
   onCreateTransfer: (payload: CreateTransferDto) => Promise<TransferExecutionResult>;
+  transferIntentState?: TransferIntentUiState;
+  onReconcileTransferIntent?: () => void;
 }
 
 const EXPENSE_CATEGORIES = [
@@ -103,6 +106,8 @@ export const SpaceModals: React.FC<SpaceModalsProps> = ({
   onCreateAccount,
   onCreateTransaction,
   onCreateTransfer,
+  transferIntentState,
+  onReconcileTransferIntent,
 }) => {
   const {
     loading: submitting,
@@ -276,6 +281,8 @@ export const SpaceModals: React.FC<SpaceModalsProps> = ({
         onClose={onClose}
         accounts={accounts}
         onCreateTransfer={onCreateTransfer}
+        transferIntentState={transferIntentState}
+        onReconcileTransferIntent={onReconcileTransferIntent}
       />
     );
   }

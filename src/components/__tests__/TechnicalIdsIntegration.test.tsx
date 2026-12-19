@@ -187,6 +187,8 @@ describe('Lot A2.1 — Tests d’intégration repositories & contrôleur (identi
             targetAccountId: secondaryAcc.id,
             amount: 1000,
             label: `Transfert enchaîné ${i}`,
+            transferGroupId: `550e8400-e29b-41d4-a716-44665544010${i}`,
+            occurredAt: '2026-12-09T10:00:00.000Z',
           })
         );
       }

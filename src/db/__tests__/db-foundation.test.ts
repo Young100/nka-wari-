@@ -1,5 +1,7 @@
 /// <reference types="node" />
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import { getTableColumns, sql, type SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
@@ -19,6 +21,7 @@ import {
   extractPostgresErrorDetails,
   logPostgresError,
   mapPostgresError,
+  mapRaiseException,
   toClientErrorPayload,
 } from '../pg-errors.ts';
 import {
@@ -487,7 +490,7 @@ describe('A2.2b-2.2 — Socle transactionnel authentifié, schéma Drizzle et er
       assert.equal(notNullLabelErr.statusCode, 400);
       assert.equal(notNullLabelErr.category, 'USER_INPUT');
 
-      // 23503 FK ressource -> 400 USER_INPUT ; FK restrict -> 409 CONFLICT
+      // 23503 FK ressource -> 400 USER_INPUT ; FK restrict inconnue/composite -> 500 INTERNAL_ANOMALY ; FK suppression bloquée explicite -> 409 CONFLICT
       const fkErr = mapPostgresError({
         code: '23503',
         constraint: 'transactions_activity_id_activities_id_fk',
@@ -499,8 +502,17 @@ describe('A2.2b-2.2 — Socle transactionnel authentifié, schéma Drizzle et er
         code: '23503',
         constraint: 'fk_tx_account_composite_restrict',
       });
-      assert.equal(fkRestrictErr.statusCode, 409);
-      assert.equal(fkRestrictErr.category, 'CONFLICT');
+      assert.equal(fkRestrictErr.statusCode, 500);
+      assert.equal(fkRestrictErr.category, 'INTERNAL_ANOMALY');
+
+      const fkDeleteConflictErr = mapPostgresError({
+        code: '23503',
+        constraint: 'transactions_activity_id_activities_id_fk',
+        message: 'update or delete on table "activities" violates foreign key constraint "transactions_activity_id_activities_id_fk"',
+        detail: 'Key (id)=(12) is still referenced from table "transactions".',
+      });
+      assert.equal(fkDeleteConflictErr.statusCode, 409);
+      assert.equal(fkDeleteConflictErr.category, 'CONFLICT');
 
       // 22003 & 22007 -> 400 USER_INPUT
       assert.equal(mapPostgresError({ code: '22003' }).statusCode, 400);
@@ -1058,6 +1070,479 @@ describe('A2.2b-2.2 — Socle transactionnel authentifié, schéma Drizzle et er
         () => getUserWorkspaceOverview(-10),
         InvalidAuthenticatedUserIdError
       );
+    });
+  });
+
+  describe('8. C-FIX-2 — Classification fail-closed des erreurs 23514, saturation 409 et préservation métadonnées SQL', () => {
+    it('classe en 500 INTERNAL_ANOMALY les contraintes 23514 de références générées et d’invariants internes', () => {
+      const internal23514Constraints = [
+        { constraint: 'chk_transactions_reference_strict', table: 'transactions' },
+        { constraint: 'chk_transactions_reference_format_nullable', table: 'transactions' },
+        { constraint: 'chk_transfers_reference_strict', table: 'transfers' },
+        { constraint: 'chk_financial_accounts_space_scope', table: 'financial_accounts' },
+        { constraint: 'chk_transactions_space_scope', table: 'transactions' },
+        { constraint: 'chk_transactions_status', table: 'transactions' },
+        { constraint: 'chk_transactions_space_type', table: 'transactions' },
+        { constraint: 'chk_transfers_source_space', table: 'transfers' },
+        { constraint: 'chk_document_counters_space', table: 'document_counters' },
+        { constraint: 'chk_document_counters_domain', table: 'document_counters' },
+      ];
+
+      for (const tc of internal23514Constraints) {
+        const mapped = mapPostgresError({
+          code: '23514',
+          constraint: tc.constraint,
+          table: tc.table,
+        });
+        assert.equal(
+          mapped.statusCode,
+          500,
+          `Attendu HTTP 500 pour ${tc.constraint}, reçu ${mapped.statusCode}`
+        );
+        assert.equal(mapped.category, 'INTERNAL_ANOMALY');
+        assert.equal(mapped.sqlState, '23514');
+        assert.equal(mapped.constraintName, tc.constraint);
+        assert.equal(mapped.tableName, tc.table);
+
+        const payload = toClientErrorPayload(mapped);
+        assert.equal(payload.error.includes('23514'), false);
+        assert.equal(payload.error.includes(tc.constraint), false);
+      }
+    });
+
+    it('classe en 500 INTERNAL_ANOMALY toute erreur 23514 sans contrainte ou à contrainte inconnue (jamais 400)', () => {
+      const failClosedCases = [
+        {
+          code: '23514',
+          message: 'Périmètre scope_id introuvable sur compte source ou destination',
+        },
+        {
+          code: '23514',
+          constraint: 'chk_unknown_future_invariant',
+          table: 'transfers',
+        },
+        {
+          code: '23514',
+          constraint: null,
+          message: 'check constraint violation without name',
+        },
+        {
+          code: '23514',
+          message: 'Transfert 42 : devise incohérente (Modèle A mono-devise)',
+        },
+      ];
+
+      for (const raw of failClosedCases) {
+        const mapped = mapPostgresError(raw);
+        assert.equal(mapped.statusCode, 500);
+        assert.equal(mapped.category, 'INTERNAL_ANOMALY');
+        assert.equal(mapped.sqlState, '23514');
+        const payload = toClientErrorPayload(mapped);
+        assert.equal(payload.error.includes('scope_id'), false);
+        assert.equal(payload.error.includes('23514'), false);
+      }
+    });
+
+    it('classe explicitement la saturation compteur 999999 en 409 CONFLICT (avec ou sans nom de contrainte) sans classer les autres 23514 en 409', () => {
+      const withConstraint = mapPostgresError({
+        code: '23514',
+        constraint: 'chk_document_counters_last_value',
+        table: 'document_counters',
+      });
+      assert.equal(withConstraint.statusCode, 409);
+      assert.equal(withConstraint.category, 'CONFLICT');
+      assert.equal(withConstraint.constraintName, 'chk_document_counters_last_value');
+
+      const fromFnAllocateSql = mapPostgresError({
+        code: '23514',
+        message: 'Plafond compteur 999999 atteint (user=10, space=PERSONAL, scope=1, doc=NW, year=2026)',
+      });
+      assert.equal(fromFnAllocateSql.statusCode, 409);
+      assert.equal(fromFnAllocateSql.category, 'CONFLICT');
+      assert.equal(fromFnAllocateSql.sqlState, '23514');
+      assert.equal(toClientErrorPayload(fromFnAllocateSql).error.includes('999999'), false);
+    });
+
+    it('classe en 400 USER_INPUT uniquement les contraintes 23514 explicitement imputables à une saisie utilisateur', () => {
+      const userConstraints = [
+        'chk_activities_code_normalized_format',
+        'chk_transfers_distinct_accounts',
+        'chk_transfers_amount_positive',
+        'chk_transactions_amount_positive',
+        'chk_transactions_direction',
+        'chk_accounts_space_type',
+      ];
+
+      for (const constraint of userConstraints) {
+        const mapped = mapPostgresError({
+          code: '23514',
+          constraint,
+        });
+        assert.equal(
+          mapped.statusCode,
+          400,
+          `Attendu HTTP 400 pour ${constraint}, reçu ${mapped.statusCode}`
+        );
+        assert.equal(mapped.category, 'USER_INPUT');
+        assert.equal(mapped.sqlState, '23514');
+        assert.equal(mapped.constraintName, constraint);
+      }
+    });
+
+    it('préserve sqlState, constraintName, tableName et columnName sur une erreur HTTP applicative encapsulant une erreur PostgreSQL', () => {
+      const pgRoot = {
+        code: '23505',
+        constraint: 'uq_transfers_transfer_group_id',
+        table: 'transfers',
+        column: 'transfer_group_id',
+        detail: 'Key (transfer_group_id)=(abc) already exists.',
+      };
+      const drizzleErr = new Error('Failed query', { cause: pgRoot });
+      const appHttpErr = Object.assign(
+        new Error('Conflit d’idempotence : cette clé de transfert est déjà utilisée.'),
+        {
+          statusCode: 409 as const,
+          cause: drizzleErr,
+        }
+      );
+
+      const mapped = mapPostgresError(appHttpErr);
+      assert.equal(mapped.statusCode, 409);
+      assert.equal(mapped.category, 'CONFLICT');
+      assert.equal(mapped.sqlState, '23505');
+      assert.equal(mapped.constraintName, 'uq_transfers_transfer_group_id');
+      assert.equal(mapped.tableName, 'transfers');
+      assert.equal(mapped.columnName, 'transfer_group_id');
+
+      const clientPayload = toClientErrorPayload(mapped);
+      assert.equal(clientPayload.error.includes('23505'), false);
+      assert.equal(clientPayload.error.includes('uq_transfers_transfer_group_id'), false);
+    });
+  });
+
+  describe('9. C-FIX-3 — Durcissement P0001, 23503, 22004, inspection statique migration 005 et non-régression', () => {
+    it('P1-01 & P2-01 (P0001): autorise uniquement les règles ancrées, renvoie 403 pour les triggers Phase 2 et 500 pour tout P0001 inconnu ou contenant un mot générique', () => {
+      const allowedCases: Array<{
+        message: string;
+        expectedStatus: 400 | 403 | 409;
+        expectedCategory: 'USER_INPUT' | 'AUTHORIZATION' | 'CONFLICT';
+      }> = [
+        {
+          message: 'Solde disponible insuffisant (0.00 < 5000.00)',
+          expectedStatus: 409,
+          expectedCategory: 'CONFLICT',
+        },
+        {
+          message: 'Un compte archivé ne peut pas participer à un transfert',
+          expectedStatus: 409,
+          expectedCategory: 'CONFLICT',
+        },
+        {
+          message: 'Plafond compteur 999999 atteint (user=10, space=PERSONAL, scope=1, doc=TRF, year=2026)',
+          expectedStatus: 409,
+          expectedCategory: 'CONFLICT',
+        },
+        {
+          message: 'Devises différentes (XOF vs EUR) interdites (Modèle A mono-devise)',
+          expectedStatus: 400,
+          expectedCategory: 'USER_INPUT',
+        },
+        {
+          message: 'Le compte source et le compte destination doivent être distincts',
+          expectedStatus: 400,
+          expectedCategory: 'USER_INPUT',
+        },
+        {
+          message: 'Le montant du transfert doit être strictement positif',
+          expectedStatus: 400,
+          expectedCategory: 'USER_INPUT',
+        },
+        {
+          message: 'Horodatage de transfert hors plage autorisée',
+          expectedStatus: 400,
+          expectedCategory: 'USER_INPUT',
+        },
+        {
+          message: 'Année UTC (1999) hors plage autorisée [2000..9999]',
+          expectedStatus: 400,
+          expectedCategory: 'USER_INPUT',
+        },
+        {
+          message: 'Paramètres de transfert manquants ou nuls',
+          expectedStatus: 400,
+          expectedCategory: 'USER_INPUT',
+        },
+        {
+          message: 'Identifiants de comptes de transfert invalides',
+          expectedStatus: 400,
+          expectedCategory: 'USER_INPUT',
+        },
+        {
+          message: "Modification ou suppression directe d'un transfert (42) interdite",
+          expectedStatus: 403,
+          expectedCategory: 'AUTHORIZATION',
+        },
+        {
+          message: "Modification ou suppression directe d'une écriture de transfert (99) interdite",
+          expectedStatus: 403,
+          expectedCategory: 'AUTHORIZATION',
+        },
+        {
+          message: "Refus d'autorisation : nkawari.auth_user_id (10) <> p_user_id (20)",
+          expectedStatus: 403,
+          expectedCategory: 'AUTHORIZATION',
+        },
+      ];
+
+      for (const tc of allowedCases) {
+        const mapped = mapPostgresError({ code: 'P0001', message: tc.message });
+        const direct = mapRaiseException({
+          code: 'P0001',
+          constraint: null,
+          table: null,
+          column: null,
+          schema: null,
+          detail: null,
+          message: tc.message,
+        });
+        assert.deepEqual(direct, mapped);
+        assert.equal(mapped.statusCode, tc.expectedStatus, `P0001 attendu ${tc.expectedStatus} pour "${tc.message}"`);
+        assert.equal(mapped.category, tc.expectedCategory);
+        assert.equal(mapped.sqlState, 'P0001');
+      }
+
+      const failClosedUnknownOrInternalMessages = [
+        'Erreur PL/pgSQL inattendue dans fn_future_hook',
+        '',
+        'Anomalie interne : divergence de montant entre jambes (DEBIT vs CREDIT)',
+        'Somme montant invariant rompu lors de la clôture',
+        'Incohérence interne sur la devise du grand livre',
+        'Erreur devise système dans table technique',
+        'Contrainte distinct interne violée sur agrégat',
+        'Anomalie libellé technique non initialisé',
+        'Valeur name ou code manquante dans configuration interne',
+        'Exception générique : solde disponible insuffisant détecté ailleurs (préfixe différent)',
+      ];
+
+      for (const msg of failClosedUnknownOrInternalMessages) {
+        const mapped = mapPostgresError({ code: 'P0001', message: msg });
+        assert.equal(
+          mapped.statusCode,
+          500,
+          `P0001 interne/inconnu doit retourner 500 (jamais 400/409) pour "${msg}"`
+        );
+        assert.equal(mapped.category, 'INTERNAL_ANOMALY');
+        assert.equal(mapped.sqlState, 'P0001');
+        assert.doesNotMatch(
+          toClientErrorPayload(mapped).error,
+          /P0001|fn_future|DEBIT|CREDIT|agrégat|invariant/i
+        );
+      }
+    });
+
+    it('P1-02 (23503): classe FK utilisateur explicites en 400, conflit suppression documenté en 409, et FK composites/internes/inconnues en 500 sans heuristique substring', () => {
+      for (const userFk of [
+        'activities_business_space_id_business_spaces_id_fk',
+        'financial_accounts_activity_id_activities_id_fk',
+        'transactions_activity_id_activities_id_fk',
+      ]) {
+        const mapped = mapPostgresError({ code: '23503', constraint: userFk });
+        assert.equal(mapped.statusCode, 400, `FK utilisateur ${userFk} -> 400`);
+        assert.equal(mapped.category, 'USER_INPUT');
+        assert.equal(mapped.constraintName, userFk);
+      }
+
+      const deleteConflict = mapPostgresError({
+        code: '23503',
+        constraint: 'transactions_activity_id_activities_id_fk',
+        table: 'activities',
+        message: 'update or delete on table "activities" violates foreign key constraint "transactions_activity_id_activities_id_fk" on table "transactions"',
+        detail: 'Key (id)=(5) is still referenced from table "transactions".',
+      });
+      assert.equal(deleteConflict.statusCode, 409);
+      assert.equal(deleteConflict.category, 'CONFLICT');
+
+      const internalAndCompositeFks = [
+        'fk_tx_account_composite',
+        'fk_tx_transfer_composite',
+        'fk_transfers_src_personal',
+        'fk_transfers_src_business',
+        'fk_transfers_src_account',
+        'fk_transfers_dst_account',
+        'fk_dc_personal',
+        'fk_dc_business',
+        'fk_tx_personal_restrict',
+        'fk_tx_business_restrict',
+        'fk_fa_personal_restrict',
+        'fk_fa_business_restrict',
+        'fk_transfers_user',
+        'fk_dc_user',
+        'personal_spaces_user_id_users_id_fk',
+        'transactions_user_id_users_id_fk',
+        'transactions_account_id_financial_accounts_id_fk',
+        'transactions_transfer_id_transfers_id_fk',
+      ];
+
+      for (const internalFk of internalAndCompositeFks) {
+        const onInsert = mapPostgresError({ code: '23503', constraint: internalFk });
+        assert.equal(onInsert.statusCode, 500, `FK interne ${internalFk} -> 500`);
+        assert.equal(onInsert.category, 'INTERNAL_ANOMALY');
+
+        const evenWithDeleteMessage = mapPostgresError({
+          code: '23503',
+          constraint: internalFk,
+          message: `update or delete on table "transfers" violates foreign key constraint "${internalFk}"`,
+          detail: 'Key (id)=(1) is still referenced from table "transactions".',
+        });
+        assert.equal(
+          evenWithDeleteMessage.statusCode,
+          500,
+          `FK interne ${internalFk} même en DELETE -> 500`
+        );
+        assert.equal(evenWithDeleteMessage.category, 'INTERNAL_ANOMALY');
+      }
+
+      // Pièges d'heuristiques sous-chaînes ("restrict", "user_id") et FK inconnue / null -> 500
+      for (const unknownOrHeuristicTrap of [
+        'fk_custom_restrict',
+        'fk_audit_user_id_log',
+        'fk_future_unknown_constraint',
+        null,
+      ]) {
+        const mapped = mapPostgresError({
+          code: '23503',
+          constraint: unknownOrHeuristicTrap,
+        });
+        assert.equal(
+          mapped.statusCode,
+          500,
+          `FK inconnue ou piège heuristique (${String(unknownOrHeuristicTrap)}) -> 500`
+        );
+        assert.equal(mapped.category, 'INTERNAL_ANOMALY');
+      }
+    });
+
+    it('P2-03 (22004): exige un nom de colonne ou un paramètre p_* explicite pour 400 et rejette les mots génériques (name, code, amount, currency) en 500', () => {
+      for (const param of ['p_label', 'p_amount', 'p_name', 'p_occurred_at']) {
+        const mapped = mapPostgresError({
+          code: '22004',
+          message: `null value not allowed in parameter ${param} of fn_operation`,
+        });
+        assert.equal(mapped.statusCode, 400, `Paramètre explicite ${param} -> 400`);
+        assert.equal(mapped.category, 'USER_INPUT');
+      }
+
+      for (const internalCol of ['scope_id', 'currency', 'user_id', 'transfer_group_id']) {
+        const mapped = mapPostgresError({
+          code: '22004',
+          column: internalCol,
+        });
+        assert.equal(mapped.statusCode, 500, `Colonne interne ${internalCol} -> 500`);
+        assert.equal(mapped.category, 'INTERNAL_ANOMALY');
+      }
+
+      const ambiguousOrInternal22004 = [
+        'null value not allowed for internal currency setting',
+        'null value not allowed for name in system catalog',
+        'null value not allowed for code in pg_class',
+        'null value not allowed for amount in internal cache',
+        'null value not allowed',
+      ];
+      for (const msg of ambiguousOrInternal22004) {
+        const mapped = mapPostgresError({ code: '22004', message: msg });
+        assert.equal(
+          mapped.statusCode,
+          500,
+          `22004 ambigu/générique sans colonne ni p_* doit retourner 500 ("${msg}")`
+        );
+        assert.equal(mapped.category, 'INTERNAL_ANOMALY');
+      }
+    });
+
+    it('P1-03 & P2-02 (Inspection statique SQL / offline, hors PostgreSQL 18.7 réel): vérifie les gardes NULL 22004, les précontrôles de 005 et l’ordre dans README.md', () => {
+      const sql005Path = path.resolve(
+        process.cwd(),
+        'src/db/sql/a2_2b_1/005_transfer_error_codes_alignment.sql'
+      );
+      const readmePath = path.resolve(
+        process.cwd(),
+        'src/db/sql/a2_2b_1/README.md'
+      );
+      const sql005 = fs.readFileSync(sql005Path, 'utf8');
+      const readme = fs.readFileSync(readmePath, 'utf8');
+
+      const allocFnStart = sql005.indexOf('CREATE OR REPLACE FUNCTION public.fn_allocate_document_reference');
+      const trfFnStart = sql005.indexOf('CREATE OR REPLACE FUNCTION public.fn_create_transfer_atomic');
+      assert.ok(allocFnStart > 0 && trfFnStart > allocFnStart);
+      const allocBody = sql005.slice(allocFnStart, trfFnStart);
+
+      // P1-03 : garde NULL 22004 restaurée avant la comparaison v_ctx_uid_big <> p_user_id::BIGINT
+      const nullGuardIdx = allocBody.indexOf(
+        'IF p_user_id IS NULL OR p_space_type IS NULL OR p_scope_id IS NULL OR p_doc_type IS NULL THEN'
+      );
+      const uidCompareIdx = allocBody.indexOf('IF v_ctx_uid_big <> p_user_id::BIGINT THEN');
+      assert.ok(nullGuardIdx > 0, 'Garde NULL 001 manquante dans fn_allocate_document_reference');
+      assert.ok(uidCompareIdx > nullGuardIdx, 'Garde NULL doit précéder v_ctx_uid_big <> p_user_id::BIGINT');
+      assert.match(allocBody, /Paramètres NULL interdits dans fn_allocate_document_reference[\s\S]*ERRCODE = '22004'/);
+
+      // Défense contre la logique trivaluée SQL (IS NULL explicite avant NOT IN)
+      assert.match(allocBody, /IF p_space_type IS NULL OR p_space_type NOT IN \('PERSONAL', 'BUSINESS'\) THEN/);
+      assert.match(allocBody, /IF p_doc_type IS NULL OR p_doc_type NOT IN \('NW', 'TRF', 'ACT'\) THEN/);
+
+      // Alignement documenté : année hors [2000..9999] -> P0001 et saturation compteur -> 23514 + contrainte explicite
+      assert.match(allocBody, /IF v_year < 2000 OR v_year > 9999 THEN[\s\S]*ERRCODE = 'P0001'/);
+      assert.match(allocBody, /CONSTRAINT = 'chk_document_counters_last_value'/);
+
+      // P2-02 : précontrôles complets dans le bloc 0 de 005
+      const precheckBlock = sql005.slice(0, allocFnStart);
+      for (const requiredToken of [
+        "'users'",
+        "'personal_spaces'",
+        "'business_spaces'",
+        "'activities'",
+        "'financial_accounts'",
+        "'transactions'",
+        "'document_counters'",
+        "'transfers'",
+        'uq_transfers_transfer_group_id',
+        'trg_transfers_block_direct_mutation',
+        'fk_tx_account_composite',
+        'fk_tx_transfer_composite',
+        'pg_advisory_xact_lock',
+        '23514',
+        'P0001',
+        'XX001',
+      ]) {
+        assert.ok(
+          precheckBlock.includes(requiredToken),
+          `Précontrôle ou documentation manquant dans 005 : ${requiredToken}`
+        );
+      }
+
+      // P2-02 : ordre strict 000 → 001 → 002 → 004 → 005 dans README.md
+      assert.match(readme, /000\s*→\s*001\s*→\s*002\s*→\s*004\s*→\s*005/);
+      assert.ok(readme.includes('004_transfer_idempotency.sql'));
+      assert.ok(readme.includes('005_transfer_error_codes_alignment.sql'));
+      assert.match(readme, /Ne jamais ré-exécuter `004` après `005`/i);
+    });
+
+    it('Non-régression SQLSTATE : préserve 23514, 23505, 40001, 40P01, 42501 et XX001', () => {
+      assert.equal(
+        mapPostgresError({ code: '23514', constraint: 'chk_transfers_amount_positive' }).statusCode,
+        400
+      );
+      assert.equal(
+        mapPostgresError({ code: '23514', constraint: 'chk_transfers_reference_strict' }).statusCode,
+        500
+      );
+      assert.equal(
+        mapPostgresError({ code: '23505', constraint: 'uq_transfers_transfer_group_id' }).statusCode,
+        409
+      );
+      assert.equal(mapPostgresError({ code: '40001' }).statusCode, 409);
+      assert.equal(mapPostgresError({ code: '40P01' }).statusCode, 409);
+      assert.equal(mapPostgresError({ code: '42501' }).statusCode, 403);
+      assert.equal(mapPostgresError({ code: 'XX001' }).statusCode, 500);
     });
   });
 });

@@ -101,7 +101,11 @@ export function createLedgerRouter(
   router.post('/transfers', async (req: AuthRequest, res) => {
     try {
       const dbUser = await resolveUser(req);
-      const result = await createLedgerTransfer(database, dbUser.id, req.body ?? {});
+      const body =
+        req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+          ? req.body
+          : {};
+      const result = await createLedgerTransfer(database, dbUser.id, body);
       return res.status(201).json(result);
     } catch (error) {
       return handleLedgerError(

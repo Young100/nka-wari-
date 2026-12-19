@@ -129,6 +129,8 @@ describe('Lot A2.2a — Dépôts DEMO, mode AUTHENTICATED, recherche contextuell
         targetAccountId: createdAcc.id,
         amount: 5000,
         label: 'Alimentation caisse A2.2a',
+        transferGroupId: '550e8400-e29b-41d4-a716-446655440010',
+        occurredAt: '2026-12-09T10:00:00.000Z',
       },
       accounts: store.accounts,
       mode: 'DEMO',
@@ -331,6 +333,8 @@ describe('Lot A2.2a — Dépôts DEMO, mode AUTHENTICATED, recherche contextuell
         targetAccountId: 'acc-2',
         amount: 10000,
         label: 'Transfert API sans refs serveur',
+        transferGroupId: serverUuid,
+        occurredAt: '2026-12-09T10:00:00.000Z',
       },
       accounts: [
         {

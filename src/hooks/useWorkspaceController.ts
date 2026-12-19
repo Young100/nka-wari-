@@ -62,12 +62,24 @@ import {
 import {
   createCompensationSchema,
   createTransactionSchema,
+  transferGroupIdSchema,
+  transferOccurredAtSchema,
   validateTransferWithAccounts,
 } from '../schemas/transactions.schema.ts';
 import { AppError, normalizeAppError } from '../utils/errors.ts';
 import { buildMonthlyEvolutionFromTransactions } from '../utils/format.ts';
 import { createTechnicalId } from '../utils/ids.ts';
 import { isValidBusinessReference } from '../utils/references.ts';
+import {
+  buildCanonicalTransferAttemptFingerprint,
+  buildTransferIntentSpaceContext,
+  classifyTransferFailure,
+  createBrowserTransferIntentStorage,
+  type PersistedTransferIntent,
+  type TransferIntentStorageAdapter,
+} from '../utils/transfer-intent-storage.ts';
+
+export { buildCanonicalTransferAttemptFingerprint };
 
 export type WorkspaceModuleKey =
   | 'spaces'
@@ -371,10 +383,124 @@ export function buildBusinessExpenseRecord(params: {
   };
 }
 
+export interface InitiatedTransferAttempt {
+  transferGroupId: string;
+  fingerprint: string;
+}
+
+export type TransferAttemptRegistry = Map<string, InitiatedTransferAttempt>;
+
+export function createTransferAttemptRegistry(): TransferAttemptRegistry {
+  return new Map();
+}
+
+export type TransferRecoveryStatus =
+  | 'NONE'
+  | 'RESTORED'
+  | 'CONFLICT'
+  | 'EXPIRED'
+  | 'CORRUPTED'
+  | 'UNAVAILABLE';
+
+export interface TransferIntentUiState {
+  status: TransferRecoveryStatus;
+  intent: PersistedTransferIntent | null;
+  message: string | null;
+  storageAvailable: boolean;
+}
+
+export interface TransferIntentPersistenceContext {
+  storage?: TransferIntentStorageAdapter;
+  mode: 'DEMO' | 'AUTHENTICATED';
+  ownerUid: string;
+  spaceKind: SpaceKind;
+  activeBusinessId: string | null;
+  personalSpaceId: string | null;
+  nowMs?: number;
+}
+
+export function hydrateTransferAttemptRegistryFromStorage(params: {
+  storage: TransferIntentStorageAdapter;
+  registry: TransferAttemptRegistry;
+  mode: 'DEMO' | 'AUTHENTICATED';
+  ownerUid: string;
+  spaceKind: SpaceKind;
+  activeBusinessId: string | null;
+  accounts?: FinancialAccount[];
+  nowMs?: number;
+}): TransferIntentUiState {
+  const loaded = params.storage.loadActive({
+    mode: params.mode,
+    ownerUid: params.ownerUid,
+    spaceKind: params.spaceKind,
+    activeBusinessId: params.activeBusinessId,
+    accounts: params.accounts,
+    nowMs: params.nowMs,
+  });
+
+  if (loaded.status === 'UNAVAILABLE') {
+    return {
+      status: 'UNAVAILABLE',
+      intent: null,
+      message: loaded.message,
+      storageAvailable: false,
+    };
+  }
+  if (loaded.status === 'CORRUPTED') {
+    return {
+      status: 'CORRUPTED',
+      intent: null,
+      message: loaded.message,
+      storageAvailable: true,
+    };
+  }
+  if (loaded.status === 'EXPIRED') {
+    return {
+      status: 'EXPIRED',
+      intent: loaded.intent,
+      message: loaded.message,
+      storageAvailable: true,
+    };
+  }
+  if (loaded.status === 'CONFLICT') {
+    params.registry.set(loaded.intent.transferGroupId, {
+      transferGroupId: loaded.intent.transferGroupId,
+      fingerprint: loaded.intent.fingerprint,
+    });
+    return {
+      status: 'CONFLICT',
+      intent: loaded.intent,
+      message: loaded.message,
+      storageAvailable: true,
+    };
+  }
+  if (loaded.status === 'RESTORED') {
+    params.registry.set(loaded.intent.transferGroupId, {
+      transferGroupId: loaded.intent.transferGroupId,
+      fingerprint: loaded.intent.fingerprint,
+    });
+    return {
+      status: 'RESTORED',
+      intent: loaded.intent,
+      message: loaded.message,
+      storageAvailable: true,
+    };
+  }
+
+  return {
+    status: 'NONE',
+    intent: null,
+    message: null,
+    storageAvailable: true,
+  };
+}
+
 export async function executeTransferWithSync(params: {
   payload: CreateTransferDto;
   accounts: FinancialAccount[];
   mode: 'DEMO' | 'AUTHENTICATED';
+  initiatedAttempts?: TransferAttemptRegistry;
+  intentPersistence?: TransferIntentPersistenceContext;
   createTransfer: (
     input: CreateTransferDto
   ) => Promise<{
@@ -390,24 +516,203 @@ export async function executeTransferWithSync(params: {
     transactions?: TransactionEntry[];
   }>;
 }): Promise<TransferExecutionResult> {
-  const validation = validateTransferWithAccounts(params.payload, params.accounts, {
-    checkClientBalance: true,
-  });
-  if (!validation.ok) {
-    throw new AppError(validation.message, { code: 'VALIDATION' });
+  const persistence = params.intentPersistence;
+  const persistenceStorage = persistence
+    ? persistence.storage ?? createBrowserTransferIntentStorage()
+    : null;
+
+  if (persistence && persistenceStorage) {
+    const probe = persistenceStorage.probe();
+    if (!probe.available) {
+      throw new AppError(probe.reason, { code: 'VALIDATION', retryable: false });
+    }
+
+    const loaded = persistenceStorage.loadActive({
+      mode: persistence.mode,
+      ownerUid: persistence.ownerUid,
+      spaceKind: persistence.spaceKind,
+      activeBusinessId: persistence.activeBusinessId,
+      accounts: params.accounts,
+      nowMs: persistence.nowMs,
+    });
+
+    if (loaded.status === 'CORRUPTED') {
+      throw new AppError(loaded.message, { code: 'CONFLICT', retryable: false });
+    }
+    if (loaded.status === 'EXPIRED') {
+      throw new AppError(loaded.message, { code: 'CONFLICT', retryable: false });
+    }
+    if (loaded.status === 'CONFLICT') {
+      throw new AppError(loaded.message, {
+        code: 'CONFLICT',
+        status: 409,
+        retryable: false,
+      });
+    }
+    if (loaded.status === 'RESTORED' && params.initiatedAttempts) {
+      params.initiatedAttempts.set(loaded.intent.transferGroupId, {
+        transferGroupId: loaded.intent.transferGroupId,
+        fingerprint: loaded.intent.fingerprint,
+      });
+    }
   }
 
-  const transferResult = await params.createTransfer(validation.data);
+  const parsedGroupId = transferGroupIdSchema.safeParse(params.payload.transferGroupId);
+  if (!parsedGroupId.success) {
+    throw new AppError(
+      parsedGroupId.error.issues[0]?.message ??
+        'La clé d’idempotence transferGroupId doit être un UUID valide.',
+      { code: 'VALIDATION', retryable: false }
+    );
+  }
+
+  const parsedOccurredAt = transferOccurredAtSchema.safeParse(params.payload.occurredAt);
+  if (!parsedOccurredAt.success) {
+    throw new AppError(
+      parsedOccurredAt.error.issues[0]?.message ??
+        'La date d’opération occurredAt est obligatoire et doit être au format ISO valide.',
+      { code: 'VALIDATION', retryable: false }
+    );
+  }
+
+  const payloadWithRequiredKeys: CreateTransferDto = {
+    ...params.payload,
+    transferGroupId: parsedGroupId.data,
+    occurredAt: parsedOccurredAt.data,
+  };
+
+  const structuralValidation = validateTransferWithAccounts(
+    payloadWithRequiredKeys,
+    params.accounts,
+    { checkClientBalance: false }
+  );
+  if (!structuralValidation.ok) {
+    throw new AppError(structuralValidation.message, { code: 'VALIDATION' });
+  }
+
+  const normalizedPayload = structuralValidation.data;
+  const attemptFingerprint = buildCanonicalTransferAttemptFingerprint(
+    normalizedPayload,
+    params.payload
+  );
+  const existingAttempt = params.initiatedAttempts?.get(parsedGroupId.data);
+  const isMatchingReplay =
+    existingAttempt !== undefined &&
+    existingAttempt.fingerprint === attemptFingerprint;
+
+  // Cas A (nouveau transfert) et Cas C (clé réutilisée avec payload différent) :
+  // on maintient le contrôle local de solde avant tout appel.
+  // Cas B (rejeu strictement identique d'une tentative déjà initiée) :
+  // on laisse le backend trancher idempotemment même si le solde local a diminué.
+  if (!isMatchingReplay) {
+    const balanceValidation = validateTransferWithAccounts(
+      payloadWithRequiredKeys,
+      params.accounts,
+      { checkClientBalance: true }
+    );
+    if (!balanceValidation.ok) {
+      throw new AppError(balanceValidation.message, { code: 'VALIDATION' });
+    }
+    if (!existingAttempt && params.initiatedAttempts) {
+      params.initiatedAttempts.set(parsedGroupId.data, {
+        transferGroupId: parsedGroupId.data,
+        fingerprint: attemptFingerprint,
+      });
+    }
+  }
+
+  if (persistence && persistenceStorage) {
+    const spaceContext = buildTransferIntentSpaceContext({
+      mode: persistence.mode,
+      spaceKind: persistence.spaceKind,
+      activeBusinessId: persistence.activeBusinessId,
+      personalSpaceId: persistence.personalSpaceId,
+      accounts: params.accounts,
+      sourceAccountId: normalizedPayload.sourceAccountId,
+      targetAccountId: normalizedPayload.targetAccountId,
+    });
+    const saveRes = persistenceStorage.saveInitiated({
+      mode: persistence.mode,
+      ownerUid: persistence.ownerUid,
+      spaceContext,
+      payload: normalizedPayload,
+      fingerprint: attemptFingerprint,
+      nowMs: persistence.nowMs,
+    });
+    if (!saveRes.ok) {
+      throw new AppError(saveRes.message, {
+        code: saveRes.status === 'CONFLICT' ? 'CONFLICT' : 'VALIDATION',
+        status: saveRes.status === 'CONFLICT' ? 409 : undefined,
+        retryable: false,
+      });
+    }
+  }
+
+  let transferResult: Awaited<ReturnType<typeof params.createTransfer>>;
+  try {
+    transferResult = await params.createTransfer(normalizedPayload);
+  } catch (err: unknown) {
+    if (persistence && persistenceStorage) {
+      const failure = classifyTransferFailure(err);
+      if (failure.disposition === 'CONFLICT') {
+        persistenceStorage.markConflict({
+          mode: persistence.mode,
+          ownerUid: persistence.ownerUid,
+          transferGroupId: parsedGroupId.data,
+          errorMessage: failure.message,
+          nowMs: persistence.nowMs,
+        });
+      } else if (failure.disposition === 'DEFINITIVE_REJECTION') {
+        persistenceStorage.removeIntent({
+          mode: persistence.mode,
+          ownerUid: persistence.ownerUid,
+          transferGroupId: parsedGroupId.data,
+        });
+        params.initiatedAttempts?.delete(parsedGroupId.data);
+      } else {
+        persistenceStorage.markUncertain({
+          mode: persistence.mode,
+          ownerUid: persistence.ownerUid,
+          transferGroupId: parsedGroupId.data,
+          errorMessage: failure.message,
+          nowMs: persistence.nowMs,
+        });
+      }
+    }
+    throw err;
+  }
+
   const transferGroupId =
     typeof transferResult?.transferGroupId === 'string'
       ? transferResult.transferGroupId.trim()
       : '';
   if (!transferGroupId) {
+    if (persistence && persistenceStorage) {
+      persistenceStorage.markUncertain({
+        mode: persistence.mode,
+        ownerUid: persistence.ownerUid,
+        transferGroupId: parsedGroupId.data,
+        errorMessage:
+          'Le transfert a répondu sans référence de groupe valide : état incertain conservé.',
+        nowMs: persistence.nowMs,
+      });
+    }
     throw new AppError(
       'Le transfert a été traité sans référence de groupe valide.',
       { code: 'SERVER', retryable: false }
     );
   }
+
+  // Confirmation effective côté serveur : suppression propre de l'intention persistée.
+  if (persistence && persistenceStorage) {
+    persistenceStorage.removeIntent({
+      mode: persistence.mode,
+      ownerUid: persistence.ownerUid,
+      transferGroupId: parsedGroupId.data,
+    });
+  }
+  params.initiatedAttempts?.delete(parsedGroupId.data);
+
   const entriesCount =
     typeof transferResult?.entriesCount === 'number' &&
     Number.isFinite(transferResult.entriesCount)
@@ -431,10 +736,10 @@ export async function executeTransferWithSync(params: {
   }
 
   const syncedSource = syncOk
-    ? syncedAccounts.find((a) => a.id === validation.data.sourceAccountId)
+    ? syncedAccounts.find((a) => a.id === normalizedPayload.sourceAccountId)
     : undefined;
   const syncedTarget = syncOk
-    ? syncedAccounts.find((a) => a.id === validation.data.targetAccountId)
+    ? syncedAccounts.find((a) => a.id === normalizedPayload.targetAccountId)
     : undefined;
   const hasPersistedBalances = Boolean(
     syncOk &&
@@ -475,7 +780,10 @@ export async function executeTransferWithSync(params: {
   };
 }
 
-export function useWorkspaceController(spaceKind: SpaceKind) {
+export function useWorkspaceController(
+  spaceKind: SpaceKind,
+  routeBusinessId?: string | null
+) {
   const {
     user,
     loading: authLoading,
@@ -523,6 +831,13 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [authActionPending, setAuthActionPending] = useState(false);
+  const [transferIntentState, setTransferIntentState] =
+    useState<TransferIntentUiState>({
+      status: 'NONE',
+      intent: null,
+      message: null,
+      storageAvailable: true,
+    });
 
   // Protège contre les réponses obsolètes (race conditions lors de changements d'utilisateur/déconnexion)
   const sessionEpochRef = useRef(0);
@@ -535,6 +850,13 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
   const signInRef = useRef(false);
   const convertingQuoteIdsRef = useRef<Set<string>>(new Set());
   const creditNotePendingIdsRef = useRef<Set<string>>(new Set());
+  const initiatedTransferAttemptsRef = useRef<TransferAttemptRegistry>(
+    createTransferAttemptRegistry()
+  );
+  const transferIntentStorage = useMemo(
+    () => createBrowserTransferIntentStorage(),
+    []
+  );
 
   const demoStoreRef = useRef<DemoWorkspaceStore | null>(null);
   if (!demoStoreRef.current) {
@@ -565,6 +887,7 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
   );
 
   const resetToEmptyWorkspaceState = useCallback(() => {
+    initiatedTransferAttemptsRef.current.clear();
     setPersonalSpace(null);
     setBusinessSpaces([]);
     setSelectedBusinessId(null);
@@ -599,6 +922,7 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
 
   const applyDemoWorkspaceState = useCallback(() => {
     const now = Date.now();
+    initiatedTransferAttemptsRef.current.clear();
     demoStoreRef.current?.reset();
     const store = demoStoreRef.current!;
 
@@ -1037,9 +1361,17 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
     if (!authReady || authLoading) return;
     sessionEpochRef.current += 1;
     const prevUid = prevUserUidRef.current;
-    prevUserUidRef.current = user?.uid ?? null;
+    const nextUid = user?.uid ?? null;
+    prevUserUidRef.current = nextUid;
+
+    if (prevUid && prevUid !== nextUid) {
+      // Changement d'utilisateur ou déconnexion : nettoyage strict des intentions de l'ancien utilisateur
+      transferIntentStorage.clearOwner('AUTHENTICATED', prevUid);
+      initiatedTransferAttemptsRef.current.clear();
+    }
 
     if (user) {
+      transferIntentStorage.clearAuthenticatedExcept(user.uid);
       setIsDemoMode(false);
       setWorkspaceReady(false);
       setFeedback(null);
@@ -1048,6 +1380,7 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
       resetToEmptyWorkspaceState();
       void loadCloudData({ clearStaleFirst: false });
     } else {
+      transferIntentStorage.clearAuthenticatedExcept('');
       setSyncError(null);
       if (!prevUid) {
         setFeedback(null);
@@ -1121,8 +1454,20 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
     logoutRef.current = true;
     setLoggingOut(true);
     setLogoutError(null);
+    const currentUid = user?.uid ?? null;
     try {
       await logout();
+      if (currentUid) {
+        transferIntentStorage.clearOwner('AUTHENTICATED', currentUid);
+      }
+      transferIntentStorage.clearAuthenticatedExcept('');
+      initiatedTransferAttemptsRef.current.clear();
+      setTransferIntentState({
+        status: 'NONE',
+        intent: null,
+        message: null,
+        storageAvailable: transferIntentStorage.probe().available,
+      });
       setLogoutError(null);
       setFeedback({
         kind: 'success',
@@ -1137,7 +1482,7 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
       logoutRef.current = false;
       setLoggingOut(false);
     }
-  }, [logout]);
+  }, [logout, transferIntentStorage, user?.uid]);
 
   const handleCreatePersonalSpace = useCallback(async () => {
     if (creatingPersonalRef.current) return;
@@ -1323,41 +1668,135 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
     [loadCloudData, repositories, syncDemoRepositoriesToState]
   );
 
+  const effectiveBusinessId =
+    spaceKind === 'BUSINESS' ? routeBusinessId ?? selectedBusinessId : null;
+  const activeTransferOwnerUid =
+    repositories.mode === 'AUTHENTICATED' ? user?.uid ?? '' : 'demo';
+
+  const syncTransferIntentFromStorage = useCallback(() => {
+    if (!authReady || authLoading) return;
+    if (repositories.mode === 'AUTHENTICATED' && !activeTransferOwnerUid) {
+      setTransferIntentState({
+        status: 'NONE',
+        intent: null,
+        message: null,
+        storageAvailable: transferIntentStorage.probe().available,
+      });
+      return;
+    }
+    const nextState = hydrateTransferAttemptRegistryFromStorage({
+      storage: transferIntentStorage,
+      registry: initiatedTransferAttemptsRef.current,
+      mode: repositories.mode,
+      ownerUid: activeTransferOwnerUid,
+      spaceKind,
+      activeBusinessId: effectiveBusinessId,
+      accounts,
+    });
+    setTransferIntentState(nextState);
+  }, [
+    accounts,
+    activeTransferOwnerUid,
+    authLoading,
+    authReady,
+    effectiveBusinessId,
+    repositories.mode,
+    spaceKind,
+    transferIntentStorage,
+  ]);
+
+  useEffect(() => {
+    syncTransferIntentFromStorage();
+  }, [syncTransferIntentFromStorage]);
+
+  const reconcileTransferIntent = useCallback(() => {
+    if (repositories.mode === 'AUTHENTICATED' && !activeTransferOwnerUid) {
+      return;
+    }
+    if (transferIntentState.status === 'CORRUPTED') {
+      transferIntentStorage.clearCorruptedKey(
+        repositories.mode,
+        activeTransferOwnerUid
+      );
+    } else if (transferIntentState.intent) {
+      transferIntentStorage.removeIntent({
+        mode: repositories.mode,
+        ownerUid: activeTransferOwnerUid,
+        transferGroupId: transferIntentState.intent.transferGroupId,
+      });
+      initiatedTransferAttemptsRef.current.delete(
+        transferIntentState.intent.transferGroupId
+      );
+    }
+    syncTransferIntentFromStorage();
+  }, [
+    activeTransferOwnerUid,
+    repositories.mode,
+    syncTransferIntentFromStorage,
+    transferIntentState.intent,
+    transferIntentState.status,
+    transferIntentStorage,
+  ]);
+
   const handleCreateTransfer = useCallback(
     async (payload: CreateTransferDto): Promise<TransferExecutionResult> => {
-      const result = await executeTransferWithSync({
-        payload,
-        accounts,
-        mode: repositories.mode,
-        createTransfer: (input) => repositories.ledger.createTransfer(input),
-        syncAfterTransfer: async () => {
-          if (repositories.mode === 'DEMO') {
-            const overview = await syncDemoRepositoriesToState();
+      try {
+        const result = await executeTransferWithSync({
+          payload,
+          accounts,
+          mode: repositories.mode,
+          initiatedAttempts: initiatedTransferAttemptsRef.current,
+          intentPersistence: {
+            storage: transferIntentStorage,
+            mode: repositories.mode,
+            ownerUid: activeTransferOwnerUid,
+            spaceKind,
+            activeBusinessId: effectiveBusinessId,
+            personalSpaceId: personalSpace?.id ?? null,
+          },
+          createTransfer: (input) => repositories.ledger.createTransfer(input),
+          syncAfterTransfer: async () => {
+            if (repositories.mode === 'DEMO') {
+              const overview = await syncDemoRepositoriesToState();
+              return {
+                ok: true,
+                accounts: overview.accounts,
+                transactions: overview.transactions,
+              };
+            }
+            const cloudSync = await loadCloudData();
             return {
-              ok: true,
-              accounts: overview.accounts,
-              transactions: overview.transactions,
+              ok: cloudSync.overviewOk,
+              accounts: cloudSync.accounts,
+              transactions: cloudSync.transactions,
             };
-          }
-          const cloudSync = await loadCloudData();
-          return {
-            ok: cloudSync.overviewOk,
-            accounts: cloudSync.accounts,
-            transactions: cloudSync.transactions,
-          };
-        },
-      });
+          },
+        });
 
-      setFeedback({
-        kind: result.balancesSynced ? 'success' : 'warning',
-        message: result.balancesSynced
-          ? 'Le transfert lié a bien été enregistré.'
-          : 'Le transfert lié a bien été enregistré. La mise à jour des soldes est en cours de synchronisation.',
-      });
+        setFeedback({
+          kind: result.balancesSynced ? 'success' : 'warning',
+          message: result.balancesSynced
+            ? 'Le transfert lié a bien été enregistré.'
+            : 'Le transfert lié a bien été enregistré. La mise à jour des soldes est en cours de synchronisation.',
+        });
 
-      return result;
+        return result;
+      } finally {
+        syncTransferIntentFromStorage();
+      }
     },
-    [accounts, loadCloudData, repositories, syncDemoRepositoriesToState]
+    [
+      accounts,
+      activeTransferOwnerUid,
+      effectiveBusinessId,
+      loadCloudData,
+      personalSpace?.id,
+      repositories,
+      spaceKind,
+      syncDemoRepositoriesToState,
+      syncTransferIntentFromStorage,
+      transferIntentStorage,
+    ]
   );
 
   useEffect(() => {
@@ -2220,6 +2659,8 @@ export function useWorkspaceController(spaceKind: SpaceKind) {
     clearLogoutError,
     pendingCompensationTx,
     setPendingCompensationTx,
+    transferIntentState,
+    reconcileTransferIntent,
     handleCreatePersonalSpace,
     handleCreateBusiness,
     handleCreateActivity,

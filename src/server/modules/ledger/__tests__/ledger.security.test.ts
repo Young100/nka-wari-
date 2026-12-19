@@ -4,29 +4,25 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { after, before, describe, it } from 'node:test';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import express from 'express';
-import { createPool, db } from '../../../../db/index.ts';
+import type { DecodedIdToken } from 'firebase-admin/auth';
 import {
   activities,
   businessSpaces,
+  documentCounters,
   financialAccounts,
   personalSpaces,
   transactions,
+  transfers,
   users,
 } from '../../../../db/schema.ts';
-import { createLedgerRouter, ledgerRouter } from '../ledger.router.ts';
 import type { AuthRequest } from '../../../../middleware/auth.ts';
-import type { DecodedIdToken } from 'firebase-admin/auth';
 import {
-  createLedgerAccount,
-  createLedgerCompensation,
-  createLedgerTransaction,
-  createLedgerTransfer,
-  decimalStringToCents,
-  LedgerHttpError,
-  parseAmountToCents,
-} from '../ledger.service.ts';
+  prepareDisposableTestDatabase,
+  teardownDisposableTestDatabase,
+  type DisposableTestDatabaseHandle,
+} from './disposable-test-db.ts';
 
 interface SeedContext {
   userA: {
@@ -49,7 +45,18 @@ interface SeedContext {
 }
 
 let ctx: SeedContext;
-const createdUserIds: number[] = [];
+let testDbHandle: DisposableTestDatabaseHandle | null = null;
+let createPool: typeof import('../../../../db/index.ts').createPool;
+let db: typeof import('../../../../db/index.ts').db;
+let createLedgerRouter: typeof import('../ledger.router.ts').createLedgerRouter;
+let ledgerRouter: typeof import('../ledger.router.ts').ledgerRouter;
+let createLedgerAccount: typeof import('../ledger.service.ts').createLedgerAccount;
+let createLedgerCompensation: typeof import('../ledger.service.ts').createLedgerCompensation;
+let createLedgerTransaction: typeof import('../ledger.service.ts').createLedgerTransaction;
+let createLedgerTransfer: typeof import('../ledger.service.ts').createLedgerTransfer;
+let decimalStringToCents: typeof import('../ledger.service.ts').decimalStringToCents;
+let LedgerHttpError: typeof import('../ledger.service.ts').LedgerHttpError;
+let parseAmountToCents: typeof import('../ledger.service.ts').parseAmountToCents;
 
 async function getAccountBalanceCents(accountId: number): Promise<bigint> {
   const rows = await db
@@ -78,6 +85,26 @@ function createDeferred() {
 
 describe('Nka Wari — Sécurité Ledger API (P0-5 & Durcissement Complémentaire)', () => {
   before(async () => {
+    testDbHandle = await prepareDisposableTestDatabase();
+
+    const [dbMod, routerMod, serviceMod] = await Promise.all([
+      import('../../../../db/index.ts'),
+      import('../ledger.router.ts'),
+      import('../ledger.service.ts'),
+    ]);
+
+    createPool = dbMod.createPool;
+    db = dbMod.db;
+    createLedgerRouter = routerMod.createLedgerRouter;
+    ledgerRouter = routerMod.ledgerRouter;
+    createLedgerAccount = serviceMod.createLedgerAccount;
+    createLedgerCompensation = serviceMod.createLedgerCompensation;
+    createLedgerTransaction = serviceMod.createLedgerTransaction;
+    createLedgerTransfer = serviceMod.createLedgerTransfer;
+    decimalStringToCents = serviceMod.decimalStringToCents;
+    LedgerHttpError = serviceMod.LedgerHttpError;
+    parseAmountToCents = serviceMod.parseAmountToCents;
+
     const suffix = crypto.randomUUID().slice(0, 8);
 
     const [uA] = await db
@@ -88,7 +115,6 @@ describe('Nka Wari — Sécurité Ledger API (P0-5 & Durcissement Complémentair
         fullName: 'Test User A',
       })
       .returning();
-    createdUserIds.push(uA.id);
 
     const [uB] = await db
       .insert(users)
@@ -98,7 +124,6 @@ describe('Nka Wari — Sécurité Ledger API (P0-5 & Durcissement Complémentair
         fullName: 'Test User B',
       })
       .returning();
-    createdUserIds.push(uB.id);
 
     const [psA] = await db
       .insert(personalSpaces)
@@ -186,22 +211,14 @@ describe('Nka Wari — Sécurité Ledger API (P0-5 & Durcissement Complémentair
   });
 
   after(async () => {
-    try {
-      if (createdUserIds.length > 0) {
-        // Respecter ON DELETE RESTRICT de transactions.account_id
-        await db
-          .delete(transactions)
-          .where(inArray(transactions.userId, createdUserIds));
-        await db
-          .delete(financialAccounts)
-          .where(inArray(financialAccounts.userId, createdUserIds));
-        await db
-          .delete(users)
-          .where(inArray(users.id, createdUserIds));
-      }
-    } finally {
-      await createPool().end();
-    }
+    await teardownDisposableTestDatabase(testDbHandle, {
+      closeAppPool: async () => {
+        if (createPool) {
+          await createPool().end();
+        }
+      },
+    });
+    testDbHandle = null;
   });
 
   describe('0. Contrôle d’accès HTTP (routeur Express)', () => {
@@ -357,7 +374,6 @@ describe('Nka Wari — Sécurité Ledger API (P0-5 & Durcissement Complémentair
           fullName: 'Sans Espace Perso',
         })
         .returning();
-      createdUserIds.push(uNoPersonal.id);
 
       await assert.rejects(
         () =>
@@ -489,6 +505,8 @@ describe('Nka Wari — Sécurité Ledger API (P0-5 & Durcissement Complémentair
         targetAccountId: accMaxDst.id,
         amount: '0.99',
         label: 'Test précision extrême',
+        transferGroupId: crypto.randomUUID(),
+        occurredAt: new Date().toISOString(),
       });
 
       assert.equal(
@@ -521,6 +539,8 @@ describe('Nka Wari — Sécurité Ledger API (P0-5 & Durcissement Complémentair
         targetAccountId: target.id,
         amount: 3500,
         label: 'Approvisionnement banque',
+        transferGroupId: crypto.randomUUID(),
+        occurredAt: new Date().toISOString(),
       });
       assert.equal(res.entriesCount, 2);
       assert.ok(res.transferGroupId);
@@ -554,6 +574,8 @@ describe('Nka Wari — Sécurité Ledger API (P0-5 & Durcissement Complémentair
             sourceAccountId: source.id,
             targetAccountId: target.id,
             amount: 5000,
+            transferGroupId: crypto.randomUUID(),
+            occurredAt: new Date().toISOString(),
           }),
         (err: unknown) => err instanceof LedgerHttpError && err.statusCode === 409
       );
@@ -577,6 +599,8 @@ describe('Nka Wari — Sécurité Ledger API (P0-5 & Durcissement Complémentair
             sourceAccountId: ctx.userB.personalAccId,
             targetAccountId: accA.id,
             amount: 1000,
+            transferGroupId: crypto.randomUUID(),
+            occurredAt: new Date().toISOString(),
           }),
         (err: unknown) => err instanceof LedgerHttpError && err.statusCode === 404
       );
@@ -587,6 +611,8 @@ describe('Nka Wari — Sécurité Ledger API (P0-5 & Durcissement Complémentair
             sourceAccountId: accA.id,
             targetAccountId: ctx.userB.personalAccId,
             amount: 1000,
+            transferGroupId: crypto.randomUUID(),
+            occurredAt: new Date().toISOString(),
           }),
         (err: unknown) => err instanceof LedgerHttpError && err.statusCode === 404
       );
@@ -621,6 +647,8 @@ describe('Nka Wari — Sécurité Ledger API (P0-5 & Durcissement Complémentair
               targetAccountId: target.id,
               amount: 7000,
               label: 'Transfert interrompu',
+              transferGroupId: crypto.randomUUID(),
+              occurredAt: new Date().toISOString(),
             },
             {
               afterAccountLock: () => {
@@ -667,12 +695,16 @@ describe('Nka Wari — Sécurité Ledger API (P0-5 & Durcissement Complémentair
           targetAccountId: target.id,
           amount: 8000,
           label: 'Concurrence #1',
+          transferGroupId: crypto.randomUUID(),
+          occurredAt: new Date().toISOString(),
         }),
         createLedgerTransfer(db, ctx.userA.id, {
           sourceAccountId: source.id,
           targetAccountId: target.id,
           amount: 8000,
           label: 'Concurrence #2',
+          transferGroupId: crypto.randomUUID(),
+          occurredAt: new Date().toISOString(),
         }),
       ]);
 
@@ -798,6 +830,8 @@ describe('Nka Wari — Sécurité Ledger API (P0-5 & Durcissement Complémentair
         targetAccountId: dst.id,
         amount: 4000,
         label: 'Transfert protégé',
+        transferGroupId: crypto.randomUUID(),
+        occurredAt: new Date().toISOString(),
       });
 
       const legs = await db
@@ -1062,6 +1096,8 @@ describe('Nka Wari — Sécurité Ledger API (P0-5 & Durcissement Complémentair
           targetAccountId: target.id,
           amount: 8000,
           label: 'Transfert concurrent 8000',
+          transferGroupId: crypto.randomUUID(),
+          occurredAt: new Date().toISOString(),
         }),
       ]);
 
@@ -1128,6 +1164,8 @@ describe('Nka Wari — Sécurité Ledger API (P0-5 & Durcissement Complémentair
             sourceAccountId: src.id,
             targetAccountId: dst.id,
             amount: 8000,
+            transferGroupId: crypto.randomUUID(),
+            occurredAt: new Date().toISOString(),
           },
           {
             afterAccountLock: async () => {
@@ -1209,6 +1247,8 @@ describe('Nka Wari — Sécurité Ledger API (P0-5 & Durcissement Complémentair
           sourceAccountId: src.id,
           targetAccountId: dst.id,
           amount: 8000,
+          transferGroupId: crypto.randomUUID(),
+          occurredAt: new Date().toISOString(),
         }).finally(() => {
           transferFinishedBeforeUnlock = true;
         });
@@ -1365,39 +1405,74 @@ describe('Nka Wari — Sécurité Ledger API (P0-5 & Durcissement Complémentair
           const u = await client.query(
             "INSERT INTO public.users (uid, email, full_name) VALUES ('test-idx-uid', 'idx@test.local', 'Test Idx') RETURNING id"
           );
-          const acc = await client.query(
-            "INSERT INTO public.financial_accounts (user_id, space_type, name, account_kind, currency) VALUES ($1, 'PERSONAL', 'Idx Acc', 'CASH', 'XOF') RETURNING id",
-            [u.rows[0].id]
+          const testUserId = Number(u.rows[0].id);
+
+          // Contexte applicatif transactionnel local requis par fn_allocate_document_reference
+          await client.query(
+            "SELECT pg_catalog.set_config('nkawari.auth_user_id', $1, true)",
+            [String(testUserId)]
           );
 
-          // Plusieurs NULL sont autorisés (écritures normales)
+          const ps = await client.query(
+            "INSERT INTO public.personal_spaces (user_id, label, primary_currency) VALUES ($1, 'Idx Perso', 'XOF') RETURNING id",
+            [testUserId]
+          );
+          const personalSpaceId = Number(ps.rows[0].id);
+
+          const acc = await client.query(
+            "INSERT INTO public.financial_accounts (user_id, space_type, scope_id, personal_space_id, name, account_kind, currency) VALUES ($1, 'PERSONAL', $2, $2, 'Idx Acc', 'CASH', 'XOF') RETURNING id",
+            [testUserId, personalSpaceId]
+          );
+          const accountId = Number(acc.rows[0].id);
+
+          const nowRes = await client.query('SELECT now() AS tx_now');
+          const txNow = nowRes.rows[0].tx_now;
+
+          const allocRef = async (): Promise<string> => {
+            const refRes = await client.query(
+              "SELECT public.fn_allocate_document_reference($1::integer, 'PERSONAL'::text, $2::integer, 'NW'::text, $3::timestamptz) AS reference",
+              [testUserId, personalSpaceId, txNow]
+            );
+            return String(refRes.rows[0].reference);
+          };
+
+          const refNull1 = await allocRef();
+          const refNull2 = await allocRef();
+          const refOrig = await allocRef();
+          const refComp1 = await allocRef();
+          const refComp2 = await allocRef();
+
+          // Plusieurs NULL sont autorisés sur reversal_of_id (écritures normales conformes POST_PHASE2)
           await client.query(
-            "INSERT INTO public.transactions (user_id, account_id, space_type, direction, entry_kind, amount, currency, category, label, reversal_of_id) VALUES ($1, $2, 'PERSONAL', 'CREDIT', 'INCOME', 100.00, 'XOF', 'Test', 'Null 1', NULL), ($1, $2, 'PERSONAL', 'CREDIT', 'INCOME', 200.00, 'XOF', 'Test', 'Null 2', NULL)",
-            [u.rows[0].id, acc.rows[0].id]
+            "INSERT INTO public.transactions (user_id, account_id, space_type, scope_id, personal_space_id, direction, entry_kind, amount, currency, category, label, reference_code, reversal_of_id, occurred_at) VALUES ($1, $2, 'PERSONAL', $3, $3, 'CREDIT', 'INCOME', 100.00, 'XOF', 'Test', 'Null 1', $4, NULL, $6), ($1, $2, 'PERSONAL', $3, $3, 'CREDIT', 'INCOME', 200.00, 'XOF', 'Test', 'Null 2', $5, NULL, $6)",
+            [testUserId, accountId, personalSpaceId, refNull1, refNull2, txNow]
           );
 
           const orig = await client.query(
-            "INSERT INTO public.transactions (user_id, account_id, space_type, direction, entry_kind, amount, currency, category, label, reversal_of_id) VALUES ($1, $2, 'PERSONAL', 'DEBIT', 'EXPENSE', 50.00, 'XOF', 'Test', 'Orig', NULL) RETURNING id",
-            [u.rows[0].id, acc.rows[0].id]
+            "INSERT INTO public.transactions (user_id, account_id, space_type, scope_id, personal_space_id, direction, entry_kind, amount, currency, category, label, reference_code, reversal_of_id, occurred_at) VALUES ($1, $2, 'PERSONAL', $3, $3, 'DEBIT', 'EXPENSE', 50.00, 'XOF', 'Test', 'Orig', $4, NULL, $5) RETURNING id",
+            [testUserId, accountId, personalSpaceId, refOrig, txNow]
           );
 
           await client.query(
-            "INSERT INTO public.transactions (user_id, account_id, space_type, direction, entry_kind, amount, currency, category, label, reversal_of_id) VALUES ($1, $2, 'PERSONAL', 'CREDIT', 'COMPENSATION', 50.00, 'XOF', 'Correction', 'Comp 1', $3)",
-            [u.rows[0].id, acc.rows[0].id, orig.rows[0].id]
+            "INSERT INTO public.transactions (user_id, account_id, space_type, scope_id, personal_space_id, direction, entry_kind, amount, currency, category, label, reference_code, reversal_of_id, occurred_at) VALUES ($1, $2, 'PERSONAL', $3, $3, 'CREDIT', 'COMPENSATION', 50.00, 'XOF', 'Correction', 'Comp 1', $4, $5, $6)",
+            [testUserId, accountId, personalSpaceId, refComp1, orig.rows[0].id, txNow]
           );
 
           await client.query('SAVEPOINT sp_dup');
           await assert.rejects(
             () =>
               client.query(
-                "INSERT INTO public.transactions (user_id, account_id, space_type, direction, entry_kind, amount, currency, category, label, reversal_of_id) VALUES ($1, $2, 'PERSONAL', 'CREDIT', 'COMPENSATION', 50.00, 'XOF', 'Correction', 'Comp 2', $3)",
-                [u.rows[0].id, acc.rows[0].id, orig.rows[0].id]
+                "INSERT INTO public.transactions (user_id, account_id, space_type, scope_id, personal_space_id, direction, entry_kind, amount, currency, category, label, reference_code, reversal_of_id, occurred_at) VALUES ($1, $2, 'PERSONAL', $3, $3, 'CREDIT', 'COMPENSATION', 50.00, 'XOF', 'Correction', 'Comp 2', $4, $5, $6)",
+                [testUserId, accountId, personalSpaceId, refComp2, orig.rows[0].id, txNow]
               ),
             (err: unknown) =>
               typeof err === 'object' &&
               err !== null &&
               'code' in err &&
-              (err as { code?: unknown }).code === '23505'
+              (err as { code?: unknown }).code === '23505' &&
+              'constraint' in err &&
+              (err as { constraint?: unknown }).constraint ===
+                'uq_transactions_reversal_of_id'
           );
           await client.query('ROLLBACK TO SAVEPOINT sp_dup');
         } finally {
@@ -1406,6 +1481,301 @@ describe('Nka Wari — Sécurité Ledger API (P0-5 & Durcissement Complémentair
       } finally {
         client.release();
       }
+    });
+  });
+
+  describe('7. Idempotence réelle des transferts sur PostgreSQL 18.7 (Lot 2.3-C.1)', () => {
+    it('rejoue idempotemment après réponse perdue sans consommer document_counters ni dupliquer transfers/transactions', async () => {
+      const src = await createLedgerAccount(db, ctx.userA.id, {
+        spaceType: 'PERSONAL',
+        name: 'PG Idem Source',
+        accountKind: 'CASH',
+        currency: 'XOF',
+        openingBalance: 50000,
+      });
+      const dst = await createLedgerAccount(db, ctx.userA.id, {
+        spaceType: 'PERSONAL',
+        name: 'PG Idem Target',
+        accountKind: 'BANK',
+        currency: 'XOF',
+        openingBalance: 10000,
+      });
+
+      const stableGroupId = crypto.randomUUID();
+      const stableOccurredAt = new Date().toISOString();
+
+      const first = await createLedgerTransfer(db, ctx.userA.id, {
+        sourceAccountId: src.id,
+        targetAccountId: dst.id,
+        amount: 35000,
+        label: 'Rejeu PG réel',
+        transferGroupId: stableGroupId,
+        occurredAt: stableOccurredAt,
+      });
+
+      const countersAfterFirst = await db
+        .select({
+          docType: documentCounters.docType,
+          lastValue: documentCounters.lastValue,
+        })
+        .from(documentCounters)
+        .where(
+          and(
+            eq(documentCounters.userId, ctx.userA.id),
+            eq(documentCounters.spaceType, 'PERSONAL'),
+            eq(documentCounters.scopeId, ctx.userA.personalSpaceId)
+          )
+        );
+
+      // Rejeu exact même alors que le solde disponible restant (15 000) < montant initial (35 000)
+      const replay = await createLedgerTransfer(db, ctx.userA.id, {
+        sourceAccountId: src.id,
+        targetAccountId: dst.id,
+        amount: 35000,
+        label: 'Rejeu PG réel',
+        transferGroupId: stableGroupId,
+        occurredAt: stableOccurredAt,
+      });
+
+      assert.deepEqual(replay, first);
+
+      const countersAfterReplay = await db
+        .select({
+          docType: documentCounters.docType,
+          lastValue: documentCounters.lastValue,
+        })
+        .from(documentCounters)
+        .where(
+          and(
+            eq(documentCounters.userId, ctx.userA.id),
+            eq(documentCounters.spaceType, 'PERSONAL'),
+            eq(documentCounters.scopeId, ctx.userA.personalSpaceId)
+          )
+        );
+      assert.deepEqual(countersAfterReplay, countersAfterFirst);
+
+      const parentRows = await db
+        .select({ id: transfers.id })
+        .from(transfers)
+        .where(eq(transfers.transferGroupId, stableGroupId));
+      assert.equal(parentRows.length, 1);
+
+      const legRows = await db
+        .select({ id: transactions.id, direction: transactions.direction })
+        .from(transactions)
+        .where(eq(transactions.transferGroupId, stableGroupId));
+      assert.equal(legRows.length, 2);
+      assert.equal(await getAccountBalanceCents(Number(src.id)), 1500000n);
+      assert.equal(await getAccountBalanceCents(Number(dst.id)), 4500000n);
+    });
+
+    it('sérialise deux appels strictement concurrents portant la même clé transferGroupId via pg_advisory_xact_lock', async () => {
+      const src = await createLedgerAccount(db, ctx.userA.id, {
+        spaceType: 'PERSONAL',
+        name: 'PG Conc Idem Src',
+        accountKind: 'CASH',
+        currency: 'XOF',
+        openingBalance: 40000,
+      });
+      const dst = await createLedgerAccount(db, ctx.userA.id, {
+        spaceType: 'PERSONAL',
+        name: 'PG Conc Idem Dst',
+        accountKind: 'BANK',
+        currency: 'XOF',
+        openingBalance: 0,
+      });
+
+      const sharedKey = crypto.randomUUID();
+      const sharedOccurredAt = new Date().toISOString();
+
+      const results = await Promise.allSettled([
+        createLedgerTransfer(db, ctx.userA.id, {
+          sourceAccountId: src.id,
+          targetAccountId: dst.id,
+          amount: 12000,
+          label: 'Concurrence même clé',
+          transferGroupId: sharedKey,
+          occurredAt: sharedOccurredAt,
+        }),
+        createLedgerTransfer(db, ctx.userA.id, {
+          sourceAccountId: src.id,
+          targetAccountId: dst.id,
+          amount: 12000,
+          label: 'Concurrence même clé',
+          transferGroupId: sharedKey,
+          occurredAt: sharedOccurredAt,
+        }),
+      ]);
+
+      assert.equal(results[0].status, 'fulfilled');
+      assert.equal(results[1].status, 'fulfilled');
+      if (results[0].status === 'fulfilled' && results[1].status === 'fulfilled') {
+        assert.deepEqual(results[0].value, results[1].value);
+      }
+
+      const parentRows = await db
+        .select({ id: transfers.id })
+        .from(transfers)
+        .where(eq(transfers.transferGroupId, sharedKey));
+      assert.equal(parentRows.length, 1);
+
+      const legRows = await db
+        .select({ id: transactions.id })
+        .from(transactions)
+        .where(eq(transactions.transferGroupId, sharedKey));
+      assert.equal(legRows.length, 2);
+      assert.equal(await getAccountBalanceCents(Number(src.id)), 2800000n);
+      assert.equal(await getAccountBalanceCents(Number(dst.id)), 1200000n);
+    });
+
+    it('rejette en 409 sans divulgation : même clé + montant/comptes différents, ou clé d’un autre utilisateur', async () => {
+      const acc1 = await createLedgerAccount(db, ctx.userA.id, {
+        spaceType: 'PERSONAL',
+        name: 'PG Conflict Acc1',
+        accountKind: 'CASH',
+        currency: 'XOF',
+        openingBalance: 60000,
+      });
+      const acc2 = await createLedgerAccount(db, ctx.userA.id, {
+        spaceType: 'PERSONAL',
+        name: 'PG Conflict Acc2',
+        accountKind: 'BANK',
+        currency: 'XOF',
+        openingBalance: 0,
+      });
+      const acc3 = await createLedgerAccount(db, ctx.userA.id, {
+        spaceType: 'PERSONAL',
+        name: 'PG Conflict Acc3',
+        accountKind: 'BANK',
+        currency: 'XOF',
+        openingBalance: 0,
+      });
+
+      const userAKey = crypto.randomUUID();
+      const userAOccurredAt = new Date().toISOString();
+      await createLedgerTransfer(db, ctx.userA.id, {
+        sourceAccountId: acc1.id,
+        targetAccountId: acc2.id,
+        amount: 10000,
+        label: 'Initial A',
+        transferGroupId: userAKey,
+        occurredAt: userAOccurredAt,
+      });
+
+      // Même clé, montant différent -> 409
+      await assert.rejects(
+        () =>
+          createLedgerTransfer(db, ctx.userA.id, {
+            sourceAccountId: acc1.id,
+            targetAccountId: acc2.id,
+            amount: 15000,
+            label: 'Initial A',
+            transferGroupId: userAKey,
+            occurredAt: userAOccurredAt,
+          }),
+        (err: unknown) => err instanceof LedgerHttpError && err.statusCode === 409
+      );
+
+      // Même clé, comptes différents -> 409
+      await assert.rejects(
+        () =>
+          createLedgerTransfer(db, ctx.userA.id, {
+            sourceAccountId: acc1.id,
+            targetAccountId: acc3.id,
+            amount: 10000,
+            label: 'Initial A',
+            transferGroupId: userAKey,
+            occurredAt: userAOccurredAt,
+          }),
+        (err: unknown) => err instanceof LedgerHttpError && err.statusCode === 409
+      );
+
+      // Même clé utilisée par User B -> 409 sans fuite sur le transfert de User A
+      const accB2 = await createLedgerAccount(db, ctx.userB.id, {
+        spaceType: 'PERSONAL',
+        personalSpaceId: ctx.userB.personalSpaceId,
+        name: 'PG Conflict B2',
+        accountKind: 'BANK',
+        currency: 'XOF',
+        openingBalance: 0,
+      });
+
+      await assert.rejects(
+        () =>
+          createLedgerTransfer(db, ctx.userB.id, {
+            sourceAccountId: ctx.userB.personalAccId,
+            targetAccountId: accB2.id,
+            amount: 10000,
+            label: 'Initial A',
+            transferGroupId: userAKey,
+            occurredAt: userAOccurredAt,
+          }),
+        (err: unknown) =>
+          err instanceof LedgerHttpError &&
+          err.statusCode === 409 &&
+          !/Initial A|acc1|acc2/i.test(err.message)
+      );
+    });
+
+    it('libère la clé si la transaction rollback avant commit et respecte le trigger DEFERRABLE fn_verify_transfer_two_legs', async () => {
+      const src = await createLedgerAccount(db, ctx.userA.id, {
+        spaceType: 'PERSONAL',
+        name: 'PG Rollback Idem Src',
+        accountKind: 'CASH',
+        currency: 'XOF',
+        openingBalance: 25000,
+      });
+      const dst = await createLedgerAccount(db, ctx.userA.id, {
+        spaceType: 'PERSONAL',
+        name: 'PG Rollback Idem Dst',
+        accountKind: 'BANK',
+        currency: 'XOF',
+        openingBalance: 0,
+      });
+
+      const key = crypto.randomUUID();
+      const occurredAt = new Date().toISOString();
+
+      await assert.rejects(
+        () =>
+          createLedgerTransfer(
+            db,
+            ctx.userA.id,
+            {
+              sourceAccountId: src.id,
+              targetAccountId: dst.id,
+              amount: 5000,
+              label: 'Rollback avant commit',
+              transferGroupId: key,
+              occurredAt,
+            },
+            {
+              afterAccountLock: () => {
+                throw new Error('Panne simulée avant commit');
+              },
+            }
+          ),
+        /Panne simulée avant commit/
+      );
+
+      // Aucun transfert ni jambe persisté ; le trigger DEFERRABLE n'a pas été violé ; la clé peut réussir ensuite
+      const committed = await createLedgerTransfer(db, ctx.userA.id, {
+        sourceAccountId: src.id,
+        targetAccountId: dst.id,
+        amount: 5000,
+        label: 'Rollback avant commit',
+        transferGroupId: key,
+        occurredAt,
+      });
+      assert.equal(committed.transferGroupId, key);
+
+      const anomalyCount = await db.execute(
+        sql`SELECT COUNT(*)::int AS cnt FROM public.transfers t WHERE t.transfer_group_id = ${key}::uuid AND (SELECT COUNT(*) FROM public.transactions tx WHERE tx.transfer_id = t.id) <> 2`
+      );
+      const cnt = Number(
+        (anomalyCount as { rows?: Array<{ cnt?: number }> }).rows?.[0]?.cnt ?? 0
+      );
+      assert.equal(cnt, 0);
     });
   });
 });

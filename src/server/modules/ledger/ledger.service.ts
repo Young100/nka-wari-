@@ -1,11 +1,15 @@
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
-import crypto from 'node:crypto';
 import {
   assertValidDbUserId,
   type DatabaseClient,
   type DatabaseTransaction,
   runAuthenticatedTransaction,
 } from '../../../db/index.ts';
+import {
+  extractPostgresErrorDetails,
+  mapPostgresError,
+  type PgErrorDetails,
+} from '../../../db/pg-errors.ts';
 import {
   activities,
   businessSpaces,
@@ -62,19 +66,40 @@ const NW_REFERENCE_REGEX = /^NW-(\d{4})-(\d{6})$/;
 const TRF_REFERENCE_REGEX = /^TRF-(\d{4})-(\d{6})$/;
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 const MIN_LEDGER_UTC_YEAR = 2000;
 const MAX_LEDGER_UTC_YEAR = 9999;
 
+export interface LedgerHttpErrorMetadata {
+  cause?: unknown;
+  sqlState?: string | null;
+  constraintName?: string | null;
+  tableName?: string | null;
+  columnName?: string | null;
+}
+
 export class LedgerHttpError extends Error {
   readonly statusCode: 400 | 401 | 403 | 404 | 409 | 500;
+  readonly sqlState: string | null;
+  readonly constraintName: string | null;
+  readonly tableName: string | null;
+  readonly columnName: string | null;
 
   constructor(
     statusCode: 400 | 401 | 403 | 404 | 409 | 500,
-    message: string
+    message: string,
+    metadata?: LedgerHttpErrorMetadata
   ) {
-    super(message);
+    super(
+      message,
+      metadata?.cause !== undefined ? { cause: metadata.cause } : undefined
+    );
     this.name = 'LedgerHttpError';
     this.statusCode = statusCode;
+    this.sqlState = metadata?.sqlState ?? null;
+    this.constraintName = metadata?.constraintName ?? null;
+    this.tableName = metadata?.tableName ?? null;
+    this.columnName = metadata?.columnName ?? null;
   }
 }
 
@@ -308,21 +333,88 @@ function parseLedgerOccurredAt(raw: unknown): Date {
   return parsedDate;
 }
 
-function parseOptionalTransferGroupId(raw: unknown): string {
+function parseRequiredTransferGroupId(raw: unknown): string {
   if (raw === undefined || raw === null || raw === '') {
-    return crypto.randomUUID();
+    throw new LedgerHttpError(
+      400,
+      'La clé d’idempotence transferGroupId est obligatoire.'
+    );
   }
   if (typeof raw !== 'string') {
     throw new LedgerHttpError(400, 'Identifiant transferGroupId invalide.');
   }
   const normalized = raw.trim().toLowerCase();
-  if (!UUID_REGEX.test(normalized)) {
+  if (!UUID_REGEX.test(normalized) || normalized === NIL_UUID) {
     throw new LedgerHttpError(
       400,
-      'Identifiant transferGroupId invalide : format UUID attendu.'
+      'Identifiant transferGroupId invalide : format UUID valide attendu.'
     );
   }
   return normalized;
+}
+
+function parseRequiredTransferOccurredAt(raw: unknown): Date {
+  if (raw === undefined || raw === null || raw === '') {
+    throw new LedgerHttpError(
+      400,
+      'La date d’opération occurredAt est obligatoire.'
+    );
+  }
+  if (typeof raw !== 'string') {
+    throw new LedgerHttpError(400, 'La date d’opération occurredAt est invalide.');
+  }
+
+  const trimmed = raw.trim();
+  if (!trimmed || !trimmed.includes('T')) {
+    throw new LedgerHttpError(
+      400,
+      'La date d’opération occurredAt doit être un horodatage ISO-8601 valide.'
+    );
+  }
+
+  const ymd = trimmed.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) {
+    throw new LedgerHttpError(
+      400,
+      'La date d’opération occurredAt doit être un horodatage ISO-8601 valide.'
+    );
+  }
+
+  const [inY, inM, inD] = ymd.split('-').map(Number);
+  const calendarCheck = new Date(Date.UTC(inY, inM - 1, inD));
+  const validCalendarYmd =
+    calendarCheck.getUTCFullYear() === inY &&
+    calendarCheck.getUTCMonth() === inM - 1 &&
+    calendarCheck.getUTCDate() === inD;
+  if (!validCalendarYmd) {
+    throw new LedgerHttpError(
+      400,
+      'La date d’opération occurredAt ne correspond pas à une date calendaire valide.'
+    );
+  }
+
+  const parsedDate = new Date(trimmed);
+  const timeMs = parsedDate.getTime();
+  if (Number.isNaN(timeMs) || !Number.isFinite(timeMs)) {
+    throw new LedgerHttpError(
+      400,
+      'La date d’opération occurredAt doit être un horodatage ISO-8601 valide.'
+    );
+  }
+
+  const utcYear = parsedDate.getUTCFullYear();
+  if (
+    !Number.isInteger(utcYear) ||
+    utcYear < MIN_LEDGER_UTC_YEAR ||
+    utcYear > MAX_LEDGER_UTC_YEAR
+  ) {
+    throw new LedgerHttpError(
+      400,
+      'La date d’opération occurredAt doit correspondre à une année UTC comprise entre 2000 et 9999.'
+    );
+  }
+
+  return parsedDate;
 }
 
 interface ResolvedAccountScope {
@@ -472,6 +564,104 @@ async function allocateNwReference(
   );
 }
 
+interface LockedTransactionForCompensation {
+  id: number;
+  accountId: number;
+  spaceType: string;
+  scopeId: number | null;
+  personalSpaceId: number | null;
+  businessSpaceId: number | null;
+  activityId: number | null;
+  direction: string;
+  entryKind: string;
+  amount: string;
+  currency: string;
+  label: string;
+  status: string;
+  transferId: number | null;
+  transferGroupId: string | null;
+  reversalOfId: number | null;
+}
+
+function parseStrictPositiveIntField(value: unknown, fieldName: string): number {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) {
+    return value;
+  }
+  if (typeof value === 'string' && /^[1-9]\d*$/.test(value.trim())) {
+    const parsed = Number(value.trim());
+    if (Number.isSafeInteger(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+  throw new Error(
+    `Donnée retournée par fn_lock_transaction_for_compensation invalide (${fieldName}).`
+  );
+}
+
+function parseNullablePositiveIntField(
+  value: unknown,
+  fieldName: string
+): number | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  return parseStrictPositiveIntField(value, fieldName);
+}
+
+function parseStrictTextField(value: unknown, fieldName: string): string {
+  if (typeof value !== 'string') {
+    throw new Error(
+      `Donnée retournée par fn_lock_transaction_for_compensation invalide (${fieldName}).`
+    );
+  }
+  return value;
+}
+
+function parseNullableTextField(
+  value: unknown,
+  fieldName: string
+): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  return parseStrictTextField(value, fieldName);
+}
+
+function mapLockedTransactionRow(
+  row: Record<string, unknown>
+): LockedTransactionForCompensation {
+  return {
+    id: parseStrictPositiveIntField(row.id, 'id'),
+    accountId: parseStrictPositiveIntField(row.account_id, 'account_id'),
+    spaceType: parseStrictTextField(row.space_type, 'space_type'),
+    scopeId: parseNullablePositiveIntField(row.scope_id, 'scope_id'),
+    personalSpaceId: parseNullablePositiveIntField(
+      row.personal_space_id,
+      'personal_space_id'
+    ),
+    businessSpaceId: parseNullablePositiveIntField(
+      row.business_space_id,
+      'business_space_id'
+    ),
+    activityId: parseNullablePositiveIntField(row.activity_id, 'activity_id'),
+    direction: parseStrictTextField(row.direction, 'direction'),
+    entryKind: parseStrictTextField(row.entry_kind, 'entry_kind'),
+    amount: parseStrictTextField(row.amount, 'amount'),
+    currency: parseStrictTextField(row.currency, 'currency'),
+    label: parseStrictTextField(row.label, 'label'),
+    status: parseStrictTextField(row.status, 'status'),
+    transferId: parseNullablePositiveIntField(row.transfer_id, 'transfer_id'),
+    transferGroupId: parseNullableTextField(
+      row.transfer_group_id,
+      'transfer_group_id'
+    ),
+    reversalOfId: parseNullablePositiveIntField(
+      row.reversal_of_id,
+      'reversal_of_id'
+    ),
+  };
+}
+
 /**
  * Verrouille de manière déterministe (ordre croissant d'identifiant) une ou plusieurs lignes
  * de financial_accounts appartenant à dbUserId avant toute lecture de solde ou insertion d'écriture.
@@ -518,33 +708,6 @@ async function computeAccountBalanceCents(
     );
 
   return decimalStringToCents(balanceRow?.balance ?? '0');
-}
-
-function extractPgErrorConstraintAndCode(error: unknown): {
-  code: string | null;
-  constraint: string | null;
-} {
-  let current: unknown = error;
-  const visited = new Set<object>();
-  for (
-    let depth = 0;
-    depth < 12 &&
-    typeof current === 'object' &&
-    current !== null &&
-    !visited.has(current);
-    depth += 1
-  ) {
-    visited.add(current);
-    const rec = current as { code?: unknown; constraint?: unknown; cause?: unknown };
-    if (typeof rec.code === 'string' && rec.code.length > 0) {
-      return {
-        code: rec.code,
-        constraint: typeof rec.constraint === 'string' ? rec.constraint : null,
-      };
-    }
-    current = rec.cause;
-  }
-  return { code: null, constraint: null };
 }
 
 export async function listUserTransactions(
@@ -1033,6 +1196,87 @@ export interface TransferTransactionHooks {
   afterAccountLock?: (tx: LedgerTransaction) => Promise<void> | void;
 }
 
+function createLedgerHttpErrorFromPg(
+  statusCode: 400 | 401 | 403 | 404 | 409 | 500,
+  message: string,
+  cause: unknown,
+  pgDetails: PgErrorDetails | null
+): LedgerHttpError {
+  return new LedgerHttpError(statusCode, message, {
+    cause,
+    sqlState: pgDetails?.code ?? null,
+    constraintName: pgDetails?.constraint ?? null,
+    tableName: pgDetails?.table ?? null,
+    columnName: pgDetails?.column ?? null,
+  });
+}
+
+function mapTransferRpcError(error: unknown): Error {
+  if (error instanceof LedgerHttpError) {
+    return error;
+  }
+
+  const pgDetails = extractPostgresErrorDetails(error);
+  if (!pgDetails) {
+    return error instanceof Error
+      ? error
+      : new LedgerHttpError(
+          500,
+          'Erreur interne lors de l’exécution du transfert.',
+          { cause: error }
+        );
+  }
+
+  if (pgDetails.code === 'P0002') {
+    return createLedgerHttpErrorFromPg(
+      404,
+      'Compte source ou destination introuvable ou inaccessible.',
+      error,
+      pgDetails
+    );
+  }
+
+  if (pgDetails.code === 'XX001') {
+    console.error('Anomalie interne détectée dans fn_create_transfer_atomic [XX001]', {
+      sqlState: pgDetails.code,
+      constraintName: pgDetails.constraint,
+      tableName: pgDetails.table,
+      columnName: pgDetails.column,
+    });
+    return createLedgerHttpErrorFromPg(
+      500,
+      'Anomalie interne détectée lors de la vérification du transfert.',
+      error,
+      pgDetails
+    );
+  }
+
+  if (
+    pgDetails.code === '23505' &&
+    (pgDetails.constraint === 'uq_transfers_transfer_group_id' ||
+      pgDetails.constraint === 'uq_transactions_transfer_group_direction' ||
+      pgDetails.constraint === null)
+  ) {
+    return createLedgerHttpErrorFromPg(
+      409,
+      'Conflit d’idempotence : cette clé de transfert est déjà utilisée pour une autre opération.',
+      error,
+      pgDetails
+    );
+  }
+
+  const mapped = mapPostgresError(error, {
+    fallbackMessage: 'Erreur interne lors de l’exécution du transfert.',
+  });
+  return new LedgerHttpError(mapped.statusCode, mapped.clientMessage, {
+    cause: error,
+    sqlState: mapped.sqlState,
+    constraintName: mapped.constraintName,
+    tableName: mapped.tableName,
+    columnName: mapped.columnName,
+  });
+}
+
 export async function createLedgerTransfer(
   database: LedgerDatabase,
   dbUserId: number,
@@ -1094,85 +1338,48 @@ export async function createLedgerTransfer(
     }
   }
 
-  const resolvedTransferGroupId = parseOptionalTransferGroupId(
+  const resolvedTransferGroupId = parseRequiredTransferGroupId(
     body?.transferGroupId
   );
-  const occurredAtDate = parseLedgerOccurredAt(body?.occurredAt);
+  const occurredAtDate = parseRequiredTransferOccurredAt(body?.occurredAt);
+  const formattedAmount = centsToDecimalString(amountCents);
+  const occurredAtIso = occurredAtDate.toISOString();
 
   return runAuthenticatedTransaction(
     validUserId,
     async (tx) => {
-      // Verrouillage déterministe des comptes (ordre croissant d'ID) avant lecture de solde et RPC SQL.
-      const lockedAccounts = await lockOwnedAccountsForUpdate(
-        tx,
-        [sourceId, targetId],
-        validUserId
-      );
+      // L'acquisition du verrou d'idempotence (pg_advisory_xact_lock), la détection de rejeu,
+      // le verrouillage déterministe des comptes (ORDER BY id ASC FOR UPDATE), la vérification
+      // du solde et l'allocation des références TRF/NW sont entièrement délégués à
+      // public.fn_create_transfer_atomic().
+      let execResult: unknown;
+      try {
+        execResult = await tx.execute(
+          sql`SELECT transfer_id, transfer_group_id, transfer_reference, debit_reference_code, credit_reference_code, occurred_at
+              FROM public.fn_create_transfer_atomic(
+                ${validUserId}::integer,
+                ${sourceId}::integer,
+                ${targetId}::integer,
+                ${formattedAmount}::numeric(18, 2),
+                ${label}::text,
+                ${resolvedTransferGroupId}::uuid,
+                ${occurredAtIso}::timestamptz
+              )`
+        );
+      } catch (error) {
+        throw mapTransferRpcError(error);
+      }
 
       if (hooks?.afterAccountLock) {
         await hooks.afterAccountLock(tx);
       }
 
-      const sourceAcc = lockedAccounts.find((a) => a.id === sourceId);
-      const targetAcc = lockedAccounts.find((a) => a.id === targetId);
-
-      if (!sourceAcc || !targetAcc) {
-        throw new LedgerHttpError(
-          404,
-          'Compte source ou destination introuvable ou inaccessible.'
-        );
-      }
-
-      if (sourceAcc.isArchived || targetAcc.isArchived) {
-        throw new LedgerHttpError(
-          409,
-          'Un compte archivé ne peut pas participer à un transfert.'
-        );
-      }
-
-      if (sourceAcc.currency !== targetAcc.currency) {
-        throw new LedgerHttpError(
-          400,
-          `Les devises différentes (${sourceAcc.currency} et ${targetAcc.currency}) ne peuvent jamais être additionnées ou transférées sans opération de change dédiée.`
-        );
-      }
-
-      resolveAccountScopeInfo(sourceAcc);
-      resolveAccountScopeInfo(targetAcc);
-
-      const availableCents = await computeAccountBalanceCents(
-        tx,
-        sourceAcc.id,
-        validUserId
-      );
-
-      if (availableCents < amountCents) {
-        throw new LedgerHttpError(
-          409,
-          'Solde disponible insuffisant sur le compte source pour effectuer ce transfert.'
-        );
-      }
-
-      const formattedAmount = centsToDecimalString(amountCents);
-      const occurredAtIso = occurredAtDate.toISOString();
-
-      const execResult = await tx.execute(
-        sql`SELECT transfer_id, transfer_group_id, transfer_reference, debit_reference_code, credit_reference_code, occurred_at
-            FROM public.fn_create_transfer_atomic(
-              ${validUserId}::integer,
-              ${sourceAcc.id}::integer,
-              ${targetAcc.id}::integer,
-              ${formattedAmount}::numeric(18, 2),
-              ${label}::text,
-              ${resolvedTransferGroupId}::uuid,
-              ${occurredAtIso}::timestamptz
-            )`
-      );
-
       const row = extractSqlRows(execResult)[0];
       if (!row) {
-        throw new Error(
-          'Exécution de fn_create_transfer_atomic sans résultat retourné.'
+        console.error('fn_create_transfer_atomic exécutée sans ligne retournée.');
+        throw new LedgerHttpError(
+          500,
+          'Anomalie interne détectée lors de la vérification du transfert.'
         );
       }
 
@@ -1181,27 +1388,58 @@ export async function createLedgerTransfer(
         typeof rawGroupId !== 'string' ||
         rawGroupId.trim().toLowerCase() !== resolvedTransferGroupId
       ) {
-        throw new Error(
-          'Identifiant transfer_group_id retourné par fn_create_transfer_atomic invalide ou discordant.'
+        console.error('transfer_group_id discordant retourné par fn_create_transfer_atomic.');
+        throw new LedgerHttpError(
+          500,
+          'Anomalie interne détectée lors de la vérification du transfert.'
         );
       }
 
+      const rawReturnedOccurredAt = row.occurred_at ?? row.occurredAt;
+      if (rawReturnedOccurredAt !== undefined && rawReturnedOccurredAt !== null) {
+        const returnedDate =
+          rawReturnedOccurredAt instanceof Date
+            ? rawReturnedOccurredAt
+            : new Date(String(rawReturnedOccurredAt));
+        if (
+          Number.isNaN(returnedDate.getTime()) ||
+          returnedDate.getTime() !== occurredAtDate.getTime()
+        ) {
+          console.error('occurred_at discordant retourné par fn_create_transfer_atomic.');
+          throw new LedgerHttpError(
+            500,
+            'Anomalie interne détectée lors de la vérification du transfert.'
+          );
+        }
+      }
+
       const expectedYear = occurredAtDate.getUTCFullYear();
-      const transferReference = assertValidAllocatedReference(
-        row.transfer_reference ?? row.transferReference,
-        'TRF',
-        expectedYear
-      );
-      const debitReferenceCode = assertValidAllocatedReference(
-        row.debit_reference_code ?? row.debitReferenceCode,
-        'NW',
-        expectedYear
-      );
-      const creditReferenceCode = assertValidAllocatedReference(
-        row.credit_reference_code ?? row.creditReferenceCode,
-        'NW',
-        expectedYear
-      );
+      let transferReference: string;
+      let debitReferenceCode: string;
+      let creditReferenceCode: string;
+      try {
+        transferReference = assertValidAllocatedReference(
+          row.transfer_reference ?? row.transferReference,
+          'TRF',
+          expectedYear
+        );
+        debitReferenceCode = assertValidAllocatedReference(
+          row.debit_reference_code ?? row.debitReferenceCode,
+          'NW',
+          expectedYear
+        );
+        creditReferenceCode = assertValidAllocatedReference(
+          row.credit_reference_code ?? row.creditReferenceCode,
+          'NW',
+          expectedYear
+        );
+      } catch (refError) {
+        console.error('Référence invalide retournée par fn_create_transfer_atomic.', refError);
+        throw new LedgerHttpError(
+          500,
+          'Anomalie interne détectée lors de la vérification du transfert.'
+        );
+      }
 
       return {
         transferGroupId: rawGroupId.trim().toLowerCase(),
@@ -1277,23 +1515,24 @@ export async function createLedgerCompensation(
         await hooks.afterAccountLock(tx);
       }
 
-      // 3. Verrouillage exclusif de l'écriture d'origine
-      const [orig] = await tx
-        .select(LEDGER_TRANSACTION_COLUMNS)
-        .from(transactions)
-        .where(
-          and(
-            eq(transactions.id, originalId),
-            eq(transactions.userId, validUserId)
-          )
-        )
-        .for('update')
-        .limit(1);
+      // 3. Verrouillage exclusif de l'écriture d'origine via SECURITY DEFINER (lecture minimale, zéro UPDATE sur transactions)
+      const lockExec = await tx.execute(
+        sql`SELECT id, account_id, space_type, scope_id, personal_space_id, business_space_id, activity_id, direction, entry_kind, amount, currency, label, status, transfer_id, transfer_group_id, reversal_of_id FROM public.fn_lock_transaction_for_compensation(${validUserId}::integer, ${originalId}::integer)`
+      );
+      const lockRow = extractSqlRows(lockExec)[0];
+      const orig = lockRow ? mapLockedTransactionRow(lockRow) : null;
 
       if (!orig) {
         throw new LedgerHttpError(
           404,
           'Écriture d’origine introuvable ou inaccessible.'
+        );
+      }
+
+      if (orig.accountId !== account.id) {
+        throw new LedgerHttpError(
+          409,
+          'Incohérence détectée entre l’écriture d’origine et le compte verrouillé.'
         );
       }
 
@@ -1429,15 +1668,22 @@ export async function createLedgerCompensation(
           referenceCode: created.referenceCode ?? referenceCode,
         };
       } catch (error) {
-        const pgInfo = extractPgErrorConstraintAndCode(error);
+        const pgInfo = extractPostgresErrorDetails(error);
         if (
-          pgInfo.code === '23505' &&
+          pgInfo?.code === '23505' &&
           (pgInfo.constraint === 'uq_transactions_reversal_of_id' ||
             pgInfo.constraint === null)
         ) {
           throw new LedgerHttpError(
             409,
-            'Cette écriture a déjà fait l’objet d’une compensation.'
+            'Cette écriture a déjà fait l’objet d’une compensation.',
+            {
+              cause: error,
+              sqlState: pgInfo.code,
+              constraintName: pgInfo.constraint,
+              tableName: pgInfo.table,
+              columnName: pgInfo.column,
+            }
           );
         }
         throw error;

@@ -175,6 +175,29 @@ function createSimulatedLedgerDatabase(hooks: SimHooks = {}) {
 
   // Verrouillage coopératif par ID de compte (simule PostgreSQL FOR UPDATE en READ COMMITTED)
   const accountLocks = new Map<number, Promise<void>>();
+  // Verrouillage coopératif transactionnel par clé d'idempotence (simule pg_advisory_xact_lock)
+  const advisoryLocks = new Map<string, Promise<void>>();
+
+  async function acquireAdvisoryLockForTx(
+    txHeldAdvisoryLocks: Map<string, () => void>,
+    lockKey: string
+  ) {
+    if (txHeldAdvisoryLocks.has(lockKey)) return;
+    while (advisoryLocks.has(lockKey)) {
+      await advisoryLocks.get(lockKey);
+    }
+    let release!: () => void;
+    const promise = new Promise<void>((res) => {
+      release = res;
+    });
+    advisoryLocks.set(lockKey, promise);
+    txHeldAdvisoryLocks.set(lockKey, () => {
+      if (advisoryLocks.get(lockKey) === promise) {
+        advisoryLocks.delete(lockKey);
+      }
+      release();
+    });
+  }
 
   async function acquireAccountLocksForTx(
     txHeldLocks: Map<number, () => void>,
@@ -728,6 +751,7 @@ function createSimulatedLedgerDatabase(hooks: SimHooks = {}) {
     ): Promise<T> {
       transactionCount += 1;
       const heldLocks = new Map<number, () => void>();
+      const heldAdvisoryLocks = new Map<string, () => void>();
       const countersSnapshot = state.documentCounters.map((c) => ({
         ref: c,
         lastValue: c.lastValue,
@@ -786,8 +810,8 @@ function createSimulatedLedgerDatabase(hooks: SimHooks = {}) {
             const pLabel = String(compiled.params[4] ?? '');
             const pTransferGroupId = String(compiled.params[5] ?? '').toLowerCase();
             const pOccurredAt = String(compiled.params[6] ?? '');
-
-            await acquireAccountLocksForTx(heldLocks, [pSourceId, pTargetId]);
+            const occurredDate = new Date(pOccurredAt);
+            const cleanLabel = pLabel.trim() || 'Transfert interne entre comptes';
 
             if (
               !activeAuthUserId ||
@@ -802,19 +826,114 @@ function createSimulatedLedgerDatabase(hooks: SimHooks = {}) {
               });
             }
 
-            if (
-              state.transfers.some(
-                (tr) => tr.transferGroupId.toLowerCase() === pTransferGroupId
-              )
-            ) {
+            if (pSourceId <= 0 || pTargetId <= 0 || !pTransferGroupId) {
               throw new Error('Failed query: SELECT fn_create_transfer_atomic', {
-                cause: {
-                  code: '23505',
-                  constraint: 'uq_transfers_transfer_group_id',
-                  table: 'transfers',
-                },
+                cause: { code: '23514', message: 'Paramètres de transfert manquants ou invalides' },
               });
             }
+
+            if (pSourceId === pTargetId) {
+              throw new Error('Failed query: SELECT fn_create_transfer_atomic', {
+                cause: { code: 'P0001', message: 'Le compte source et le compte destination doivent être distincts' },
+              });
+            }
+
+            const amountCentsCheck = decimalStringToCents(pAmount);
+            if (amountCentsCheck <= 0n) {
+              throw new Error('Failed query: SELECT fn_create_transfer_atomic', {
+                cause: { code: 'P0001', message: 'Le montant du transfert doit être strictement positif' },
+              });
+            }
+
+            if (
+              Number.isNaN(occurredDate.getTime()) ||
+              occurredDate.getUTCFullYear() < 2000 ||
+              occurredDate.getUTCFullYear() > 9999
+            ) {
+              throw new Error('Failed query: SELECT fn_create_transfer_atomic', {
+                cause: { code: 'P0001', message: 'Année UTC hors plage autorisée [2000..9999]' },
+              });
+            }
+
+            // NIVEAU 0 : pg_advisory_xact_lock AVANT tout verrou de compte
+            await acquireAdvisoryLockForTx(
+              heldAdvisoryLocks,
+              `nkawari:fn_create_transfer_atomic:${pTransferGroupId}`
+            );
+
+            const existingTr = state.transfers.find(
+              (tr) => tr.transferGroupId.toLowerCase() === pTransferGroupId
+            );
+            if (existingTr) {
+              if (existingTr.userId !== pUserId) {
+                throw new Error('Failed query: SELECT fn_create_transfer_atomic', {
+                  cause: {
+                    code: '23505',
+                    constraint: 'uq_transfers_transfer_group_id',
+                    table: 'transfers',
+                    message: 'Conflit idempotence : clé déjà utilisée',
+                  },
+                });
+              }
+
+              if (
+                existingTr.sourceAccountId !== pSourceId ||
+                existingTr.targetAccountId !== pTargetId ||
+                existingTr.amount !== pAmount ||
+                existingTr.label !== cleanLabel ||
+                existingTr.occurredAt.getTime() !== occurredDate.getTime()
+              ) {
+                throw new Error('Failed query: SELECT fn_create_transfer_atomic', {
+                  cause: {
+                    code: '23505',
+                    constraint: 'uq_transfers_transfer_group_id',
+                    table: 'transfers',
+                    message: 'Conflit idempotence : paramètres incompatibles',
+                  },
+                });
+              }
+
+              const legs = state.transactions.filter(
+                (tx) => tx.transferGroupId?.toLowerCase() === pTransferGroupId
+              );
+              const debitLeg = legs.find((tx) => tx.direction === 'DEBIT');
+              const creditLeg = legs.find((tx) => tx.direction === 'CREDIT');
+              if (
+                legs.length !== 2 ||
+                !debitLeg ||
+                !creditLeg ||
+                debitLeg.transferId !== existingTr.id ||
+                creditLeg.transferId !== existingTr.id ||
+                debitLeg.accountId !== existingTr.sourceAccountId ||
+                creditLeg.accountId !== existingTr.targetAccountId ||
+                !existingTr.referenceCode ||
+                !debitLeg.referenceCode ||
+                !creditLeg.referenceCode
+              ) {
+                throw new Error('Failed query: SELECT fn_create_transfer_atomic', {
+                  cause: {
+                    code: 'XX001',
+                    message: 'Anomalie interne lors du rejeu du transfert',
+                  },
+                });
+              }
+
+              return {
+                rows: [
+                  {
+                    transfer_id: existingTr.id,
+                    transfer_group_id: existingTr.transferGroupId,
+                    transfer_reference: existingTr.referenceCode,
+                    debit_reference_code: debitLeg.referenceCode,
+                    credit_reference_code: creditLeg.referenceCode,
+                    occurred_at: existingTr.occurredAt,
+                  },
+                ],
+              };
+            }
+
+            // NIVEAU 1 : Verrouillage déterministe des comptes (ORDER BY id ASC FOR UPDATE)
+            await acquireAccountLocksForTx(heldLocks, [pSourceId, pTargetId]);
 
             const src = state.financialAccounts.find(
               (a) => a.id === pSourceId && a.userId === pUserId
@@ -824,17 +943,17 @@ function createSimulatedLedgerDatabase(hooks: SimHooks = {}) {
             );
             if (!src || !dst) {
               throw new Error('Failed query: SELECT fn_create_transfer_atomic', {
-                cause: { code: '42501', message: 'Compte introuvable' },
+                cause: { code: 'P0002', message: 'Compte source ou destination introuvable ou inaccessible' },
               });
             }
             if (src.isArchived || dst.isArchived) {
               throw new Error('Failed query: SELECT fn_create_transfer_atomic', {
-                cause: { code: '23514', message: 'Compte archivé' },
+                cause: { code: 'P0001', message: 'Un compte archivé ne peut pas participer à un transfert' },
               });
             }
             if (src.currency !== dst.currency) {
               throw new Error('Failed query: SELECT fn_create_transfer_atomic', {
-                cause: { code: '23514', message: 'Devises différentes interdites' },
+                cause: { code: 'P0001', message: 'Devises différentes interdites (Modèle A mono-devise)' },
               });
             }
 
@@ -864,7 +983,7 @@ function createSimulatedLedgerDatabase(hooks: SimHooks = {}) {
             const amountCents = decimalStringToCents(pAmount);
             if (balanceCents < amountCents) {
               throw new Error('Failed query: SELECT fn_create_transfer_atomic', {
-                cause: { code: '23514', message: 'Solde disponible insuffisant' },
+                cause: { code: 'P0001', message: 'Solde disponible insuffisant' },
               });
             }
 
@@ -912,8 +1031,6 @@ function createSimulatedLedgerDatabase(hooks: SimHooks = {}) {
               else creditRef = ref;
             }
 
-            const occurredDate = new Date(pOccurredAt);
-            const cleanLabel = pLabel.trim() || 'Transfert interne entre comptes';
             const trfRow: SimTransfer = {
               id: state.nextTransferId++,
               userId: pUserId,
@@ -1054,6 +1171,10 @@ function createSimulatedLedgerDatabase(hooks: SimHooks = {}) {
           unlock();
         }
         heldLocks.clear();
+        for (const unlockAdv of heldAdvisoryLocks.values()) {
+          unlockAdv();
+        }
+        heldAdvisoryLocks.clear();
       }
     },
   };
@@ -1374,6 +1495,8 @@ describe('Nka Wari — Lot 2.3-C : Module Ledger (NW, TRF, scope_id, fn_create_t
           targetAccountId: dst.id,
           amount: 4000,
           label: 'Transfert avorté',
+          transferGroupId: '33333333-3333-4333-8333-333333333333',
+          occurredAt: '2026-12-09T10:00:00.000Z',
         })
       );
 
@@ -1385,7 +1508,7 @@ describe('Nka Wari — Lot 2.3-C : Module Ledger (NW, TRF, scope_id, fn_create_t
       assert.equal(sim.getStats().rollbackCount, 1);
     });
 
-    it('rejette un transferGroupId non UUID (400), solde insuffisant (409) et doublon transferGroupId (23505)', async () => {
+    it('rejette un transferGroupId non UUID (400), solde insuffisant (409), rejoue idempotemment si identique et rejette en 409 si différent', async () => {
       const sim = createSimulatedLedgerDatabase();
 
       const src = await createLedgerAccount(sim.db, 10, {
@@ -1403,6 +1526,8 @@ describe('Nka Wari — Lot 2.3-C : Module Ledger (NW, TRF, scope_id, fn_create_t
         openingBalance: 0,
       });
 
+      const validOccurredAt = '2026-12-09T10:00:00.000Z';
+
       await assert.rejects(
         () =>
           createLedgerTransfer(sim.db, 10, {
@@ -1410,6 +1535,7 @@ describe('Nka Wari — Lot 2.3-C : Module Ledger (NW, TRF, scope_id, fn_create_t
             targetAccountId: dst.id,
             amount: 1000,
             transferGroupId: 'not-a-uuid',
+            occurredAt: validOccurredAt,
           }),
         (err: unknown) => err instanceof LedgerHttpError && err.statusCode === 400
       );
@@ -1420,32 +1546,46 @@ describe('Nka Wari — Lot 2.3-C : Module Ledger (NW, TRF, scope_id, fn_create_t
             sourceAccountId: src.id,
             targetAccountId: dst.id,
             amount: 20000,
+            transferGroupId: '44444444-4444-4444-8444-444444444444',
+            occurredAt: validOccurredAt,
           }),
         (err: unknown) => err instanceof LedgerHttpError && err.statusCode === 409
       );
 
       const dupUuid = '22222222-2222-4222-8222-222222222222';
-      await createLedgerTransfer(sim.db, 10, {
+      const firstResult = await createLedgerTransfer(sim.db, 10, {
         sourceAccountId: src.id,
         targetAccountId: dst.id,
         amount: 2000,
+        label: 'Transfert idempotent test',
         transferGroupId: dupUuid,
+        occurredAt: validOccurredAt,
       });
 
-      // Rejeu avec le même UUID -> SQLSTATE 23505 remonté sans faux replay
+      // Rejeu exact -> renvoie exactement le résultat initial sans recréer ni incrémenter de compteur
+      const replayResult = await createLedgerTransfer(sim.db, 10, {
+        sourceAccountId: src.id,
+        targetAccountId: dst.id,
+        amount: 2000,
+        label: 'Transfert idempotent test',
+        transferGroupId: dupUuid,
+        occurredAt: validOccurredAt,
+      });
+      assert.deepEqual(replayResult, firstResult);
+      assert.equal(sim.state.transfers.length, 1);
+
+      // Rejeu avec même UUID mais montant différent -> 409 Conflict
       await assert.rejects(
         () =>
           createLedgerTransfer(sim.db, 10, {
             sourceAccountId: src.id,
             targetAccountId: dst.id,
-            amount: 2000,
+            amount: 2500,
+            label: 'Transfert idempotent test',
             transferGroupId: dupUuid,
+            occurredAt: validOccurredAt,
           }),
-        (err: unknown) =>
-          typeof err === 'object' &&
-          err !== null &&
-          'cause' in err &&
-          (err as { cause?: { code?: string } }).cause?.code === '23505'
+        (err: unknown) => err instanceof LedgerHttpError && err.statusCode === 409
       );
     });
 
@@ -1469,6 +1609,7 @@ describe('Nka Wari — Lot 2.3-C : Module Ledger (NW, TRF, scope_id, fn_create_t
 
       const lockAcquired = createDeferred();
       const releaseFirst = createDeferred();
+      const fixedOccurredAt = '2026-12-09T10:00:00.000Z';
 
       const p1 = createLedgerTransfer(
         sim.db,
@@ -1478,6 +1619,8 @@ describe('Nka Wari — Lot 2.3-C : Module Ledger (NW, TRF, scope_id, fn_create_t
           targetAccountId: dst.id,
           amount: 8000,
           label: 'Transfert 1',
+          transferGroupId: '55555555-5555-4555-8555-555555555551',
+          occurredAt: fixedOccurredAt,
         },
         {
           afterAccountLock: async () => {
@@ -1494,6 +1637,8 @@ describe('Nka Wari — Lot 2.3-C : Module Ledger (NW, TRF, scope_id, fn_create_t
         targetAccountId: dst.id,
         amount: 8000,
         label: 'Transfert 2',
+        transferGroupId: '55555555-5555-4555-8555-555555555552',
+        occurredAt: fixedOccurredAt,
       });
 
       releaseFirst.resolve();
@@ -1565,6 +1710,8 @@ describe('Nka Wari — Lot 2.3-C : Module Ledger (NW, TRF, scope_id, fn_create_t
         sourceAccountId: acc.id,
         targetAccountId: accDst.id,
         amount: 2000,
+        transferGroupId: '66666666-6666-4666-8666-666666666666',
+        occurredAt: '2026-12-09T10:00:00.000Z',
       });
       const transferLeg = sim.state.transactions.find(
         (t) => t.entryKind === 'TRANSFER'
@@ -1749,6 +1896,8 @@ describe('Nka Wari — Lot 2.3-C : Module Ledger (NW, TRF, scope_id, fn_create_t
             targetAccountId: accA.id,
             amount: 3000,
             label: 'Transfert HTTP',
+            transferGroupId: '77777777-7777-4777-8777-777777777777',
+            occurredAt: `${new Date().getUTCFullYear()}-12-09T10:00:00.000Z`,
           }),
         });
         assert.equal(resPostTrf.status, 201);
@@ -1786,10 +1935,12 @@ describe('Nka Wari — Lot 2.3-C : Module Ledger (NW, TRF, scope_id, fn_create_t
       }
     });
 
-    it('mappe proprement 401 (req.user absent) et les SQLSTATE PostgreSQL (23505, 23514, 42501, 40001, 40P01, 22004) sans fuite SQL', async () => {
+    it('mappe proprement 401 (req.user absent) et les SQLSTATE PostgreSQL (23505, 23514 interne/utilisateur/saturation, 42501, 40001, 40P01, 22004) sans fuite SQL et journalise sqlState + constraintName', async () => {
       const errorCases: Array<{
         pgError: Error;
         expectedStatus: number;
+        expectedSqlState: string;
+        expectedConstraint: string | null;
       }> = [
         {
           pgError: new Error('pg err', {
@@ -1801,6 +1952,8 @@ describe('Nka Wari — Lot 2.3-C : Module Ledger (NW, TRF, scope_id, fn_create_t
             },
           }),
           expectedStatus: 409,
+          expectedSqlState: '23505',
+          expectedConstraint: 'uq_transfers_transfer_group_id',
         },
         {
           pgError: new Error('pg err', {
@@ -1810,7 +1963,32 @@ describe('Nka Wari — Lot 2.3-C : Module Ledger (NW, TRF, scope_id, fn_create_t
               table: 'transactions',
             },
           }),
+          expectedStatus: 500,
+          expectedSqlState: '23514',
+          expectedConstraint: 'chk_transactions_reference_strict',
+        },
+        {
+          pgError: new Error('pg err', {
+            cause: {
+              code: '23514',
+              constraint: 'chk_transactions_amount_positive',
+              table: 'transactions',
+            },
+          }),
           expectedStatus: 400,
+          expectedSqlState: '23514',
+          expectedConstraint: 'chk_transactions_amount_positive',
+        },
+        {
+          pgError: new Error('pg err', {
+            cause: {
+              code: '23514',
+              message: 'Plafond compteur 999999 atteint (user=10, space=PERSONAL, scope=1, doc=NW, year=2026)',
+            },
+          }),
+          expectedStatus: 409,
+          expectedSqlState: '23514',
+          expectedConstraint: null,
         },
         {
           pgError: new Error('pg err', {
@@ -1820,18 +1998,24 @@ describe('Nka Wari — Lot 2.3-C : Module Ledger (NW, TRF, scope_id, fn_create_t
             },
           }),
           expectedStatus: 403,
+          expectedSqlState: '42501',
+          expectedConstraint: null,
         },
         {
           pgError: new Error('pg err', {
             cause: { code: '40001', message: 'could not serialize access' },
           }),
           expectedStatus: 409,
+          expectedSqlState: '40001',
+          expectedConstraint: null,
         },
         {
           pgError: new Error('pg err', {
             cause: { code: '40P01', message: 'deadlock detected' },
           }),
           expectedStatus: 409,
+          expectedSqlState: '40P01',
+          expectedConstraint: null,
         },
         {
           pgError: new Error('pg err', {
@@ -1841,6 +2025,8 @@ describe('Nka Wari — Lot 2.3-C : Module Ledger (NW, TRF, scope_id, fn_create_t
             },
           }),
           expectedStatus: 500,
+          expectedSqlState: '22004',
+          expectedConstraint: null,
         },
       ];
 
@@ -1878,6 +2064,12 @@ describe('Nka Wari — Lot 2.3-C : Module Ledger (NW, TRF, scope_id, fn_create_t
         const addr = server.address();
         assert.ok(addr && typeof addr !== 'string');
 
+        const loggedCalls: unknown[][] = [];
+        const origConsoleError = console.error;
+        console.error = (...args: unknown[]) => {
+          loggedCalls.push(args);
+        };
+
         try {
           const res = await fetch(`http://127.0.0.1:${addr.port}/api/ledger/transactions`);
           assert.equal(res.status, tc.expectedStatus);
@@ -1886,9 +2078,14 @@ describe('Nka Wari — Lot 2.3-C : Module Ledger (NW, TRF, scope_id, fn_create_t
           // Aucune fuite de nom de contrainte, GUC, SQLSTATE ou table SQL
           assert.doesNotMatch(
             body.error,
-            /uq_|chk_|nkawari\.auth_user_id|scope_id|transfers|42501|23505|23514|40001|40P01|22004/i
+            /uq_|chk_|nkawari\.auth_user_id|scope_id|transfers|42501|23505|23514|40001|40P01|22004|999999/i
           );
+          assert.ok(loggedCalls.length >= 1);
+          const logMeta = loggedCalls[0][1] as Record<string, unknown>;
+          assert.equal(logMeta.sqlState, tc.expectedSqlState);
+          assert.equal(logMeta.constraintName, tc.expectedConstraint);
         } finally {
+          console.error = origConsoleError;
           await new Promise<void>((resolve, reject) =>
             server.close((err) => (err ? reject(err) : resolve()))
           );

@@ -101,6 +101,50 @@ export const transferStep2Schema = z.object({
   fees: nonNegativeAmountInputSchema.optional(),
 });
 
+const TRANSFER_UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NIL_UUID = '00000000-0000-0000-0000-000000000000';
+
+export const transferGroupIdSchema = z
+  .string({ message: 'La clé d’idempotence transferGroupId est obligatoire.' })
+  .trim()
+  .refine(
+    (val) => {
+      const lower = val.toLowerCase();
+      return TRANSFER_UUID_REGEX.test(lower) && lower !== NIL_UUID;
+    },
+    { message: 'La clé d’idempotence transferGroupId doit être un UUID valide.' }
+  )
+  .transform((val) => val.toLowerCase());
+
+export const transferOccurredAtSchema = z
+  .string({ message: 'La date d’opération occurredAt est obligatoire.' })
+  .trim()
+  .min(1, 'La date d’opération occurredAt est obligatoire.')
+  .refine(
+    (val) => {
+      if (!val.includes('T')) return false;
+      const ymd = val.slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return false;
+      const ms = Date.parse(val);
+      if (Number.isNaN(ms) || !Number.isFinite(ms)) return false;
+      const d = new Date(ms);
+      const y = d.getUTCFullYear();
+      const [inY, inM, inD] = ymd.split('-').map(Number);
+      const calendarCheck = new Date(Date.UTC(inY, inM - 1, inD));
+      const validYmd =
+        calendarCheck.getUTCFullYear() === inY &&
+        calendarCheck.getUTCMonth() === inM - 1 &&
+        calendarCheck.getUTCDate() === inD;
+      return validYmd && y >= 2000 && y <= 9999;
+    },
+    {
+      message:
+        'La date d’opération occurredAt doit être un horodatage ISO valide (année UTC entre 2000 et 9999).',
+    }
+  )
+  .transform((val) => new Date(val).toISOString());
+
 const createTransferBaseObject = {
   sourceAccountId: z
     .string({ message: 'Veuillez sélectionner un compte source.' })
@@ -119,6 +163,8 @@ const createTransferBaseObject = {
 export const createTransferSchema = z
   .object({
     ...createTransferBaseObject,
+    transferGroupId: transferGroupIdSchema,
+    occurredAt: transferOccurredAtSchema,
     amount: positiveAmountSchema,
     sourceAmount: positiveAmountSchema.optional(),
     targetAmount: positiveAmountSchema.optional(),
@@ -133,6 +179,8 @@ export const createTransferSchema = z
 export const createTransferFormSchema = z
   .object({
     ...createTransferBaseObject,
+    transferGroupId: transferGroupIdSchema.optional(),
+    occurredAt: transferOccurredAtSchema.optional(),
     amount: positiveAmountInputSchema,
     sourceAmount: z.preprocess((val) => {
       if (val === undefined || val === null) return undefined;
@@ -163,7 +211,9 @@ export type TransferFieldKey =
   | 'exchangeRate'
   | 'fees'
   | 'targetAmount'
-  | 'label';
+  | 'label'
+  | 'transferGroupId'
+  | 'occurredAt';
 
 export interface ValidateTransferOptions {
   /**
@@ -195,12 +245,30 @@ export function isSameSpaceTransfer(
  * - Le contrôle de solde disponible côté client est uniquement une pré-validation UX
  *   qui ne se substitue jamais aux contrôles transactionnels du backend / PostgreSQL.
  */
+function fallbackTransferUuidV4(): string {
+  const cryptoApi = globalThis.crypto;
+  if (cryptoApi && typeof cryptoApi.randomUUID === 'function') {
+    return cryptoApi.randomUUID().toLowerCase();
+  }
+  if (cryptoApi && typeof cryptoApi.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16);
+    cryptoApi.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  throw new Error('Source cryptographique indisponible pour générer un UUID de transfert.');
+}
+
 export function validateTransferWithAccounts(
   input: {
     sourceAccountId: string;
     targetAccountId: string;
     amount: number | string;
     label: string;
+    transferGroupId?: string;
+    occurredAt?: string;
     exchangeRate?: number | string;
     fees?: number | string;
     sourceAmount?: number | string;
@@ -315,6 +383,8 @@ export function validateTransferWithAccounts(
       targetAccountId: parsed.data.targetAccountId,
       amount: parsed.data.amount,
       label: parsed.data.label,
+      transferGroupId: parsed.data.transferGroupId ?? fallbackTransferUuidV4(),
+      occurredAt: parsed.data.occurredAt ?? new Date().toISOString(),
       transferScope,
       sourceAmount,
       targetAmount,

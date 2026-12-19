@@ -195,6 +195,8 @@ export interface CreateTransferDto {
   targetAccountId: string;
   amount: number;
   label: string;
+  transferGroupId: string;
+  occurredAt: IsoDateStringDto;
   transferScope?: TransferScopeDto;
   sourceAmount?: number;
   targetAmount?: number;
