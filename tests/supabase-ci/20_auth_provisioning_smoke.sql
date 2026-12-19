@@ -105,7 +105,7 @@ begin
         'provision_personal_space_for_auth_user',
         'handle_new_auth_user_provisioning'
       )
-      and coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=pg_catalog%'
+      and coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=pg_catalog, pg_temp%'
   ) then
     raise exception 'An Auth SECURITY DEFINER function does not pin search_path to pg_catalog.';
   end if;
