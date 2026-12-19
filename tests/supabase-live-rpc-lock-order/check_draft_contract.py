@@ -26,9 +26,13 @@ assert "when unique_violation then" in create
 assert "existing.exchange_rate_provider is distinct from target_exchange_rate_provider" in create
 assert accept.index("from public.interspace_transfers where id=target_transfer_id for update") < accept.index("lock_financial_accounts_in_order")
 assert "idempotent_replay',true" in accept
+accepted_pos=accept.index("if tr.status='accepted'")
+assert accepted_pos < accept.index("has_permission('transfers.interspace.accept'",accepted_pos)
+assert create.index("select * into existing") < create.index("if src.status<>'active'")
 assert validate.count("lock_financial_accounts_in_order") == 3
 assert validate.index("where id = tx.reversal_of_transaction_id for update") < validate.index("lock_financial_accounts_in_order")
 assert reverse_inter.index("order by tx.id") < reverse_inter.index("lock_financial_accounts_in_order")
+assert reverse_inter.index("has_permission('transactions.reverse'") < reverse_inter.index("if tr.reversed_at is not null")
 assert "source_reversal_transaction_id',tr.source_reversal_transaction_id" in reverse_inter
 assert "reversal_reason=normalized_reason" in reverse_inter
 assert "existing_reversal.correction_reason is distinct from normalized_reason" in reverse_one
