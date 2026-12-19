@@ -39,7 +39,6 @@ class Result:
     def sqlstate(self) -> str | None:
         matches = re.findall(r"\b([0-9A-Z]{5}):", self.stderr)
         return next((code for code in reversed(matches) if code != "ERROR"), None)
-        return match.group(1) if match else None
 
 
 def psql(sql: str, *, actor: str | None = None) -> Result:
@@ -252,13 +251,81 @@ def test_competing_compensations() -> None:
     print("PASS: concurrent compensation attempts create exactly one reversal")
 
 
+
+
+def install_transfer_failure_trigger() -> None:
+    # Inject a failure on the CREDIT leg after the DEBIT leg and transfer
+    # parent have been written. The RPC statement must roll all of them back.
+    sql = """
+    create or replace function public.ci_fail_transfer_credit()
+    returns trigger language plpgsql as $
+    begin
+      if new.entry_kind = 'TRANSFER'
+         and new.direction = 'CREDIT'
+         and new.label = 'CI CONCURRENCY rollback transfer' then
+        raise exception 'CI-only injected failure on transfer CREDIT leg.'
+          using errcode = '23514';
+      end if;
+      return new;
+    end;
+    $;
+    drop trigger if exists trg_ci_fail_transfer_credit on public.transactions;
+    create trigger trg_ci_fail_transfer_credit
+      before insert on public.transactions
+      for each row execute function public.ci_fail_transfer_credit();
+    """
+    result = psql(sql)
+    if result.returncode != 0:
+        raise AssertionError(f"Could not install CI-only failure trigger: {result.stderr}")
+
+
+def test_transfer_rollback() -> None:
+    key = "ci-concurrent-rollback-transfer-0001"
+    call = (
+        "select public.create_transfer("
+        f"'{ACCOUNT_A}', '{ACCOUNT_B}', 63, 'XOF', "
+        "'CI CONCURRENCY rollback transfer', "
+        f"'{TIMESTAMP}', '{key}');"
+    )
+    result = psql(call, actor=OWNER_ID)
+    if result.returncode == 0 or result.sqlstate != "23514":
+        raise AssertionError(
+            "Injected CREDIT-leg failure did not abort the transfer as expected: "
+            f"returncode={result.returncode}, SQLSTATE={result.sqlstate}, "
+            f"stderr={result.stderr}"
+        )
+
+    transfer_count = scalar(
+        "select count(*) from public.transfers "
+        "where label = 'CI CONCURRENCY rollback transfer';"
+    )
+    leg_count = scalar(
+        "select count(*) from public.transactions "
+        "where label = 'CI CONCURRENCY rollback transfer';"
+    )
+    idempotency_count = scalar(
+        "select count(*) from public.financial_idempotency_keys "
+        f"where actor_user_id = '{OWNER_ID}' and operation = 'TRANSFER' "
+        f"and idempotency_key = '{key}';"
+    )
+    if transfer_count != "0" or leg_count != "0" or idempotency_count != "0":
+        raise AssertionError(
+            "Failed transfer left partial data behind: "
+            f"transfers={transfer_count}, legs={leg_count}, "
+            f"idempotency_records={idempotency_count}"
+        )
+    print("PASS: injected second-leg failure rolls back transfer, both legs and idempotency")
+
+
 def main() -> int:
     install_test_delay_trigger()
+    install_transfer_failure_trigger()
     test_same_key_same_payload()
     test_same_key_different_payload()
     test_reverse_transfers()
     test_competing_compensations()
-    print("All PostgreSQL 18 multi-session concurrency checks passed.")
+    test_transfer_rollback()
+    print("All PostgreSQL 18 multi-session concurrency and rollback checks passed.")
     return 0
 
 
