@@ -38,6 +38,28 @@ def race(calls: list[str], label: str):
         raise AssertionError(f"{label}: concurrent lock operation failed: {failed}")
     print(f"PASS: {label}")
 
+def test_concurrent_create_same_payload_replay():
+    actor="10000000-0000-4000-8000-000000000001"
+    key="ci-concurrent-same-payload"
+    call=(
+      f"select set_config('request.jwt.claim.sub','{actor}',false); "
+      f"select app_private.create_interspace_transfer('{A}','{C}',29,29,null,null,null,null,0,'{key}','same payload')->>'transfer_id';"
+    )
+    results=concurrent_calls([call,call])
+    if any(r.returncode!=0 for r in results):
+        raise AssertionError(f"same-payload concurrent create failed: {[(r.returncode,r.stdout,r.stderr) for r in results]}")
+    ids=[r.stdout.strip().splitlines()[-1] for r in results]
+    if not ids[0] or ids[0]!=ids[1]:
+        raise AssertionError(f"same-payload concurrent calls returned different IDs: {ids}")
+    count=run(
+      "select count(*) from public.interspace_transfers "
+      f"where source_workspace_id='20000000-0000-4000-8000-000000000001' "
+      f"and idempotency_key='{key}';"
+    )
+    if count.returncode!=0 or count.stdout.strip()!="1":
+        raise AssertionError(f"expected one transfer after same-payload replay: {count.stdout} {count.stderr}")
+    print("PASS: concurrent create with same key/payload returns one transfer ID")
+
 def test_concurrent_create_idempotency_collision():
     actor="10000000-0000-4000-8000-000000000001"
     key="ci-concurrent-collision"
@@ -64,6 +86,7 @@ def test_concurrent_create_idempotency_collision():
     print("PASS: concurrent create with same key/different payload persists exactly one transfer")
 
 def main():
+    test_concurrent_create_same_payload_replay()
     test_concurrent_create_idempotency_collision()
 
     # Same two accounts requested in opposite input order. The helper must sort.
