@@ -63,6 +63,8 @@ declare
   v_target_account_id uuid;
   v_amount numeric(18,2);
   v_currency text;
+  v_label text;
+  v_occurred_at timestamptz;
   v_total integer;
   v_debits integer;
   v_credits integer;
@@ -83,14 +85,18 @@ begin
     tr.source_account_id,
     tr.target_account_id,
     tr.amount,
-    tr.currency
+    tr.currency,
+    tr.label,
+    tr.occurred_at
   into
     v_owner_user_id,
     v_actor_user_id,
     v_source_account_id,
     v_target_account_id,
     v_amount,
-    v_currency
+    v_currency,
+    v_label,
+    v_occurred_at
   from public.transfers tr
   where tr.id = v_transfer_id;
 
@@ -101,14 +107,16 @@ begin
 
   select
     count(*)::integer,
-    count(*) filter (
+    (count(*) filter (
       where tx.direction = 'DEBIT'
         and tx.account_id = v_source_account_id
         and tx.amount = v_amount
         and tx.currency = v_currency
         and tx.owner_user_id = v_owner_user_id
         and tx.created_by_user_id = v_actor_user_id
-    )::integer,
+        and tx.label = v_label
+        and tx.occurred_at = v_occurred_at
+    ))::integer,
     count(*) filter (
       where tx.direction = 'CREDIT'
         and tx.account_id = v_target_account_id
@@ -116,7 +124,9 @@ begin
         and tx.currency = v_currency
         and tx.owner_user_id = v_owner_user_id
         and tx.created_by_user_id = v_actor_user_id
-    )::integer
+        and tx.label = v_label
+        and tx.occurred_at = v_occurred_at
+    ))::integer
   into v_total, v_debits, v_credits
   from public.transactions tx
   where tx.transfer_id = v_transfer_id
