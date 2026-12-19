@@ -29,13 +29,13 @@ const hasAppletConfig = Boolean(
 
 const firebaseConfig = hasAppletConfig
   ? {
-      apiKey: firebaseAppletConfig.apiKey,
-      authDomain: firebaseAppletConfig.authDomain,
-      projectId: firebaseAppletConfig.projectId,
-      storageBucket: firebaseAppletConfig.storageBucket,
-      messagingSenderId: firebaseAppletConfig.messagingSenderId,
-      appId: firebaseAppletConfig.appId,
-      firestoreDatabaseId: firebaseAppletConfig.firestoreDatabaseId,
+      apiKey: firebaseAppletConfig?.apiKey,
+      authDomain: firebaseAppletConfig?.authDomain,
+      projectId: firebaseAppletConfig?.projectId,
+      storageBucket: firebaseAppletConfig?.storageBucket,
+      messagingSenderId: firebaseAppletConfig?.messagingSenderId,
+      appId: firebaseAppletConfig?.appId,
+      firestoreDatabaseId: firebaseAppletConfig?.firestoreDatabaseId,
     }
   : {
       apiKey: import.meta.env.VITE_FIREBASE_API_KEY?.trim() || '',
