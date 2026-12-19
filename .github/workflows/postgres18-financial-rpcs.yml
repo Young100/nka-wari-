@@ -5,10 +5,12 @@ on:
     branches:
       - ci/postgres18-financial-rpcs
       - implementation/supabase-auth-provisioning-v1
+      - fix/auth-provisioning-review-findings
       - fix/p1-financial-scope-membership-xof
   pull_request:
     branches:
       - ci/postgres18-financial-rpcs
+      - implementation/supabase-auth-provisioning-v1
       - fix/p1-financial-scope-membership-xof
   workflow_dispatch:
 

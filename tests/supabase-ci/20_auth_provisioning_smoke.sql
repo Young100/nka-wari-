@@ -97,6 +97,38 @@ begin
 end
 $idempotency_validation$;
 
+-- An archived legacy cash account must not become the system default.
+insert into auth.users (id, email, raw_user_meta_data)
+values ('90000000-0000-4000-8000-000000000002',
+        'archived-cash@nka-wari.invalid', '{}'::jsonb);
+
+update public.financial_accounts
+set is_archived = true, is_system_default = false
+where owner_user_id = '90000000-0000-4000-8000-000000000002'
+  and is_system_default = true;
+
+select public.provision_personal_space_for_auth_user(
+  '90000000-0000-4000-8000-000000000002',
+  'archived-cash@nka-wari.invalid', '{}'::jsonb
+);
+
+do $archived_account_validation$
+declare v_count integer;
+begin
+  select count(*) into v_count from public.financial_accounts
+  where owner_user_id = '90000000-0000-4000-8000-000000000002'
+    and is_system_default = true and is_archived = false
+    and account_kind = 'CASH' and currency = 'XOF';
+  if v_count <> 1 then
+    raise exception 'Provisioning did not create one active default cash account when only archived cash existed.';
+  end if;
+  select count(*) into v_count from public.financial_accounts
+  where owner_user_id = '90000000-0000-4000-8000-000000000002'
+    and is_system_default = true and is_archived = true;
+  if v_count <> 0 then raise exception 'An archived account was adopted as the system default.'; end if;
+end
+$archived_account_validation$;
+
 -- Inject a provisioning failure and prove that the Auth insert and all
 -- provisioning rows are rolled back as one transaction.
 create or replace function public.ci_fail_auth_provisioning_account()

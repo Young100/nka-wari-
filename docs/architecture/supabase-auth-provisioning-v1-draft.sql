@@ -50,7 +50,7 @@ create or replace function public.provision_personal_space_for_auth_user(
 ) returns void
 language plpgsql
 security definer
-set search_path = pg_catalog, public, auth
+set search_path = pg_catalog
 as $$
 declare
   v_personal_space_id uuid;
@@ -104,6 +104,7 @@ begin
     where fa.personal_space_id = v_personal_space_id
       and fa.account_kind = 'CASH'
       and fa.currency = 'XOF'
+      and fa.is_archived = false
     order by fa.created_at, fa.id
     limit 1
     for update;
@@ -145,7 +146,7 @@ create or replace function public.handle_new_auth_user_provisioning()
 returns trigger
 language plpgsql
 security definer
-set search_path = pg_catalog, public, auth
+set search_path = pg_catalog
 as $$
 begin
   perform public.provision_personal_space_for_auth_user(
