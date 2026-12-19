@@ -386,6 +386,9 @@ alter table public.transactions enable row level security;
 alter table public.permission_catalog enable row level security;
 alter table public.financial_idempotency_keys enable row level security;
 
+create policy permission_catalog_read on public.permission_catalog
+  for select to authenticated using (true);
+
 create policy profiles_select_self on public.profiles
   for select to authenticated using (id = auth.uid());
 create policy profiles_insert_self on public.profiles
@@ -529,6 +532,9 @@ as $
         )
     );
 $;
+
+revoke all on function public.can_read_transfer(uuid, uuid, uuid) from public, anon;
+grant execute on function public.can_read_transfer(uuid, uuid, uuid) to authenticated;
 
 create policy transfers_read on public.transfers
   for select to authenticated
