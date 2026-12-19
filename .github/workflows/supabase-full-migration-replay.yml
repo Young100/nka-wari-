@@ -47,6 +47,15 @@ jobs:
             --no-psqlrc --set ON_ERROR_STOP=1 \
             --file tests/supabase-live-replay/10_verify_full_replay.sql
 
+      - name: Compare replayed database catalog with read-only live snapshot
+        run: |
+          PGPASSWORD=postgres psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+            --no-psqlrc --tuples-only --no-align \
+            --file tests/supabase-live-replay/20_schema_fingerprint.sql \
+            > /tmp/nka-wari-schema-fingerprint.json
+          diff --unified=3 tests/supabase-live-replay/live_schema_fingerprint.json \
+            /tmp/nka-wari-schema-fingerprint.json
+
       - name: Stop local Supabase stack
         if: always()
         run: supabase stop --no-backup
