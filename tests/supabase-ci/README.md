@@ -1,19 +1,30 @@
 # Validation PostgreSQL isolée — RPC financières Nka Wari
 
-Ce dossier fournit un premier harnais CI pour analyser les brouillons SQL v3 et RPC v1 sur un conteneur PostgreSQL 18 éphémère.
+Ce dossier fournit un harnais CI pour analyser les brouillons SQL cœur v3 et RPC v1 sur un conteneur PostgreSQL 18 éphémère.
 
 ## Ce que fait le workflow
 
 1. Démarre un service `postgres:18` propre à l'exécution GitHub Actions.
 2. Crée les rôles `anon` et `authenticated`, un schéma `auth`, une table minimale `auth.users` et une fonction `auth.uid()` pilotée par le paramètre de session `request.jwt.claim.sub`.
 3. Applique le DDL cœur v3 puis les RPC financières v1.
-4. Exécute des tests de fumée sur les écritures manuelles, la répétition idempotente, le transfert à deux jambes, la compensation et les privilèges directs sur le journal.
+4. Exécute les tests de fumée sur les écritures manuelles, l'idempotence, les transferts, les compensations, l'isolation RLS et les privilèges directs.
+5. Lance plusieurs processus `psql` indépendants pour vérifier la concurrence sur l'idempotence, les transferts inversés et les compensations.
+
+## Scénarios multi-session
+
+Le script `concurrency_tests.py` orchestre des sessions PostgreSQL séparées à l'aide de processus `psql` et d'une barrière de départ Python. Un trigger de délai **propre aux tests** est installé dans la base jetable afin de maintenir certaines transactions ouvertes et d'exercer les attentes sur index unique et verrous de lignes.
+
+- Même clé et même payload : les deux appels doivent retourner le même UUID et ne produire qu'une seule écriture.
+- Même clé et payload différent : un appel réussit, l'autre est rejeté avec SQLSTATE `22023`.
+- Transferts simultanés en sens inverse : les deux opérations doivent réussir, sans deadlock, avec quatre jambes de journal au total.
+- Deux compensations simultanées de la même transaction : une seule compensation doit être créée ; l'autre appel est rejeté avec SQLSTATE `23505`.
 
 ## Limites importantes
 
 - Le shim Auth n'est **pas** Supabase Auth et ne valide ni JWT, ni GoTrue, ni PostgREST.
 - Le conteneur est jetable. Aucun secret, projet Supabase, Cloudflare R2, environnement staging/production ou donnée réelle n'est utilisé.
-- Ce premier lot ne remplace pas les tests RLS complets, les tests multi-session de concurrence, les tests d'intégration PostgREST ni la validation sur un projet Supabase de développement.
+- Ces tests valident les comportements SQL sur PostgreSQL 18 avec des sessions concurrentes ; ils ne remplacent pas les tests d'intégration PostgREST, la validation sur un projet Supabase de développement, ni les tests de charge.
+- La barrière synchronise le démarrage des processus et le trigger de test provoque un chevauchement contrôlé ; cela ne constitue pas un test de stress ou une preuve formelle de toutes les interleavings possibles.
 - Le workflow vérifie PostgreSQL 18, pas une version mineure précise de Supabase.
 - Les fichiers SQL sources conservent leur statut de brouillon et leurs avertissements « DO NOT RUN AGAINST ANY DATABASE ». Le workflow les applique uniquement à sa base éphémère déclarée.
 - Un échec de parsing ou d'exécution est un résultat utile : il bloque la validation et doit être corrigé dans la branche de travail, sans contourner les contrôles.
