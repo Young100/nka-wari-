@@ -517,7 +517,7 @@ CREATE OR REPLACE FUNCTION app_private.reverse_interspace_transfer(target_transf
 AS $function$
 declare
  actor_id uuid := (select auth.uid());
- normalized_reason text := btrim(target_reason);
+ normalized_reason text;
  tr public.interspace_transfers%rowtype;
  src_original public.transactions%rowtype;
  dst_original public.transactions%rowtype;
@@ -631,6 +631,7 @@ declare
  reversal_id uuid;
  result jsonb;
 begin
+ normalized_reason := btrim(target_reason);
  if actor_id is null then raise exception 'Authentication required' using errcode='42501'; end if;
  if target_reason is null or char_length(btrim(target_reason)) not between 3 and 1000 then
   raise exception 'A correction reason between 3 and 1000 characters is required' using errcode='23514'; end if;
