@@ -184,9 +184,12 @@ begin
   'expires_at',now()+interval '7 days','source_amount',target_source_amount,'source_currency',src.currency,
   'destination_amount',target_destination_amount,'destination_currency',dst.currency);
 exception when unique_violation then
+ raise notice 'CI DEBUG unique collision key=%, src=%, dst=%',normalized_idempotency_key,src.id,dst.id;
  select * into existing from public.interspace_transfers
  where source_workspace_id=src.workspace_id and idempotency_key=normalized_idempotency_key;
  if not found then raise; end if;
+ raise notice 'CI DEBUG winner key=%, id=%, src=%, dst=%',
+  existing.idempotency_key,existing.id,existing.source_account_id,existing.destination_account_id;
  if existing.source_account_id is distinct from src.id
    or existing.destination_account_id is distinct from dst.id
    or existing.source_workspace_id is distinct from src.workspace_id
