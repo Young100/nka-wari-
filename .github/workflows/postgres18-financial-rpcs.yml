@@ -14,6 +14,7 @@ on:
       - ci/postgres18-financial-rpcs
       - implementation/supabase-auth-provisioning-v1
       - fix/p1-financial-scope-membership-xof
+      - fix/auth-provisioning-initial-concurrency
       - work/security-audit-hardening
   workflow_dispatch:
 
