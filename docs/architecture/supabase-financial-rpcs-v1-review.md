@@ -20,6 +20,7 @@
 - Verrouillage des comptes de transfert par ordre UUID stable.
 - Triggers différés qui exigent exactement deux jambes cohérentes à la validation du transfert.
 - Journal et transferts immuables ; privilèges d'exécution limités aux trois RPC exposées à `authenticated`.
+- Les fonctions privilégiées fixent `search_path` à `pg_catalog, pg_temp` : le catalogue système est prioritaire et le schéma temporaire est explicitement placé en dernier.
 - Compensation autorisée sur un compte archivé si le droit d'écriture reste valide, afin de permettre la correction du journal historique. L'archivage bloque les nouvelles opérations ordinaires, mais ne doit pas empêcher une correction comptable append-only.
 
 ## Limites explicites
