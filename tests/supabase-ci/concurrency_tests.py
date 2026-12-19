@@ -37,7 +37,7 @@ class Result:
 
     @property
     def sqlstate(self) -> str | None:
-        match = re.search(r"\b([0-9A-Z]{5})\b", self.stderr)
+        match = re.search(r"ERROR:\s+([0-9A-Z]{5}):", self.stderr)
         return match.group(1) if match else None
 
 
