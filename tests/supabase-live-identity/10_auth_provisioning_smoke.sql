@@ -39,12 +39,16 @@ begin
     and timezone = 'Africa/Ouagadougou';
   if v_count <> 1 then raise exception 'Profile provisioning failed or metadata was not normalized.'; end if;
 
-  select count(*), min(id) into v_count, v_workspace_id
+  select count(*) into v_count
   from public.workspaces
   where owner_user_id = '90000000-0000-4000-8000-000000000001'
     and type = 'personal'
     and name = 'Mon espace personnel'
     and status = 'active';
+  select id into v_workspace_id
+  from public.workspaces
+  where owner_user_id = '90000000-0000-4000-8000-000000000001'
+    and type = 'personal';
   if v_count <> 1 then raise exception 'Exactly one personal workspace was not created.'; end if;
 
   select count(*) into v_count from public.workspace_members
