@@ -70,11 +70,18 @@ order by fa.id
 for update;
 ```
 
-La fonction de compensation inter-espace doit verrouiller les deux comptes dans
-cet ordre avant les transactions d'origine et avant les appels séquentiels à
-`validate_transaction`. Examiner aussi l'ordre relatif des verrous sur la ligne
-`interspace_transfers`, les transactions d'origine et les comptes ; le patch ne
-doit pas introduire un cycle de verrous entre chemins concurrents.
+**Correction issue de la revue du graphe d'appels :** la compensation
+inter-espace ne doit pas verrouiller les comptes avant les transactions
+d'origine. `validate_transaction` verrouille la transaction puis le compte ;
+un pré-verrouillage compte suivi d'une attente sur une transaction peut créer
+un cycle transaction ↔ compte.
+
+L'ordre corrigé est : verrou de la demande `interspace_transfers`, vérification
+des permissions, verrous des deux transactions d'origine par UUID croissant,
+puis verrous des comptes par UUID croissant, puis création/validation des
+contrepassations. Cet ordre doit être confirmé contre tous les triggers et RPC
+qui touchent ces relations. Voir
+`live-supabase-rpc-lock-order-correction-v1.md`.
 
 ### 2. Idempotence incomplète de la création inter-espace
 
