@@ -118,3 +118,32 @@ Une première exécution isolée du test de vues avait détecté un délimiteur 
 Le plan de couverture métier a également été ajouté dans `docs/architecture/live-supabase-domain-coverage-roadmap.md`. Il décrit les écarts avec les 19 types de documents Firestore et les lots à concevoir avant la bascule.
 
 **Limite persistante :** ces tests utilisent des fixtures PostgreSQL et un shim Auth. Ils ne constituent pas un test GoTrue/JWT/PostgREST réel et ne prouvent pas que le schéma complet a été reconstruit à partir des 31 migrations sources. Aucun SQL n'a été appliqué au projet Supabase distant.
+
+
+## 8. Suite de l'audit — références et idempotence (19 décembre 2026)
+
+Les 31 versions enregistrées ont été re-listées via l'API de gestion Supabase. Le dépôt Git ne contient toujours aucun répertoire `supabase/migrations/` ni les SQL exacts de ces versions ; seuls les noms et versions peuvent être réconciliés. Ne pas inventer leur contenu ni prétendre avoir reconstruit leur historique.
+
+Nouveaux audits :
+- `docs/architecture/live-supabase-document-reference-counters-design.md` : contrat de numérotation, formats legacy, allocation privée, idempotence et tests.
+- `docs/architecture/live-supabase-creation-paths-idempotency-audit.md` : chemins de création legacy, colonnes et index live, permissions, INSERT direct transactions, contrats RPC et règles TRF/NW.
+- `docs/architecture/live-supabase-financial-domain-audit.md` : ajout du chemin `validate_transaction` dans l'analyse des deadlocks.
+
+Constats supplémentaires issus du schéma et des RPC live :
+- `transactions` possède une clé d'idempotence unique partielle par workspace, mais l'INSERT direct authenticated reste autorisé par privilège SQL et policy RLS ; le trigger impose draft et permission mais n'exige ni clé ni référence.
+- `interspace_transfers` possède une clé d'idempotence unique partielle par workspace source, mais `create_interspace_transfer` accepte encore une clé NULL.
+- `create_interspace_transfer`, `accept_interspace_transfer` et `validate_transaction` verrouillent actuellement des paires de comptes dans l'ordre source puis destination ; les trois doivent passer à un ordre UUID ASC pour réduire les deadlocks de transferts opposés.
+- `reverse_transaction` bloque une deuxième compensation mais ne retourne pas encore la ressource déjà créée au retry.
+- Le modèle live a un seul en-tête `transactions` pour un transfert même-workspace et un parent `interspace_transfers` pour un transfert inter-espace. La référence TRF doit suivre ces objets parents ; les `transaction_entries` ne reçoivent pas de références indépendantes.
+
+Les nouveaux documents sont des analyses et recommandations, pas des migrations SQL. Aucun objet Supabase distant n'a été modifié.
+
+## 9. CI du dernier commit documentaire
+
+Le commit `363cd6f831be77ee9e6390ed95ddf3f07c84e77c` est le HEAD observé de la PR #22, toujours ouverte, en brouillon et non fusionnée. Les trois jobs du workflow PostgreSQL 18 ont été lancés mais étaient encore en file d'attente lors du dernier contrôle :
+- DDL/RPC draft et tests de concurrence ;
+- provisionnement identité ;
+- privilèges de vues.
+
+Le résultat doit être contrôlé à nouveau avant de déclarer ce commit validé par CI. Les commits concernés n'ajoutent que de la documentation ; ils ne modifient pas les scripts SQL ni les jobs de test.
+
