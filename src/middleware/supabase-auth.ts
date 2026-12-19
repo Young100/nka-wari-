@@ -1,0 +1,157 @@
+import type { NextFunction, Request, Response } from 'express';
+
+export interface SupabaseAuthUser {
+  /** Canonical Supabase Auth UUID. */
+  id: string;
+  /** Transitional alias for legacy Drizzle code; always identical to id. */
+  uid: string;
+  email: string | null;
+  name?: string;
+}
+
+export interface SupabaseAuthRequest extends Request {
+  user?: SupabaseAuthUser;
+}
+
+interface SupabaseAuthConfig {
+  url: string;
+  anonKey: string;
+}
+
+interface SupabaseAuthMiddlewareOptions {
+  getConfig?: () => SupabaseAuthConfig | null;
+  fetchImpl?: typeof fetch;
+}
+
+function readSupabaseAuthConfig(): SupabaseAuthConfig | null {
+  const url = process.env.SUPABASE_URL?.trim();
+  const anonKey =
+    process.env.SUPABASE_ANON_KEY?.trim() ||
+    process.env.SUPABASE_PUBLISHABLE_KEY?.trim();
+
+  if (!url || !anonKey) return null;
+
+  try {
+    const parsed = new URL(url);
+    if (
+      !['https:', 'http:'].includes(parsed.protocol) ||
+      (parsed.protocol === 'http:' &&
+        parsed.hostname !== 'localhost' &&
+        parsed.hostname !== '127.0.0.1')
+    ) {
+      return null;
+    }
+    return { url: parsed.toString().replace(/\/$/, ''), anonKey };
+  } catch {
+    return null;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function mapVerifiedUser(payload: unknown): SupabaseAuthUser | null {
+  if (!isRecord(payload) || typeof payload.id !== 'string') return null;
+
+  // Supabase Auth user IDs are UUIDs. Reject unexpected payloads rather than
+  // treating arbitrary upstream values as application identities.
+  const id = payload.id.trim();
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)
+  ) {
+    return null;
+  }
+
+  const metadata = isRecord(payload.user_metadata) ? payload.user_metadata : {};
+  const nameCandidate =
+    typeof metadata.full_name === 'string'
+      ? metadata.full_name
+      : typeof metadata.name === 'string'
+        ? metadata.name
+        : undefined;
+  const name = nameCandidate?.trim().slice(0, 120) || undefined;
+  const email =
+    typeof payload.email === 'string' && payload.email.trim()
+      ? payload.email.trim()
+      : null;
+
+  return { id, uid: id, email, ...(name ? { name } : {}) };
+}
+
+/**
+ * Supabase Auth token verification adapter for Express.
+ *
+ * It calls the trusted Supabase Auth get-user endpoint with the presented
+ * access token. It never decodes JWTs locally and never trusts caller-supplied
+ * identity, role, workspace or metadata claims.
+ *
+ * This adapter is intentionally separate from the current Firebase middleware
+ * until the frontend and API can be switched together.
+ */
+export function createRequireSupabaseAuth(
+  options: SupabaseAuthMiddlewareOptions = {}
+) {
+  const getConfig = options.getConfig ?? readSupabaseAuthConfig;
+  const fetchImpl = options.fetchImpl ?? fetch;
+
+  return async (
+    req: SupabaseAuthRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<unknown> => {
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader !== 'string' || !/^Bearer\s+\S+$/i.test(authHeader)) {
+      return res.status(401).json({
+        error: 'Authentification requise : jeton Supabase manquant.',
+      });
+    }
+
+    const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+    const config = getConfig();
+    if (!config) {
+      return res.status(503).json({
+        error: 'Service Supabase Auth non configuré côté serveur.',
+      });
+    }
+
+    try {
+      const response = await fetchImpl(`${config.url}/auth/v1/user`, {
+        method: 'GET',
+        headers: {
+          apikey: config.anonKey,
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+        },
+      });
+
+      if (response.status === 401 || response.status === 403) {
+        return res.status(401).json({
+          error: 'Authentification invalide ou expirée.',
+        });
+      }
+
+      if (!response.ok) {
+        return res.status(503).json({
+          error: 'Service de vérification Supabase temporairement indisponible.',
+        });
+      }
+
+      const verifiedUser = mapVerifiedUser(await response.json());
+      if (!verifiedUser) {
+        return res.status(401).json({
+          error: 'Identité Supabase invalide ou incomplète.',
+        });
+      }
+
+      req.user = verifiedUser;
+      return next();
+    } catch {
+      return res.status(503).json({
+        error: 'Impossible de joindre le service de vérification Supabase.',
+      });
+    }
+  };
+}
+
+export const requireSupabaseAuth = createRequireSupabaseAuth();
