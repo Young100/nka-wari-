@@ -23,6 +23,17 @@ export class MissingAuthenticatedRequestUserError extends Error {
   }
 }
 
+export class MissingAuthenticatedEmailError extends Error {
+  readonly statusCode = 422 as const;
+
+  constructor(
+    message = 'Adresse e-mail vérifiée requise pour le profil du backend historique.'
+  ) {
+    super(message);
+    this.name = 'MissingAuthenticatedEmailError';
+  }
+}
+
 export interface ResolveDbUserOptions {
   syncUser?: (
     uid: string,
@@ -126,7 +137,12 @@ export async function resolveDbUserFromRequest(
   const email =
     typeof tokenUser?.email === 'string' && tokenUser.email.trim().length > 0
       ? tokenUser.email.trim()
-      : `${uid}@nkawari.local`;
+      : null;
+  if (!email) {
+    // The legacy Drizzle users.email column is NOT NULL. Never synthesize an
+    // address from an auth UID; reject clearly until the legacy schema is retired.
+    throw new MissingAuthenticatedEmailError();
+  }
   const fullName =
     typeof tokenUser?.name === 'string' && tokenUser.name.trim().length > 0
       ? tokenUser.name.trim()
