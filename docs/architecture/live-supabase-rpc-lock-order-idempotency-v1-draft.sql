@@ -83,7 +83,6 @@ begin
  select * into dst from public.financial_accounts where id=target_destination_account_id;
  if src.id is null or dst.id is null then raise exception 'Transfer account not found' using errcode='P0002'; end if;
  if src.workspace_id=dst.workspace_id then raise exception 'Use the same-workspace transfer flow' using errcode='23514'; end if;
- if src.status<>'active' or dst.status<>'active' then raise exception 'Both accounts must be active' using errcode='23514'; end if;
 
  -- The initiator must be authorized in the source workspace only.
  -- The destination owner grants acceptance through their own authenticated session.
@@ -91,9 +90,7 @@ begin
   or not app_private.has_permission('transfers.interspace.send',src.workspace_id,src.activity_id) then
   raise exception 'Missing permission to initiate this transfer' using errcode='42501'; end if;
 
- if not exists(select 1 from public.workspaces w where w.id=src.workspace_id and w.status='active')
-  or not exists(select 1 from public.workspaces w where w.id=dst.workspace_id and w.status='active') then
-  raise exception 'Both workspaces must be active' using errcode='23514'; end if;
+
 
  if src.currency=dst.currency then
   if target_exchange_rate is not null or target_exchange_rate_source is not null
@@ -134,6 +131,11 @@ begin
   return jsonb_build_object('transfer_id',existing.id,'status',existing.status,
    'reference',existing.reference,'idempotent_replay',true);
  end if;
+
+ if src.status<>'active' or dst.status<>'active' then raise exception 'Both accounts must be active' using errcode='23514'; end if;
+ if not exists(select 1 from public.workspaces w where w.id=src.workspace_id and w.status='active')
+  or not exists(select 1 from public.workspaces w where w.id=dst.workspace_id and w.status='active') then
+  raise exception 'Both workspaces must be active' using errcode='23514'; end if;
 
  insert into public.interspace_transfers(
   source_workspace_id,source_workspace_type,source_activity_id,source_account_id,
@@ -201,6 +203,10 @@ begin
  select * into tr from public.interspace_transfers where id=target_transfer_id for update;
  if not found then raise exception 'Transfer request not found' using errcode='P0002'; end if;
  if tr.status='accepted' then
+  if not app_private.has_permission('transfers.interspace.accept',tr.destination_workspace_id,tr.destination_activity_id)
+   or not app_private.has_permission('accounts.read',tr.destination_workspace_id,tr.destination_activity_id) then
+   raise exception 'Missing permission to read accepted transfer result' using errcode='42501';
+  end if;
   select id into fee_tx from public.transactions
   where related_transaction_id=tr.source_transaction_id
    and transaction_type='expense'
@@ -504,9 +510,14 @@ begin
 
  select * into tr from public.interspace_transfers where id=target_transfer_id for update;
  if not found then raise exception 'Interspace transfer not found' using errcode='P0002'; end if;
+ if tr.status<>'accepted' then raise exception 'Only an accepted transfer can be reversed' using errcode='23514'; end if;
+
+ if not app_private.has_permission('transactions.reverse',tr.source_workspace_id,tr.source_activity_id)
+  or not app_private.has_permission('transactions.reverse',tr.destination_workspace_id,tr.destination_activity_id) then
+  raise exception 'Reversal permission is required in both workspaces' using errcode='42501'; end if;
+
  if tr.reversed_at is not null then
-  if tr.status<>'accepted' or tr.source_reversal_transaction_id is null
-   or tr.destination_reversal_transaction_id is null then
+  if tr.source_reversal_transaction_id is null or tr.destination_reversal_transaction_id is null then
    raise exception 'Transfer reversal metadata is incomplete' using errcode='23514';
   end if;
   if tr.reversal_reason is distinct from normalized_reason then
@@ -517,11 +528,6 @@ begin
    'destination_reversal_transaction_id',tr.destination_reversal_transaction_id,
    'fee_reversed',false,'idempotent_replay',true);
  end if;
- if tr.status<>'accepted' then raise exception 'Only an accepted transfer can be reversed' using errcode='23514'; end if;
-
- if not app_private.has_permission('transactions.reverse',tr.source_workspace_id,tr.source_activity_id)
-  or not app_private.has_permission('transactions.reverse',tr.destination_workspace_id,tr.destination_activity_id) then
-  raise exception 'Reversal permission is required in both workspaces' using errcode='42501'; end if;
 
  perform 1 from public.transactions tx
  where tx.id = any(array[tr.source_transaction_id,tr.destination_transaction_id]::uuid[])
