@@ -66,11 +66,14 @@ Cette réussite ne valide pas :
 
 ## 4. Contrôle Cloudflare
 
-Le commentaire automatique Cloudflare sur la PR #22 rapporte pour le commit `c1f1dba` :
-- Worker : `nka-wari`
-- résultat : `Failed`
-- déploiement : `Not deployed`
-- build : `554d3e61-cc08-480d-aa34-23bc1191d34d`
+Les commentaires automatiques Cloudflare sur la PR #22 rapportent deux builds échoués :
+
+| Commit | Build Cloudflare | Résultat | Déploiement |
+|---|---|---|---|
+| `c1f1dba` | `554d3e61-cc08-480d-aa34-23bc1191d34d` | Failed | Not deployed |
+| `b3069aa` | `be1c4ce8-478c-457d-b8f3-ed2d3ed8d7ad` | Failed | Not deployed |
+
+Le second résultat a été observé après l'ajout de la première note de réconciliation. Le dernier commit documentaire ne dispose pas encore d'un run PostgreSQL Actions retourné par l'API.
 
 Le détail des logs de ce build n'est pas disponible via les connexions actuellement accessibles. La cause racine reste donc **non déterminée**. Il ne faut pas attribuer cet échec au SQL ou au workflow PostgreSQL sans preuve. L'échec de build ne signifie pas qu'un déploiement a eu lieu : le statut rapporté est explicitement `Not deployed`.
 
