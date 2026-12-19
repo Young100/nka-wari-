@@ -72,3 +72,7 @@ jobs:
         run: |
           psql --no-psqlrc --set ON_ERROR_STOP=1 \
             --file tests/supabase-ci/10_financial_rpcs_smoke.sql
+
+      - name: Run multi-session financial RPC concurrency tests
+        run: |
+          python3 tests/supabase-ci/concurrency_tests.py
