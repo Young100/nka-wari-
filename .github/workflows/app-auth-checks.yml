@@ -1,0 +1,42 @@
+name: Application auth checks
+
+on:
+  push:
+    branches:
+      - work/supabase-auth-cutover-plan
+  pull_request:
+    branches:
+      - work/firebase-supabase-cutover-assessment
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nka-wari-app-auth-${{ github.event.pull_request.head.ref || github.ref_name }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  app-auth:
+    name: TypeScript, Vite build and Supabase auth adapter tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+
+      - name: TypeScript validation
+        run: bun run lint
+
+      - name: Production frontend build
+        run: bun run build
+
+      - name: Supabase Auth middleware tests
+        run: bunx tsx --test src/middleware/supabase-auth.test.ts
