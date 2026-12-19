@@ -142,6 +142,22 @@ create trigger interspace_transfers_assign_reference
 before insert on public.interspace_transfers
 for each row execute function public.ci_noop_reference_trigger();
 
+-- CI-only delay forces concurrent calls with the same key but disjoint account
+-- pairs to collide at the unique index after both have passed the pre-check.
+create or replace function public.ci_delay_idempotency_collision()
+returns trigger language plpgsql as $function$
+begin
+ if new.idempotency_key='ci-concurrent-collision' then
+  perform pg_sleep(0.4);
+ end if;
+ return new;
+end;
+$function$;
+
+create trigger zz_ci_delay_idempotency_collision
+before insert on public.interspace_transfers
+for each row execute function public.ci_delay_idempotency_collision();
+
 insert into public.workspaces(id,type,status) values
  ('20000000-0000-4000-8000-000000000001','business','active'),
  ('20000000-0000-4000-8000-000000000002','personal','active');
