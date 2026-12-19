@@ -197,7 +197,7 @@ begin
     raise exception 'Authentication required.' using errcode = '28000';
   end if;
 
-  if v_entry_kind not in ('INCOME', 'EXPENSE') then
+  if v_entry_kind is null or v_entry_kind not in ('INCOME', 'EXPENSE') then
     raise exception 'Manual entry kind must be INCOME or EXPENSE.'
       using errcode = '22023';
   end if;
@@ -207,7 +207,7 @@ begin
     raise exception 'Amount must be positive and fit NUMERIC(18,2).'
       using errcode = '22023';
   end if;
-  if v_currency not in ('XOF', 'EUR', 'USD') then
+  if v_currency is null or v_currency not in ('XOF', 'EUR', 'USD') then
     raise exception 'Unsupported currency.' using errcode = '22023';
   end if;
   if v_category is null or length(v_category) not between 1 and 100 then
@@ -218,7 +218,7 @@ begin
     raise exception 'Label must contain between 1 and 250 characters.'
       using errcode = '22023';
   end if;
-  if v_channel not in ('CASH', 'BANK_TRANSFER', 'MOBILE_MONEY_MANUAL', 'MANUAL', 'OTHER') then
+  if v_channel is null or v_channel not in ('CASH', 'BANK_TRANSFER', 'MOBILE_MONEY_MANUAL', 'MANUAL', 'OTHER') then
     raise exception 'Unsupported transaction channel.' using errcode = '22023';
   end if;
   if p_occurred_at is null then
@@ -387,7 +387,7 @@ begin
     raise exception 'Amount must be positive and fit NUMERIC(18,2).'
       using errcode = '22023';
   end if;
-  if v_currency not in ('XOF', 'EUR', 'USD') then
+  if v_currency is null or v_currency not in ('XOF', 'EUR', 'USD') then
     raise exception 'Unsupported currency.' using errcode = '22023';
   end if;
   if v_label is null or length(v_label) not between 1 and 250 then
@@ -637,8 +637,8 @@ begin
   where id = v_original.account_id
   for update;
 
-  if not found or v_account.is_archived then
-    raise exception 'Original financial account does not exist or is archived.'
+  if not found then
+    raise exception 'Original financial account does not exist.'
       using errcode = 'P0002';
   end if;
   if not public.can_write_financial_account(v_account.id) then
