@@ -1,4 +1,5 @@
-import type { NextFunction, Request, Response } from 'express';
+import type { NextFunction, Response } from 'express';
+import type { AuthRequest } from './auth.ts';
 
 export interface SupabaseAuthUser {
   /** Canonical Supabase Auth UUID. */
@@ -7,10 +8,6 @@ export interface SupabaseAuthUser {
   uid: string;
   email: string | null;
   name?: string;
-}
-
-export interface SupabaseAuthRequest extends Request {
-  user?: SupabaseAuthUser;
 }
 
 interface SupabaseAuthConfig {
@@ -96,7 +93,7 @@ export function createRequireSupabaseAuth(
   const fetchImpl = options.fetchImpl ?? fetch;
 
   return async (
-    req: SupabaseAuthRequest,
+    req: AuthRequest,
     res: Response,
     next: NextFunction
   ): Promise<unknown> => {
