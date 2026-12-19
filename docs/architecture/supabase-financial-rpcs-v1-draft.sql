@@ -117,7 +117,7 @@ begin
         and tx.label = v_label
         and tx.occurred_at = v_occurred_at
     ))::integer,
-    count(*) filter (
+    (count(*) filter (
       where tx.direction = 'CREDIT'
         and tx.account_id = v_target_account_id
         and tx.amount = v_amount
