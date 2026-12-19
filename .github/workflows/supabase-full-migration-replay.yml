@@ -122,6 +122,11 @@ jobs:
           SUPABASE_ANON_KEY="$ANON_KEY" \
           SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" \
             python3 tests/supabase-live-postgrest/postgrest_jwt_smoke.py
+          SUPABASE_URL="$API_URL" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" \
+          SUPABASE_DB_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+            python3 tests/supabase-live-postgrest/postgrest_functional_concurrency.py
 
       - name: Stop local Supabase stack
         if: always()
