@@ -191,3 +191,55 @@ jobs:
         run: |
           psql --no-psqlrc --set ON_ERROR_STOP=1 \
             --file tests/supabase-live-view-grants/10_view_grants_smoke.sql
+
+  validate-live-reference-foundation:
+    name: Test live document reference foundation (ephemeral DB)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: nka_wari_live_reference_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d nka_wari_live_reference_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: ci-only-password
+      PGDATABASE: nka_wari_live_reference_ci
+      PGOPTIONS: "-c client_min_messages=warning"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+      - name: Verify isolated PostgreSQL 18
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 --command "SELECT version();"
+          test "$(psql -At --no-psqlrc --command "SHOW server_version_num;")" -ge 180000
+      - name: Create reduced fixture matching live reference dependencies
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \\
+            --file tests/supabase-live-reference/00_reference_fixture.sql
+      - name: Apply additive reference foundation draft
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \\
+            --file docs/architecture/live-supabase-reference-foundation-v1-draft.sql
+      - name: Run backfill, allocation, immutability and ACL tests
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \\
+            --file tests/supabase-live-reference/10_reference_foundation_smoke.sql
+      - name: Run multi-session allocation concurrency test
+        run: |
+          python3 tests/supabase-live-reference/concurrency_tests.py
