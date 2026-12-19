@@ -53,6 +53,9 @@ La bascule complète de Firebase/Firestore vers Supabase est donc bloquée tant 
 
 ### 3.3 Compteurs documentaires
 
+> La conception détaillée des formats historiques, du compteur ACT sans année, des permissions, de l'idempotence et des tests est documentée dans [live-supabase-document-reference-counters-design.md](./live-supabase-document-reference-counters-design.md). Aucun compteur/RPC n'est encore déployé dans le schéma live.
+
+
 Firestore utilise les préfixes `NW`, `TRF`, `ACT`, `DEV`, `FAC`, `AVO`, `PAY`.
 
 La cible doit fournir une allocation atomique isolée au minimum par espace, préfixe et année métier. Une lecture suivie d'un UPDATE depuis le frontend est interdite : utiliser une fonction SQL/RPC transactionnelle avec verrouillage ou `INSERT ... ON CONFLICT ... DO UPDATE ... RETURNING`. Les références générées doivent être uniques et ne jamais être réutilisées après annulation.
@@ -90,7 +93,7 @@ La cible doit fournir une allocation atomique isolée au minimum par espace, pr�
 | Lot | Domaine | Dépendances / sortie attendue |
 |---|---|---|
 | 0 | Schéma live, migrations, Auth et permissions | Historique SQL reconstitué, provisionnement Auth testé, identité fiable |
-| 1 | Compteurs et références | RPC atomique, unicité, concurrence, année métier |
+| 1 | Compteurs et références | Conception détaillée dans [live-supabase-document-reference-counters-design.md](./live-supabase-document-reference-counters-design.md) ; RPC atomique intégrée aux créations métier, idempotence, unicité, concurrence et année UTC |
 | 2 | Budgets | Modèle workspace/activité/période, agrégats issus du journal |
 | 3 | Épargne | Objectifs virtuels ou liés à un compte, contributions sans double comptage |
 | 4 | CRM | Clients/prospects, activités, pipeline, RLS personnalisée |
