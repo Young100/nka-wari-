@@ -27,7 +27,7 @@
 - La référence documentaire des transferts et son compteur atomique restent à concevoir.
 - La politique de transfert inter-espace doit être validée : la v2 impose même propriétaire et même devise aux deux comptes.
 - La portée et les droits du propriétaire de l'espace doivent être testés avec des utilisateurs distincts.
-- Les fonctions `SECURITY DEFINER` utilisent un `search_path` limité à `pg_catalog`; les objets applicatifs sont qualifiés par leur schéma.
+- Les fonctions `SECURITY DEFINER` utilisent un `search_path` fixé à `pg_catalog, pg_temp`, avec `pg_temp` explicitement placé en dernier; les objets applicatifs sont qualifiés par leur schéma.
 - Les tests RLS, fonctionnels et de concurrence passent dans le harnais CI PostgreSQL 18 avec un shim minimal de Supabase Auth. Il reste à valider l'intégration réelle GoTrue/JWT/PostgREST sur un projet Supabase de développement isolé.
 
 ## Risques / points à vérifier au prochain passage
