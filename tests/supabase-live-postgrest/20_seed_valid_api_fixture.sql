@@ -75,4 +75,16 @@ values
   (select id from public.workspaces where owner_user_id=:'actor_id'::uuid and type='personal' and status='active'),
   'personal',null,'income','draft',250,'XOF',:'personal_account_id'::uuid,
   'PostgREST ordinary transaction',:'actor_id'::uuid
+),
+(
+  :'concurrent_transaction_a_id'::uuid,
+  (select id from public.workspaces where owner_user_id=:'actor_id'::uuid and type='personal' and status='active'),
+  'personal',null,'income','draft',25,'XOF',:'personal_account_id'::uuid,
+  'PostgREST concurrent income A',:'actor_id'::uuid
+),
+(
+  :'concurrent_transaction_b_id'::uuid,
+  (select id from public.workspaces where owner_user_id=:'actor_id'::uuid and type='personal' and status='active'),
+  'personal',null,'income','draft',35,'XOF',:'personal_account_id'::uuid,
+  'PostgREST concurrent income B',:'actor_id'::uuid
 );
