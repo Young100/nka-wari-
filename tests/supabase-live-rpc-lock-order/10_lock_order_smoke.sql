@@ -193,6 +193,111 @@ begin
 end;
 $assert_live_rpc_replays$;
 
+do $assert_live_rpc_replays$
+declare
+ create_first jsonb;
+ create_replay jsonb;
+ accepted_first jsonb;
+ accepted_replay jsonb;
+ reversed_first jsonb;
+ reversed_replay jsonb;
+ ordinary_first jsonb;
+ ordinary_replay jsonb;
+ transfer_id uuid;
+ ordinary_tx_id uuid := '40000000-0000-4000-8000-000000000005';
+ internal_transfer_id uuid := '40000000-0000-4000-8000-000000000006';
+begin
+ perform set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',true);
+
+ create_first := app_private.create_interspace_transfer(
+  '30000000-0000-4000-8000-000000000001',
+  '30000000-0000-4000-8000-000000000003',
+  10,10,null,null,null,null,0,'ci-create-replay','CI replay'
+ );
+ create_replay := app_private.create_interspace_transfer(
+  '30000000-0000-4000-8000-000000000001',
+  '30000000-0000-4000-8000-000000000003',
+  10,10,null,null,null,null,0,'ci-create-replay','CI replay'
+ );
+ if create_first->>'transfer_id' is distinct from create_replay->>'transfer_id'
+  or create_replay->>'idempotent_replay' is distinct from 'true' then
+  raise exception 'Create replay did not return the original transfer';
+ end if;
+
+ begin
+  perform app_private.create_interspace_transfer(
+   '30000000-0000-4000-8000-000000000001',
+   '30000000-0000-4000-8000-000000000003',
+   11,10,null,null,null,null,0,'ci-create-replay','CI replay'
+  );
+  raise exception 'Expected payload mismatch conflict for create replay';
+ exception when unique_violation then null;
+ end;
+
+ create_first := app_private.create_interspace_transfer(
+  '30000000-0000-4000-8000-000000000002',
+  '30000000-0000-4000-8000-000000000004',
+  20,20,null,null,null,null,0,'ci-accept-replay','CI accept'
+ );
+ transfer_id := (create_first->>'transfer_id')::uuid;
+ accepted_first := app_private.accept_interspace_transfer(transfer_id);
+ accepted_replay := app_private.accept_interspace_transfer(transfer_id);
+ if accepted_first->>'status' is distinct from 'accepted'
+  or accepted_first->>'source_transaction_id' is distinct from accepted_replay->>'source_transaction_id'
+  or accepted_first->>'destination_transaction_id' is distinct from accepted_replay->>'destination_transaction_id'
+  or accepted_replay->>'idempotent_replay' is distinct from 'true' then
+  raise exception 'Accept replay did not return the original posted transactions';
+ end if;
+
+ reversed_first := app_private.reverse_interspace_transfer(transfer_id,'CI correction');
+ reversed_replay := app_private.reverse_interspace_transfer(transfer_id,'CI correction');
+ if reversed_first->>'source_reversal_transaction_id' is distinct from reversed_replay->>'source_reversal_transaction_id'
+  or reversed_first->>'destination_reversal_transaction_id' is distinct from reversed_replay->>'destination_reversal_transaction_id'
+  or reversed_replay->>'idempotent_replay' is distinct from 'true'
+  or reversed_first->>'fee_reversed' is distinct from 'false' then
+  raise exception 'Paired reversal replay did not return the original reversal pair';
+ end if;
+
+ begin
+  perform app_private.reverse_interspace_transfer(transfer_id,'Different reason');
+  raise exception 'Expected different paired-reversal reason conflict';
+ exception when unique_violation then null;
+ end;
+
+ insert into public.transactions(
+  id,workspace_id,workspace_type,transaction_type,status,amount,currency,
+  financial_account_id,transaction_date,reference
+ ) values (
+  ordinary_tx_id,'20000000-0000-4000-8000-000000000001','business',
+  'income','validated',15,'XOF','30000000-0000-4000-8000-000000000001',now(),'NW-CI-ORDINARY'
+ );
+ insert into public.transaction_entries(transaction_id,financial_account_id,amount,currency,entry_role)
+ values(ordinary_tx_id,'30000000-0000-4000-8000-000000000001',15,'XOF','income');
+
+ ordinary_first := app_private.reverse_transaction(ordinary_tx_id,'Ordinary correction');
+ ordinary_replay := app_private.reverse_transaction(ordinary_tx_id,'Ordinary correction');
+ if ordinary_first->>'transaction_id' is distinct from ordinary_replay->>'transaction_id'
+  or ordinary_replay->>'idempotent_replay' is distinct from 'true' then
+  raise exception 'Ordinary reversal replay did not return the original reversal';
+ end if;
+
+ insert into public.transactions(
+  id,workspace_id,workspace_type,transaction_type,status,amount,currency,
+  financial_account_id,destination_account_id,destination_currency,
+  transfer_status,amount_received,transaction_date,reference
+ ) values (
+  internal_transfer_id,'20000000-0000-4000-8000-000000000001','business',
+  'transfer','draft',5,'XOF',
+  '30000000-0000-4000-8000-000000000001',
+  '30000000-0000-4000-8000-000000000002',
+  'XOF','completed',5,now(),'TRF-CI-INTERNAL'
+ );
+ if (app_private.validate_transaction(internal_transfer_id)->>'status') is distinct from 'validated' then
+  raise exception 'Internal transfer validation failed';
+ end if;
+end;
+$assert_live_rpc_replays$;
+
 do $assert_entry_account_set$
 declare ids uuid[];
 begin
