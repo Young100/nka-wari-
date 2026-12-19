@@ -401,6 +401,47 @@ begin
      ) then
     raise exception 'anon unexpectedly has execute privilege on the business permission helper.';
   end if;
+
+  if not has_function_privilege(
+       'authenticated', 'public.has_business_space_permission(uuid,text)', 'EXECUTE'
+     )
+     or not has_function_privilege(
+       'authenticated', 'public.can_read_transfer(uuid,uuid,uuid)', 'EXECUTE'
+     ) then
+    raise exception 'Authenticated users are missing required RLS helper execution privileges.';
+  end if;
+
+  if has_function_privilege(
+       'anon', 'public.can_read_transfer(uuid,uuid,uuid)', 'EXECUTE'
+     )
+     or has_function_privilege(
+       'authenticated', 'public.assert_transfer_has_two_legs()', 'EXECUTE'
+     )
+     or has_function_privilege(
+       'anon', 'public.assert_transfer_has_two_legs()', 'EXECUTE'
+     ) then
+    raise exception 'A private transfer helper has unexpected client EXECUTE privileges.';
+  end if;
+
+  if exists (
+    select 1
+    from pg_catalog.pg_proc p
+    join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public'
+      and p.prosecdef
+      and p.proname in (
+        'has_business_space_permission',
+        'can_read_transfer',
+        'can_write_financial_account',
+        'assert_transfer_has_two_legs',
+        'create_manual_transaction',
+        'create_transfer',
+        'compensate_transaction'
+      )
+      and coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=pg_catalog%'
+  ) then
+    raise exception 'A SECURITY DEFINER function does not pin search_path to pg_catalog.';
+  end if;
 end
 $tests$;
 
