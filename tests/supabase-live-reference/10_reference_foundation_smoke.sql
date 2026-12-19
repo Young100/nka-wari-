@@ -58,9 +58,8 @@ end;
 $assert_activities$;
 
 -- References are generated server-side even when a caller supplies a forged value.
-insert into public.transactions(workspace_id,transaction_type,transaction_date,reference)
-values ('20000000-0000-4000-8000-000000000001','income','2026-05-01T12:00:00Z','FORGED')
-returning id \\gset new_transaction_
+insert into public.transactions(id,workspace_id,transaction_type,transaction_date,reference)
+values ('50000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','income','2026-05-01T12:00:00Z','FORGED')
 
 insert into public.transactions(workspace_id,transaction_type,transaction_date)
 values ('20000000-0000-4000-8000-000000000001','transfer','2026-05-02T12:00:00Z');
@@ -71,7 +70,7 @@ values ('20000000-0000-4000-8000-000000000001','2026-05-03T12:00:00Z');
 do $assert_new$
 declare
   ref text;
-  tx_id uuid := :'new_transaction_id';
+  tx_id uuid := '50000000-0000-4000-8000-000000000001';
 begin
   select reference into ref from public.transactions where id=tx_id;
   if ref <> 'NW-2026-000001' then
