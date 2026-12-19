@@ -67,6 +67,30 @@ Elle ne contient actuellement ni `payments.create), ni `activities.create), ni p
 
 Ne pas utiliser `payments.read` pour autoriser une création. Ne pas utiliser automatiquement `activity.settings.manage` pour créer une activité : ce sont deux opérations différentes. `invoicing.create` et `invoicing.issue` peuvent être réutilisées pour devis/factures uniquement si leur sémantique est explicitement définie dans le produit et dans les tests.
 
+
+## 3.4 Revue ciblée des RPC financières live
+
+L'inspection des définitions réelles dans `app_private` confirme :
+
+- `create_interspace_transfer(..., target_idempotency_key text, ...)` vérifie la clé uniquement si elle est non nulle. Comme le paramètre a une valeur par défaut NULL, un appel peut actuellement créer une demande sans clé d'idempotence. La future version doit exiger une clé non vide pour toutes les créations.
+- Le rejeu avec la même clé et le même payload retourne déjà le même `transfer_id` et `idempotent_replay=true`. Le rejeu avec un payload différent déclenche un conflit. C'est le bon contrat à préserver.
+- `create_interspace_transfer` verrouille actuellement le compte source puis le compte destination, sans ordre UUID canonique. Cela confirme le risque de deadlock des transferts opposés. Le correctif doit verrouiller les deux comptes dans un ordre total déterministe (UUID ASC), puis recharger chaque ligne dans son rôle source/destination.
+- `accept_interspace_transfer` verrouille la ligne transfert, puis le compte source et le compte destination dans l'ordre source→destination. Il doit adopter le même ordre canonique de verrouillage des comptes. Son verrou sur la ligne transfert fait qu'un second appel après acceptation retourne l'état final sans recréer les écritures : comportement de rejeu à conserver.
+- `reverse_transaction` refuse une seconde compensation si elle existe déjà ; l'index unique protège l'intégrité, mais le retry n'est pas un rejeu idempotent qui restitue l'identifiant de la contrepassation.
+- `validate_transaction` ne doit pas être appelé comme endpoint de création de référence : il transforme un brouillon en écritures comptables. La référence doit être attribuée au moment de la création du document draft, puis conservée pendant validation.
+- Les RPC de création/validation s'appuient déjà sur `auth.uid()`, `has_permission` et des triggers internes ; les évolutions doivent rester dans ce modèle `SECURITY DEFINER` avec `search_path=''`.
+
+### Conséquence sur le modèle TRF/NW live
+
+Le live n'a pas un parent `transfers` analogue à l'ancien modèle. Un transfert du même workspace est représenté par un seul en-tête `transactions` de type `transfer` et plusieurs lignes `transaction_entries`. Il ne faut donc pas créer artificiellement deux références NW pour les deux écritures de journal : les lignes `transaction_entries` ne sont pas des documents indépendants.
+
+Recommandation de mapping :
+- transfert même workspace : référence TRF portée par l'en-tête `transactions.reference` ; les écritures de journal héritent de l'ID de transaction, pas de références NW indépendantes ;
+- transfert inter-espace : référence TRF portée par `interspace_transfers.reference` ; les deux en-têtes comptables associés portent chacun une référence NW dans `transactions.reference`, allouée au workspace correspondant ;
+- transaction ordinaire, solde initial, contrepassation : référence NW portée par `transactions.reference`.
+
+Le compteur TRF est partagé par workspace initiateur, quelle que soit la catégorie de transfert. Cela évite deux espaces de numérotation qui pourraient se chevaucher pour des transferts initiés par le même workspace. Cette règle remplace l'idée legacy de créer des NW distincts pour chaque jambe d'un transfert interne, car le modèle de ledger live est différent.
+
 ## 4. Matrice cible des créations et permissions
 
 | Objet | Permission cible | Référence | Idempotence et transaction |
