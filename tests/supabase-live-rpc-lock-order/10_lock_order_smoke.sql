@@ -1,4 +1,4 @@
--- CI ONLY: functional and ACL checks for ordered account locking.
+-- CI ONLY: functional and ACL checks after compiling all five live RPC drafts.
 \set ON_ERROR_STOP on
 
 select app_private.lock_financial_accounts_in_order(array[
@@ -33,6 +33,35 @@ begin
 end;
 $assert_acl$;
 
+do $assert_rpc_compile$
+begin
+ if to_regprocedure('app_private.create_interspace_transfer(uuid,uuid,numeric,numeric,numeric,text,text,timestamp with time zone,numeric,text,text)') is null
+  or to_regprocedure('app_private.accept_interspace_transfer(uuid)') is null
+  or to_regprocedure('app_private.validate_transaction(uuid)') is null
+  or to_regprocedure('app_private.reverse_interspace_transfer(uuid,text)') is null
+  or to_regprocedure('app_private.reverse_transaction(uuid,text)') is null then
+  raise exception 'One or more live RPC definitions did not compile';
+ end if;
+ if not (select prosecdef from pg_proc where oid='app_private.create_interspace_transfer(uuid,uuid,numeric,numeric,numeric,text,text,timestamp with time zone,numeric,text,text)'::regprocedure) then
+  raise exception 'create_interspace_transfer must remain SECURITY DEFINER';
+ end if;
+end;
+$assert_rpc_compile$;
+
+do $assert_idempotency_constraint$
+begin
+ if not (select attnotnull from pg_attribute
+  where attrelid='public.interspace_transfers'::regclass and attname='idempotency_key' and not attisdropped) then
+  raise exception 'idempotency_key must be NOT NULL after draft migration';
+ end if;
+ if not exists(select 1 from pg_constraint
+  where conrelid='public.interspace_transfers'::regclass
+   and conname='interspace_transfers_idempotency_key_check') then
+  raise exception 'idempotency key constraint missing after draft migration';
+ end if;
+end;
+$assert_idempotency_constraint$;
+
 do $assert_entry_account_set$
 declare ids uuid[];
 begin
@@ -49,4 +78,4 @@ begin
 end;
 $assert_entry_account_set$;
 
-select 'PASS: ordered account-lock helper functional and ACL checks' as result;
+select 'PASS: all five live RPC drafts compiled; helper ACL and idempotency schema checks passed' as result;
