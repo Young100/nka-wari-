@@ -133,3 +133,35 @@ Use separate local, staging and production projects/configurations. No secrets b
 3. Confirm the exact Supabase Auth provider configuration and redirect allow-list in the target environment (read-only inspection first).
 4. Decide whether Express remains a transitional API for legacy Drizzle repositories or whether each domain is moved directly to the live Supabase schema. This must be explicit per route; authentication cutover alone does not migrate persistence.
 
+
+## 8. Additional findings from the Express route audit
+
+The read-only route inspection found an important transitional identity dependency:
+
+- `/api/spaces` and `/api/ledger` apply `requireAuth` at router level.
+- Their handlers call `resolveDbUserFromRequest`, which currently reads `req.user.uid`, then upserts a legacy Drizzle `users` row and uses its internal serial integer ID for ownership/FKs.
+- The legacy Drizzle `users.uid` column is text and unique; related legacy business tables still use integer user IDs. This is not the live Supabase workspace/UUID schema.
+- The AI router is mounted without the current Firebase `requireAuth` middleware. Its access policy is a separate product/security decision; do not change it implicitly during the identity cutover.
+
+### Required transitional adapter decision
+
+For the auth-only stage, if the Express/Drizzle API is intentionally retained, use the verified Supabase Auth `user.id` UUID as the stable external identity key stored in the legacy `users.uid` text column. Update the request principal and resolver to consume a canonical `id`/subject field rather than pretending a Supabase user is a Firebase `DecodedIdToken`. Keep the legacy integer `users.id` only as a temporary database surrogate for its existing foreign keys.
+
+This adapter is a bridge, not the target data model. It must:
+- derive the external identity exclusively from a verified Supabase token;
+- never accept a user ID from request body, query or route parameters;
+- never infer identity by email;
+- avoid treating the legacy row as the canonical Supabase profile;
+- be covered by tests for first-login upsert, repeated login, changed email, absent email and cross-user isolation;
+- have an explicit retirement point when each domain moves to the live Supabase schema.
+
+The live `user_profiles.id` remains the canonical profile identity and is provisioned by the Auth trigger. Do not add a second Auth provisioning path in Express.
+
+### Route protection inventory status
+
+- Spaces router: protected at router level; legacy DB identity resolution confirmed.
+- Ledger router: protected at router level; legacy DB identity resolution confirmed.
+- AI router: currently unprotected; access policy requires an explicit decision before release (public, authenticated, or rate-limited public endpoint).
+- Other routers or route mounts: not yet exhaustively inventoried; complete repository-wide route and frontend call-site scan before implementation.
+
+This additional audit is static code inspection only. No routes, identities, databases or hosted settings were changed.
