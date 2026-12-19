@@ -38,8 +38,10 @@ begin
     and email = 'signup@nka-wari.invalid' and full_name = 'Provisioning Test';
   if v_count <> 1 then raise exception 'Auth trigger did not create the expected profile.'; end if;
 
-  select count(*), min(id) into v_count, v_space_id
+  select count(*) into v_count
   from public.personal_spaces
+  where owner_user_id = '90000000-0000-4000-8000-000000000001';
+  select id into v_space_id from public.personal_spaces
   where owner_user_id = '90000000-0000-4000-8000-000000000001';
   if v_count <> 1 then raise exception 'Auth trigger did not create exactly one personal space.'; end if;
 
