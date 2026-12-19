@@ -93,3 +93,28 @@ Le détail des logs de ce build n'est pas disponible via les connexions actuelle
 - Les PR #21 et #22 restent en brouillon et non fusionnées.
 - Aucun déploiement ni aucune suppression de Firebase n'a été effectué.
 - Le DDL core v3 draft ne doit pas être appliqué au projet Supabase existant.
+
+
+## 7. Suite de l'audit — provisionnement Auth et vues (19 décembre 2026)
+
+Le schéma live a été réinspecté sur les objets d'identité :
+- `user_profiles` n'a pas de colonne email ; elle contient notamment `display_name`, `locale` et `timezone`.
+- `workspaces` contient `type`, `owner_user_id`, `name`, `status`.
+- L'index partiel `workspaces_one_personal_per_owner` impose un workspace personnel unique par propriétaire.
+- Le trigger `workspaces_add_owner_membership` crée déjà le membership propriétaire `owner/active`.
+- Aucun trigger de provisionnement n'est présent sur `auth.users`.
+
+Un nouveau brouillon adapté au modèle live a été ajouté : `docs/architecture/live-supabase-auth-provisioning-v1-draft.sql`. Il crée le profil, le workspace personnel et s'appuie sur le trigger existant pour le membership. Il n'effectue aucun backfill, ne crée pas de workspace professionnel, de compte financier ou d'écriture d'ouverture, et ne fait pas confiance aux métadonnées utilisateur pour les permissions.
+
+La CI PostgreSQL 18 du commit `f1a071afe369617a26ba68ad7de46007bdf89423` (run `50514661055`) est entièrement réussie :
+- provisionnement Auth sur fixture reproduisant le modèle d'identité live ;
+- idempotence, RLS, absence d'exécution client et rollback atomique ;
+- correction des privilèges de `account_available_balances` ;
+- tests ACL, préservation des privilèges `service_role` et RLS des vues ;
+- workflow PostgreSQL 18 existant sur DDL/RPC draft et tests de concurrence.
+
+Une première exécution isolée du test de vues avait détecté un délimiteur dollar mal fermé dans le bloc de vérification. Le délimiteur a été remplacé par `$view_grants_check$`, puis le workflow combiné a validé le SQL corrigé. L'échec initial n'a concerné que la base CI jetable.
+
+Le plan de couverture métier a également été ajouté dans `docs/architecture/live-supabase-domain-coverage-roadmap.md`. Il décrit les écarts avec les 19 types de documents Firestore et les lots à concevoir avant la bascule.
+
+**Limite persistante :** ces tests utilisent des fixtures PostgreSQL et un shim Auth. Ils ne constituent pas un test GoTrue/JWT/PostgREST réel et ne prouvent pas que le schéma complet a été reconstruit à partir des 31 migrations sources. Aucun SQL n'a été appliqué au projet Supabase distant.
