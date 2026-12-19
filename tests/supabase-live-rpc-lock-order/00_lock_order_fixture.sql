@@ -72,6 +72,7 @@ create table public.transactions(
 );
 
 create table public.transaction_entries(
+ id uuid primary key default gen_random_uuid(),
  transaction_id uuid,
  financial_account_id uuid,
  amount numeric,
