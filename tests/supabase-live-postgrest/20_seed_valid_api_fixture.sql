@@ -4,6 +4,10 @@
 
 \set ON_ERROR_STOP on
 
+-- Run account guards with the synthetic actor identity, just as PostgREST
+-- does after validating the user's JWT. Keep the fixture privileged for setup.
+select set_config('request.jwt.claim.sub', :'actor_id', false);
+
 insert into public.workspaces(id,type,owner_user_id,name,status)
 values (
   :'business_workspace_id'::uuid,
@@ -88,3 +92,5 @@ values
   'personal',null,'income','draft',35,'XOF',:'personal_account_id'::uuid,
   'PostgREST concurrent income B',:'actor_id'::uuid
 );
+
+reset request.jwt.claim.sub;
