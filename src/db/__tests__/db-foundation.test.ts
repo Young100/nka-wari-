@@ -32,6 +32,7 @@ import {
 } from '../schema.ts';
 import {
   getUserWorkspaceOverview,
+  MissingAuthenticatedEmailError,
   MissingAuthenticatedRequestUserError,
   resolveDbUserFromRequest,
 } from '../users.ts';
@@ -969,6 +970,31 @@ describe('A2.2b-2.2 — Socle transactionnel authentifié, schéma Drizzle et er
       const mapped = mapPostgresError(new MissingAuthenticatedRequestUserError());
       assert.equal(mapped.statusCode, 401);
       assert.equal(mapped.category, 'AUTHORIZATION');
+    });
+
+    it('refuse une identité authentifiée sans e-mail plutôt que de fabriquer une adresse locale', async () => {
+      const req = {
+        user: {
+          uid: '123e4567-e89b-42d3-a456-426614174000',
+          id: '123e4567-e89b-42d3-a456-426614174000',
+          email: null,
+        },
+      } as unknown as AuthRequest;
+      let syncCalls = 0;
+
+      await assert.rejects(
+        () =>
+          resolveDbUserFromRequest(req, {
+            syncUser: async () => {
+              syncCalls += 1;
+              return undefined;
+            },
+          }),
+        MissingAuthenticatedEmailError
+      );
+
+      assert.equal(syncCalls, 0);
+      assert.equal(new MissingAuthenticatedEmailError().statusCode, 422);
     });
 
     it('résout strictement depuis req.user en ignorant body/params/query et valide dbUser.id', async () => {
