@@ -220,6 +220,10 @@ begin
   if v_currency is null or v_currency not in ('XOF', 'EUR', 'USD') then
     raise exception 'Unsupported currency.' using errcode = '22023';
   end if;
+  if v_currency = 'XOF' and p_amount <> trunc(p_amount) then
+    raise exception 'XOF amounts must be whole francs; fractional amounts are not accepted.'
+      using errcode = '22023';
+  end if;
   if v_category is null or length(v_category) not between 1 and 100 then
     raise exception 'Category must contain between 1 and 100 characters.'
       using errcode = '22023';
@@ -411,6 +415,10 @@ begin
   end if;
   if v_currency is null or v_currency not in ('XOF', 'EUR', 'USD') then
     raise exception 'Unsupported currency.' using errcode = '22023';
+  end if;
+  if v_currency = 'XOF' and p_amount <> trunc(p_amount) then
+    raise exception 'XOF amounts must be whole francs; fractional amounts are not accepted.'
+      using errcode = '22023';
   end if;
   if v_label is null or length(v_label) not between 1 and 250 then
     raise exception 'Label must contain between 1 and 250 characters.'
@@ -604,8 +612,8 @@ begin
   if p_original_transaction_id is null then
     raise exception 'Original transaction is required.' using errcode = '22023';
   end if;
-  if v_reason is null or length(v_reason) not between 1 and 500 then
-    raise exception 'Reason must contain between 1 and 500 characters.'
+  if v_reason is null or length(v_reason) not between 1 and 235 then
+    raise exception 'Reason must contain between 1 and 235 characters.'
       using errcode = '22023';
   end if;
   if v_key is null or length(v_key) not between 8 and 128 then
@@ -734,7 +742,7 @@ begin
     v_original.amount,
     v_original.currency,
     v_original.category,
-    left('Compensation: ' || v_reason, 250),
+    'Compensation: ' || v_reason,
     'MANUAL',
     'CMP-' || gen_random_uuid()::text,
     null,
