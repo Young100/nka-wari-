@@ -25,6 +25,11 @@ export const requireAuth = async (
   const token = authHeader.split('Bearer ')[1];
   try {
     const decodedToken = await adminAuth.verifyIdToken(token);
+    if (decodedToken.email_verified !== true) {
+      return res.status(403).json({
+        error: 'Veuillez vérifier votre adresse e-mail avant d’accéder à Nka Wari.',
+      });
+    }
     req.user = decodedToken;
     next();
   } catch (error) {
