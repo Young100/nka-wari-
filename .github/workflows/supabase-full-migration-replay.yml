@@ -56,6 +56,42 @@ jobs:
           diff --unified=3 tests/supabase-live-replay/live_schema_fingerprint.json \
             /tmp/nka-wari-schema-fingerprint.json
 
+      - name: Apply Auth provisioning draft and test real local Auth schema
+        run: |
+          PGPASSWORD=postgres psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+            --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file docs/architecture/live-supabase-auth-provisioning-v1-draft.sql
+          PGPASSWORD=postgres psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+            --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file tests/supabase-live-identity/10_auth_provisioning_smoke.sql
+
+      - name: Apply view grants hardening and test ACLs
+        run: |
+          PGPASSWORD=postgres psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+            --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file docs/architecture/live-supabase-view-grants-hardening-v1-draft.sql
+          PGPASSWORD=postgres psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+            --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file tests/supabase-live-view-grants/10_view_grants_smoke.sql
+
+      - name: Apply document reference foundation
+        run: |
+          PGPASSWORD=postgres psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+            --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file docs/architecture/live-supabase-reference-foundation-v1-draft.sql
+
+      - name: Apply ordered-lock and idempotency RPC hardening
+        run: |
+          PGPASSWORD=postgres psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+            --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file docs/architecture/live-supabase-rpc-lock-order-idempotency-v1-draft.sql
+
+      - name: Run full-schema authenticated financial RPC integration tests
+        run: |
+          PGPASSWORD=postgres psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+            --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file tests/supabase-live-replay/30_full_schema_rpc_smoke.sql
+
       - name: Stop local Supabase stack
         if: always()
         run: supabase stop --no-backup
