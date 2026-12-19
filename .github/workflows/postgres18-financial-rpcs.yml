@@ -39,10 +39,11 @@ jobs:
         uses: supabase/setup-cli@v1
         with:
           version: 2.119.0
-      - name: Verify pinned Supabase CLI and local PostgreSQL target
+      - name: Verify pinned CLI and PostgreSQL 17 configuration
         run: |
           supabase --version
-          grep -q '^major_version = 17      - name: Start isolated Supabase stack
+          grep -F 'major_version = 17' supabase/config.toml
+      - name: Start isolated Supabase stack and apply migrations
         run: supabase start
       - name: Replay all migrations from an empty local database
         run: supabase db reset --local
