@@ -137,13 +137,13 @@ begin
   end if;
 
   loop
-    insert into app_private.document_counters
+    insert into app_private.document_counters as counter_row
       (workspace_id, prefix, period_year, last_value, updated_at)
     values
       (target_workspace_id, target_prefix, target_year, 1, pg_catalog.now())
     on conflict (workspace_id, prefix, period_year)
     do update set
-      last_value = app_private.document_counters.last_value + 1,
+      last_value = counter_row.last_value + 1,
       updated_at = pg_catalog.now()
     returning last_value into next_sequence;
 
@@ -224,7 +224,7 @@ from public.transactions t
 where t.reference is not null
 on conflict (resource_kind, resource_id) do nothing;
 
-insert into app_private.document_counters
+insert into app_private.document_counters as counter_row
   (workspace_id, prefix, period_year, last_value, updated_at)
 select
   r.workspace_id, r.prefix, r.period_year,
@@ -235,7 +235,7 @@ group by r.workspace_id, r.prefix, r.period_year
 on conflict (workspace_id, prefix, period_year)
 do update set
   last_value = greatest(
-    app_private.document_counters.last_value,
+    counter_row.last_value,
     excluded.last_value
   ),
   updated_at = pg_catalog.now();
