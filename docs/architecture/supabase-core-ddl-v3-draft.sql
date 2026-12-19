@@ -8,7 +8,7 @@
 --   4) reconcile legacy IDs and data migration plan.
 --
 -- Money uses NUMERIC(18,2) to match the current Drizzle schema.
--- The XOF fractional-unit policy remains a product decision (see companion doc).
+-- XOF fractional units are rejected by both the DDL constraints and financial RPCs.
 
 begin;
 
@@ -122,7 +122,7 @@ create or replace function public.has_business_space_permission(
 language sql
 stable
 security definer
-set search_path = pg_catalog, public, auth
+set search_path = pg_catalog
 as $$
   select
     exists (
@@ -151,7 +151,8 @@ as $$
     );
 $$;
 
-revoke all on function public.has_business_space_permission(uuid, text) from public, anon;
+revoke all on function public.has_business_space_permission(uuid, text)
+  from public, anon, authenticated;
 grant execute on function public.has_business_space_permission(uuid, text) to authenticated;
 
 -- ---------------------------------------------------------------------------
@@ -188,7 +189,7 @@ create table public.financial_accounts (
 
 -- Financial account identity is immutable. Moving an account would detach its journal history.
 create or replace function public.reject_financial_account_scope_change()
-returns trigger language plpgsql set search_path = pg_catalog, public as $$
+returns trigger language plpgsql set search_path = pg_catalog as $$
 begin
   if new.owner_user_id is distinct from old.owner_user_id
      or new.personal_space_id is distinct from old.personal_space_id
@@ -284,7 +285,7 @@ create table public.transactions (
 create or replace function public.assert_transaction_account_scope()
 returns trigger
 language plpgsql
-set search_path = pg_catalog, public
+set search_path = pg_catalog
 as $$
 declare
   v_personal_space_id uuid;
@@ -382,7 +383,7 @@ create table public.financial_idempotency_keys (
 create or replace function public.reject_transaction_mutation()
 returns trigger
 language plpgsql
-set search_path = pg_catalog, public
+set search_path = pg_catalog
 as $$
 begin
   raise exception 'Financial transactions are immutable; create a compensating entry.'
@@ -454,7 +455,7 @@ create policy workspace_members_read on public.workspace_members
   );
 -- Managers invite/suspend/revoke; only the invited identity may accept.
 create or replace function public.guard_workspace_member_lifecycle()
-returns trigger language plpgsql set search_path = pg_catalog, public, auth as $$
+returns trigger language plpgsql set search_path = pg_catalog as $$
 declare
   v_actor uuid := auth.uid();
   v_manager boolean;
@@ -590,7 +591,7 @@ create or replace function public.can_read_transfer(
 language sql
 stable
 security definer
-set search_path = pg_catalog, public, auth
+set search_path = pg_catalog
 as $$
   select
     p_owner_user_id is not null
@@ -612,7 +613,8 @@ as $$
     );
 $$;
 
-revoke all on function public.can_read_transfer(uuid, uuid, uuid) from public, anon;
+revoke all on function public.can_read_transfer(uuid, uuid, uuid)
+  from public, anon, authenticated;
 grant execute on function public.can_read_transfer(uuid, uuid, uuid) to authenticated;
 
 create policy transfers_read on public.transfers
