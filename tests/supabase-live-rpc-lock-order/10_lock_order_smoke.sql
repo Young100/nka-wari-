@@ -177,6 +177,11 @@ begin
   or ordinary_replay->>'idempotent_replay' is distinct from 'true' then
   raise exception 'Ordinary reversal replay did not return the original reversal';
  end if;
+ begin
+  perform app_private.reverse_transaction(ordinary_tx_id,'Different ordinary reason');
+  raise exception 'Expected different ordinary-reversal reason conflict';
+ exception when unique_violation then null;
+ end;
 
  insert into public.transactions(
   id,workspace_id,workspace_type,transaction_type,status,amount,currency,
