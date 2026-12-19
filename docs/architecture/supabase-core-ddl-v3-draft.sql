@@ -149,7 +149,7 @@ as $$
             and deny_perm.effect = 'DENY'
         )
     );
-$;
+$$;
 
 revoke all on function public.has_business_space_permission(uuid, text) from public, anon;
 grant execute on function public.has_business_space_permission(uuid, text) to authenticated;
@@ -188,7 +188,7 @@ create table public.financial_accounts (
 
 -- Financial account identity is immutable. Moving an account would detach its journal history.
 create or replace function public.reject_financial_account_scope_change()
-returns trigger language plpgsql set search_path = pg_catalog, public as $
+returns trigger language plpgsql set search_path = pg_catalog, public as $$
 begin
   if new.owner_user_id is distinct from old.owner_user_id
      or new.personal_space_id is distinct from old.personal_space_id
@@ -200,7 +200,7 @@ begin
   end if;
   return new;
 end;
-$;
+$$;
 create trigger trg_financial_accounts_scope_immutable
 before update on public.financial_accounts
 for each row execute function public.reject_financial_account_scope_change();
@@ -454,7 +454,7 @@ create policy workspace_members_read on public.workspace_members
   );
 -- Managers invite/suspend/revoke; only the invited identity may accept.
 create or replace function public.guard_workspace_member_lifecycle()
-returns trigger language plpgsql set search_path = pg_catalog, public, auth as $
+returns trigger language plpgsql set search_path = pg_catalog, public, auth as $$
 declare
   v_actor uuid := auth.uid();
   v_manager boolean;
@@ -494,7 +494,7 @@ begin
   end if;
   raise exception 'Not authorized to change this membership.' using errcode = '42501';
 end;
-$;
+$$;
 create trigger trg_workspace_member_lifecycle
 before insert or update on public.workspace_members
 for each row execute function public.guard_workspace_member_lifecycle();
