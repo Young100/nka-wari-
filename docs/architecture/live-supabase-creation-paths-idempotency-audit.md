@@ -154,7 +154,7 @@ Cette matrice est une recommandation de conception, pas une modification du mod�
 
 ## 5. Décisions de schéma nécessaires avant SQL
 
-1. **Références d'activité :** ajouter `business_activities.code` nullable ou NOT NULL ? Le code est actuellement absent du live, mais le legacy permet un code manuel ou automatique. Recommandation : colonne nullable pendant la migration, puis NOT NULL seulement après backfill contrôlé des activités existantes ; contrainte unique normalisée par workspace. Le schéma live étant vide aujourd'hui, le backfill est trivial pour les lignes actuelles, mais la migration doit rester sûre si des lignes sont créées avant son déploiement.
+1. **Références d'activité :** le draft v1 ajoute `business_activities.code` et le rend NOT NULL après installation du trigger d'attribution. Il préserve les codes manuels (ex. `ACT-SOL`) et génère les codes séquentiels. Pour ne pas contourner les protections du ledger, la migration verrouille `business_activities`, `transactions` et `interspace_transfers`, puis refuse de s'exécuter si l'une de ces tables n'est plus vide. Une migration de reprise distincte sera nécessaire si des données apparaissent avant le cutover.
 2. **Référence des transferts inter-espace :** ajouter `interspace_transfers.reference` (TRF) et une unicité par workspace source. Les références TRF legacy étaient associées à un parent de transfert ; le parent live est `interspace_transfers`.
 3. **Référence NW des transactions :** le champ `transactions.reference` existe et doit devenir la référence serveur de type NW pour les écritures concernées. Ne pas créer un champ parallèle `reference_code`.
 4. **Compteurs :** table additive `document_counters` basée sur UUID workspace, préfixe et année ; ACT utilise l'année logique 0. Contraintes de préfixes autorisés, plafond historique 999999 et unicité de la clé.
@@ -170,10 +170,11 @@ Cette matrice est une recommandation de conception, pas une modification du mod�
 - Fixer les contrats de clé d'idempotence (UUID généré une fois par intention et conservé sur retry).
 
 ### Lot 1B — Fondations de référence
-- Ajouter `document_counters` et helper privé d'allocation.
-- Ajouter colonne code activité et référence de transfert avec contraintes adaptées.
-- Ajouter les index uniques de référence.
-- Tester allocation concurrente, rollback, plafond, changement d'année UTC, préfixe interdit, accès anon/authenticated.
+- Draft préparé : [live-supabase-reference-foundation-v1-draft.sql](./live-supabase-reference-foundation-v1-draft.sql).
+- Ajouter `document_counters`, registre privé, helper d'allocation, code ACT et référence TRF inter-espace.
+- Ajouter les index uniques et rendre les colonnes de référence NOT NULL après installation des triggers.
+- Précondition : les trois tables métier sont vides ; le draft échoue et rollback si des lignes existent.
+- CI PostgreSQL 18 ajoutée pour ACT manuel/séquentiel, références NW/TRF, année UTC, isolation workspace, immuabilité, ACL, concurrence et refus sur fixture non vide. Résultat CI en attente.
 
 ### Lot 1C — RPC transactionnelles
 - Adapter/créer RPC de création transaction, compte + solde initial, transfert interne et inter-espace, compensation.
@@ -216,6 +217,6 @@ Les tests d'autorisation doivent tourner avec `anon` / `authenticated`, JWT `sub
 
 ## 9. Recommandation finale
 
-La prochaine livraison doit être une migration additive limitée aux fondations déjà présentes dans le modèle live : compteur, code activité, référence transfert et adaptations idempotentes des RPC financières existantes. Les tables commerciales et leurs RPC seront livrées plus tard avec leurs propres lots.
+Le draft de migration additive des fondations NW/TRF/ACT est maintenant préparé et documenté dans [live-supabase-reference-foundation-design.md](./live-supabase-reference-foundation-design.md). Il n'est pas encore validé par CI et n'a pas été appliqué au projet distant. Les adaptations idempotentes des RPC financières restent le lot suivant ; les tables commerciales et leurs RPC seront livrées plus tard avec leurs propres lots.
 
-Avant d'écrire cette migration, la dernière décision produit à verrouiller est le sens exact du préfixe TRF dans le modèle live : il doit identifier le parent d'un transfert interne entre comptes d'un même workspace, le parent d'un transfert inter-espace, ou les deux avec une unicité commune par workspace source. La recommandation technique est d'utiliser TRF pour les deux, dans un compteur workspace source unique, puisque les deux objets représentent un transfert initié par cet espace ; les jambes NW restent attribuées au workspace de chaque écriture.
+La règle TRF est maintenant fixée dans le draft : compteur partagé par workspace initiateur et année UTC, pour le transfert interne (en-tête `transactions`) comme pour le parent de transfert inter-espace (`interspace_transfers`). Les jambes comptables inter-espace reçoivent leurs références NW dans leurs workspaces respectifs.
