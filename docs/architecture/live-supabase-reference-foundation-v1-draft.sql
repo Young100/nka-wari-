@@ -233,7 +233,7 @@ where r.sequence_number is not null
 group by r.workspace_id, r.prefix, r.period_year
 on conflict (workspace_id, prefix, period_year)
 do update set
-  last_value = pg_catalog.greatest(
+  last_value = greatest(
     app_private.document_counters.last_value,
     excluded.last_value
   ),
@@ -370,9 +370,9 @@ begin
 
   if normalized_code ~ '^ACT-[0-9]{2,6}$' then
     if normalized_code = 'ACT-' || pg_catalog.lpad(
-      pg_catalog.substring(normalized_code from 5)::integer::text, 2, '0'
+      pg_catalog.substr(normalized_code, 5)::integer::text, 2, '0'
     ) then
-      manual_sequence := pg_catalog.substring(normalized_code from 5)::integer;
+      manual_sequence := pg_catalog.substr(normalized_code, 5)::integer;
     end if;
   end if;
 
