@@ -220,7 +220,7 @@ def main():
     # ephemeral database, after the mutations were performed through PostgREST.
     ids_sql = ",".join("'" + value + "'" for value in transfer_ids)
     checks = psql(
-        "select count(*) || ':' || count(*) filter (where status='reversed') "
+        "select count(*) || ':' || count(*) filter (where reversed_at is not null) "
         f"from public.interspace_transfers where id in ({ids_sql});"
     )
     if checks != "2:2":
