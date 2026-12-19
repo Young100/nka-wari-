@@ -57,6 +57,18 @@ begin
 end;
 $assert_activities$;
 
+-- A repeated manual activity code must fail without corrupting the counter.
+do $assert_duplicate_manual_code$
+begin
+  begin
+    insert into public.business_activities(workspace_id,name,code)
+    values ('20000000-0000-4000-8000-000000000001','Code dupliqué','ACT-SOL');
+    raise exception 'Expected duplicate manual activity code rejection';
+  exception when unique_violation then null;
+  end;
+end;
+$assert_duplicate_manual_code$;
+
 -- References are generated server-side even when a caller supplies a forged value.
 insert into public.transactions(id,workspace_id,transaction_type,transaction_date,reference)
 values ('50000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','income','2026-05-01T12:00:00Z','FORGED')
@@ -66,6 +78,13 @@ values ('20000000-0000-4000-8000-000000000001','transfer','2026-05-02T12:00:00Z'
 
 insert into public.interspace_transfers(source_workspace_id,created_at)
 values ('20000000-0000-4000-8000-000000000001','2026-05-03T12:00:00Z');
+
+insert into public.transactions(id,workspace_id,transaction_type,transaction_date)
+values ('50000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000001','income','2026-01-01T00:30:00+01:00');
+
+insert into public.transactions(id,workspace_id,transaction_type,transaction_date)
+values ('50000000-0000-4000-8000-000000000003','20000000-0000-4000-8000-000000000002','income','2026-05-01T12:00:00Z');
+
 
 do $assert_new$
 declare
@@ -83,6 +102,14 @@ begin
   if (select reference from public.interspace_transfers where created_at='2026-05-03T12:00:00Z')
      <> 'TRF-2026-000002' then
     raise exception 'Interspace transfer should share TRF counter';
+  end if;
+  if (select reference from public.transactions where id='50000000-0000-4000-8000-000000000002')
+     <> 'NW-2025-000007' then
+    raise exception 'Transaction year must be derived from UTC, not local offset';
+  end if;
+  if (select reference from public.transactions where id='50000000-0000-4000-8000-000000000003')
+     <> 'NW-2026-000001' then
+    raise exception 'Document counters must be isolated by workspace';
   end if;
   if app_private.allocate_document_reference(
     '20000000-0000-4000-8000-000000000001','NW',2026,'transaction',tx_id
