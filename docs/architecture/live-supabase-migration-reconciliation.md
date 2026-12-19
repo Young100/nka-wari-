@@ -157,8 +157,10 @@ Un brouillon additif compatible avec les objets live a été préparé :
 - fixture et tests dans `tests/supabase-live-reference/`
 - job CI indépendant `validate-live-reference-foundation`.
 
-Le modèle utilise des compteurs et un registre privés dans `app_private`, avec attribution par triggers serveur pour NW, TRF et ACT. Il conserve les codes ACT manuels, préserve les références canoniques existantes, reconstruit les compteurs et refuse les formats incohérents. Les références sont immuables après création.
+Le modèle utilise des compteurs et un registre privés dans `app_private`, avec attribution par triggers serveur pour NW, TRF et ACT. Il conserve les codes ACT manuels et garantit l'unicité par workspace. Les références sont immuables après création et les trois colonnes deviennent NOT NULL.
 
-Le job PostgreSQL 18 couvre le backfill, les codes personnalisés, les références forgées, l'ACL des objets privés et 60 insertions concurrentes. Au moment de cette mise à jour, le commit de la branche déclenche les workflows push et pull_request ; les résultats de CI doivent encore être récupérés.
+**Précondition impérative :** la migration verrouille `business_activities`, `transactions` et `interspace_transfers`, puis refuse de continuer si l'une contient une ligne. La vérification en lecture seule du 19 décembre 2026 a confirmé 0 ligne dans chacune de ces tables. Cette précaution évite toute mise à jour rétroactive qui entrerait en conflit avec `guard_transaction_write` et l'immutabilité du ledger. Si des données apparaissent avant déploiement, un plan de backfill distinct sera nécessaire ; aucun trigger ne sera désactivé.
+
+Le job PostgreSQL 18 couvre les formats NW/TRF/ACT, codes manuels, année UTC, isolation par workspace, référence serveur, immutabilité, ACL privées, 60 insertions concurrentes et refus de migration sur fixture non vide. Le résultat CI doit être contrôlé avant validation du draft.
 
 **Limite :** ce lot attribue des références serveur mais ne rend pas encore obligatoires les clés d'idempotence métier et ne retire pas l'INSERT direct authenticated sur `transactions`. Ces opérations dépendent du cutover des clients vers des RPC métier et seront livrées dans un lot séparé. Aucun SQL n'a été appliqué au projet Supabase distant.
