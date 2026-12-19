@@ -4,7 +4,12 @@
 
 insert into auth.users (id, email) values
   ('10000000-0000-4000-8000-000000000001', 'owner@nka-wari.invalid'),
-  ('10000000-0000-4000-8000-000000000002', 'other@nka-wari.invalid');
+  ('10000000-0000-4000-8000-000000000002', 'other@nka-wari.invalid'),
+  ('10000000-0000-4000-8000-000000000003', 'reader@nka-wari.invalid'),
+  ('10000000-0000-4000-8000-000000000004', 'writer@nka-wari.invalid'),
+  ('10000000-0000-4000-8000-000000000005', 'denied@nka-wari.invalid'),
+  ('10000000-0000-4000-8000-000000000006', 'suspended@nka-wari.invalid'),
+  ('10000000-0000-4000-8000-000000000007', 'outsider@nka-wari.invalid');
 
 insert into public.personal_spaces (id, owner_user_id, label)
 values
@@ -32,6 +37,67 @@ insert into public.financial_accounts (
    '10000000-0000-4000-8000-000000000002',
    '20000000-0000-4000-8000-000000000002',
    'CI foreign account', 'CASH', 'XOF');
+
+-- Business workspace and collaborator fixtures.
+insert into public.business_spaces (id, owner_user_id, name, primary_currency)
+values ('21000000-0000-4000-8000-000000000001',
+        '10000000-0000-4000-8000-000000000001', 'CI business space', 'XOF');
+insert into public.activities (id, business_space_id, code, name, sector)
+values ('22000000-0000-4000-8000-000000000001',
+        '21000000-0000-4000-8000-000000000001', 'MAIN', 'Main activity', 'TEST');
+insert into public.financial_accounts (
+  id, owner_user_id, business_space_id, activity_id, name, account_kind, currency
+) values (
+  '30000000-0000-4000-8000-000000000005',
+  '10000000-0000-4000-8000-000000000001',
+  '21000000-0000-4000-8000-000000000001',
+  '22000000-0000-4000-8000-000000000001',
+  'CI business account', 'BANK', 'XOF'
+);
+insert into public.workspace_members (id, business_space_id, user_id, role, status, invited_by)
+values
+ ('23000000-0000-4000-8000-000000000003','21000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000003','MEMBER','INVITED','10000000-0000-4000-8000-000000000001'),
+ ('23000000-0000-4000-8000-000000000004','21000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000004','MEMBER','INVITED','10000000-0000-4000-8000-000000000001'),
+ ('23000000-0000-4000-8000-000000000005','21000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000005','MEMBER','INVITED','10000000-0000-4000-8000-000000000001'),
+ ('23000000-0000-4000-8000-000000000006','21000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000006','MEMBER','SUSPENDED','10000000-0000-4000-8000-000000000001');
+insert into public.workspace_member_permissions (membership_id, permission_key, effect)
+values
+ ('23000000-0000-4000-8000-000000000003','space.read','ALLOW'),
+ ('23000000-0000-4000-8000-000000000003','accounts.read','ALLOW'),
+ ('23000000-0000-4000-8000-000000000003','ledger.read','ALLOW'),
+ ('23000000-0000-4000-8000-000000000004','space.read','ALLOW'),
+ ('23000000-0000-4000-8000-000000000004','accounts.read','ALLOW'),
+ ('23000000-0000-4000-8000-000000000004','ledger.read','ALLOW'),
+ ('23000000-0000-4000-8000-000000000004','ledger.write','ALLOW'),
+ ('23000000-0000-4000-8000-000000000005','space.read','ALLOW'),
+ ('23000000-0000-4000-8000-000000000005','ledger.read','ALLOW'),
+ ('23000000-0000-4000-8000-000000000005','ledger.write','DENY'),
+ ('23000000-0000-4000-8000-000000000006','space.read','ALLOW'),
+ ('23000000-0000-4000-8000-000000000006','accounts.read','ALLOW'),
+ ('23000000-0000-4000-8000-000000000006','ledger.read','ALLOW'),
+ ('23000000-0000-4000-8000-000000000006','ledger.write','ALLOW');
+
+-- The transaction's activity must exactly match its account, including NULL.
+do $activity_scope$
+begin
+  begin
+    insert into public.transactions (
+      owner_user_id, created_by_user_id, account_id, business_space_id,
+      direction, entry_kind, amount, currency, category, label, channel,
+      idempotency_key, occurred_at
+    ) values (
+      '10000000-0000-4000-8000-000000000001',
+      '10000000-0000-4000-8000-000000000001',
+      '30000000-0000-4000-8000-000000000005',
+      '21000000-0000-4000-8000-000000000001',
+      'CREDIT', 'INCOME', 1, 'XOF', 'TEST', 'Missing activity', 'MANUAL',
+      'ci-missing-activity-0001', now()
+    );
+    raise exception 'Transaction with a mismatched account activity was accepted.';
+  exception when check_violation then null;
+  end;
+end
+$activity_scope$;
 
 -- Seed one foreign journal row as the migration/test owner. The authenticated
 -- owner below must not be able to see it through the transactions RLS policy.
@@ -113,6 +179,35 @@ begin
   exception when sqlstate '22023' then
     null;
   end;
+
+  -- XOF transfers also reject fractional francs.
+  begin
+    perform public.create_transfer(
+      '30000000-0000-4000-8000-000000000001',
+      '30000000-0000-4000-8000-000000000002',
+      10.50, 'XOF', 'Fractional XOF transfer', now(),
+      'ci-fractional-xof-transfer-0001'
+    );
+    raise exception 'Fractional XOF transfer was unexpectedly accepted.';
+  exception when sqlstate '22023' then null;
+  end;
+
+  -- XOF is integer-valued; EUR/USD retain cent precision.
+  begin
+    perform public.create_manual_transaction(
+      '30000000-0000-4000-8000-000000000001',
+      'EXPENSE', 10.50, 'XOF', 'TEST', 'Fractional XOF', 'MANUAL',
+      '2026-12-19T12:02:30Z', 'ci-fractional-xof-0001'
+    );
+    raise exception 'Fractional XOF manual amount was unexpectedly accepted.';
+  exception when sqlstate '22023' then null;
+  end;
+
+  v_income_retry_id := public.create_manual_transaction(
+    '30000000-0000-4000-8000-000000000003',
+    'INCOME', 10.50, 'EUR', 'TEST', 'Fractional EUR', 'MANUAL',
+    '2026-12-19T12:02:45Z', 'ci-fractional-eur-0001'
+  );
 
   -- Invalid amount, currency mismatch and cross-owner account access fail closed.
   begin
@@ -300,8 +395,144 @@ begin
      ) then
     raise exception 'authenticated unexpectedly has execute privilege on the private account helper.';
   end if;
+
+  if has_function_privilege(
+       'anon', 'public.has_business_space_permission(uuid,text)', 'EXECUTE'
+     ) then
+    raise exception 'anon unexpectedly has execute privilege on the business permission helper.';
+  end if;
 end
 $tests$;
 
 reset role;
-select 'PostgreSQL 18 financial RPC extended smoke and RLS tests passed' as result;
+
+-- A manager cannot directly activate an invitee or insert an ACTIVE membership.
+set role authenticated;
+select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',false);
+do $manager_invite$
+begin
+  begin
+    update public.workspace_members set status='ACTIVE'
+    where id='23000000-0000-4000-8000-000000000006';
+    raise exception 'Manager reactivated a suspended membership.';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.workspace_members (business_space_id,user_id,role,status,invited_by)
+    values ('21000000-0000-4000-8000-000000000001',
+            '10000000-0000-4000-8000-000000000007','MEMBER','ACTIVE',auth.uid());
+    raise exception 'Manager directly activated a new member.';
+  exception when insufficient_privilege then null;
+  end;
+end
+$manager_invite$;
+reset role;
+
+-- Reader accepts invitation, sees business account, but cannot write.
+set role authenticated;
+select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000003',false);
+update public.workspace_members set status='ACTIVE'
+where id='23000000-0000-4000-8000-000000000003';
+do $reader_tests$
+declare v_count integer;
+begin
+  select count(*) into v_count from public.financial_accounts
+  where id='30000000-0000-4000-8000-000000000005';
+  if v_count <> 1 then raise exception 'Active reader cannot read business account.'; end if;
+  begin
+    perform public.create_manual_transaction('30000000-0000-4000-8000-000000000005',
+      'INCOME',10,'XOF','TEST','Reader write','MANUAL',now(),'ci-reader-write-0001');
+    raise exception 'Read-only member unexpectedly wrote.';
+  exception when insufficient_privilege then null;
+  end;
+end
+$reader_tests$;
+reset role;
+
+-- Writer accepts and creates a ledger entry with actor/owner attribution preserved.
+set role authenticated;
+select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000004',false);
+update public.workspace_members set status='ACTIVE'
+where id='23000000-0000-4000-8000-000000000004';
+do $writer_tests$
+declare v_id uuid; v_count integer;
+begin
+  v_id := public.create_manual_transaction('30000000-0000-4000-8000-000000000005',
+    'INCOME',125,'XOF','TEST','Writer transaction','MANUAL',now(),'ci-writer-write-0001');
+  select count(*) into v_count from public.transactions
+  where id=v_id and owner_user_id='10000000-0000-4000-8000-000000000001'
+    and created_by_user_id=auth.uid();
+  if v_count <> 1 then raise exception 'Collaborator actor/owner attribution is incorrect.'; end if;
+end
+$writer_tests$;
+reset role;
+
+-- Explicit DENY blocks ledger.write; suspended and external identities see no account.
+set role authenticated;
+select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000005',false);
+update public.workspace_members set status='ACTIVE'
+where id='23000000-0000-4000-8000-000000000005';
+do $deny_tests$
+declare v_count integer;
+begin
+  select count(*) into v_count from public.financial_accounts
+  where id='30000000-0000-4000-8000-000000000005';
+  if v_count <> 0 then raise exception 'DENY member should not read business account.'; end if;
+  begin
+    perform public.create_manual_transaction('30000000-0000-4000-8000-000000000005',
+      'INCOME',10,'XOF','TEST','Denied writer','MANUAL',now(),'ci-denied-write-0001');
+    raise exception 'Explicit DENY did not block ledger.write.';
+  exception when insufficient_privilege then null;
+  end;
+end
+$deny_tests$;
+reset role;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000006',false);
+do $suspended_tests$
+declare v_count integer;
+begin
+  select count(*) into v_count from public.financial_accounts
+  where id='30000000-0000-4000-8000-000000000005';
+  if v_count <> 0 then raise exception 'Suspended member must not read business account.'; end if;
+end
+$suspended_tests$;
+reset role;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000007',false);
+do $outsider_tests$
+declare v_count integer;
+begin
+  select count(*) into v_count from public.financial_accounts
+  where id='30000000-0000-4000-8000-000000000005';
+  if v_count <> 0 then raise exception 'External user must not read business account.'; end if;
+end
+$outsider_tests$;
+reset role;
+
+-- Owner cannot rewrite account scope or currency after creation.
+set role authenticated;
+select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',false);
+do $account_immutability$
+begin
+  begin
+    update public.financial_accounts
+    set personal_space_id='20000000-0000-4000-8000-000000000001',
+        business_space_id=null, activity_id=null
+    where id='30000000-0000-4000-8000-000000000005';
+    raise exception 'Account scope mutation unexpectedly succeeded.';
+  exception when sqlstate '55000' then null;
+  end;
+  begin
+    update public.financial_accounts set currency='EUR'
+    where id='30000000-0000-4000-8000-000000000005';
+    raise exception 'Account currency mutation unexpectedly succeeded.';
+  exception when sqlstate '55000' then null;
+  end;
+end
+$account_immutability$;
+reset role;
+
+select 'PostgreSQL 18 financial RPC, collaborator RLS and immutable-scope tests passed' as result;

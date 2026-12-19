@@ -20,6 +20,13 @@ Le script `concurrency_tests.py` orchestre des sessions PostgreSQL séparées à
 - Deux compensations simultanées de la même transaction : une seule compensation doit être créée ; l'autre appel est rejeté avec SQLSTATE `23505`.
 - Échec injecté sur la jambe CREDIT d'un transfert : le transfert parent, la jambe DEBIT et la réservation d'idempotence doivent tous être annulés.
 
+## Corrections P1 et tests de régression
+
+- Identité d'un compte (propriétaire, espaces, activité et devise) immuable.
+- Invitation créée uniquement en statut `INVITED`; seul le compte invité peut accepter. Les gestionnaires ne peuvent pas activer directement ni réactiver une adhésion suspendue/révoquée.
+- XOF entier au niveau SQL et RPC ; EUR/USD à deux décimales.
+- Tests RLS du propriétaire, lecteur, rédacteur, refus explicite, membre suspendu et utilisateur externe, avec vérification de l'attribution propriétaire/acteur.
+
 ## Limites importantes
 
 - Le shim Auth n'est **pas** Supabase Auth et ne valide ni JWT, ni GoTrue, ni PostgREST.
