@@ -17,7 +17,7 @@ create or replace function public.can_write_financial_account(
 language sql
 stable
 security definer
-set search_path = pg_catalog
+set search_path = pg_catalog, pg_temp
 as $$
   select exists (
     select 1
@@ -53,7 +53,7 @@ create or replace function public.assert_transfer_has_two_legs()
 returns trigger
 language plpgsql
 security definer
-set search_path = pg_catalog
+set search_path = pg_catalog, pg_temp
 as $$
 declare
   v_transfer_id uuid;
@@ -160,7 +160,7 @@ execute function public.assert_transfer_has_two_legs();
 create or replace function public.reject_transfer_mutation()
 returns trigger
 language plpgsql
-set search_path = pg_catalog
+set search_path = pg_catalog, pg_temp
 as $$
 begin
   raise exception 'Transfers are immutable; use a dedicated reversal operation.'
@@ -189,7 +189,7 @@ create or replace function public.create_manual_transaction(
 ) returns uuid
 language plpgsql
 security definer
-set search_path = pg_catalog
+set search_path = pg_catalog, pg_temp
 as $$
 declare
   v_actor uuid := auth.uid();
@@ -386,7 +386,7 @@ create or replace function public.create_transfer(
 ) returns uuid
 language plpgsql
 security definer
-set search_path = pg_catalog
+set search_path = pg_catalog, pg_temp
 as $$
 declare
   v_actor uuid := auth.uid();
@@ -595,7 +595,7 @@ create or replace function public.compensate_transaction(
 ) returns uuid
 language plpgsql
 security definer
-set search_path = pg_catalog
+set search_path = pg_catalog, pg_temp
 as $$
 declare
   v_actor uuid := auth.uid();
