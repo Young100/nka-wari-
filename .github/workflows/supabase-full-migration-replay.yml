@@ -40,8 +40,8 @@ jobs:
           sed -i '/^\[db.migrations\]/,/^\[db.seed\]/s/^enabled = true$/enabled = false/' supabase/config.toml
           grep -A2 '^\[db.migrations\]' supabase/config.toml
 
-      - name: Start isolated local Postgres and Supabase platform schema
-        run: supabase db start
+      - name: Start isolated local Supabase stack (Auth + PostgREST + Postgres)
+        run: supabase start -x studio,storage-api,imgproxy,realtime,edge-runtime,logflare,vector,supavisor,mailpit
 
       - name: Recreate the deployed pre-migration app_private schema
         run: |
@@ -102,6 +102,26 @@ jobs:
           PGPASSWORD=postgres psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
             --no-psqlrc --set ON_ERROR_STOP=1 \
             --file tests/supabase-live-replay/30_full_schema_rpc_smoke.sql
+
+      - name: Publish narrow PostgREST RPC wrappers in the ephemeral database
+        run: |
+          PGPASSWORD=postgres psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+            --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file docs/architecture/live-supabase-postgrest-rpc-surface-v1-draft.sql
+          PGPASSWORD=postgres psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+            --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file tests/supabase-live-postgrest/10_rpc_surface_acl_smoke.sql
+
+      - name: Exercise RPCs through local PostgREST with a real Auth JWT
+        run: |
+          supabase status -o env > /tmp/nka-wari-supabase.env
+          set -a
+          source /tmp/nka-wari-supabase.env
+          set +a
+          SUPABASE_URL="$API_URL" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" \
+            python3 tests/supabase-live-postgrest/postgrest_jwt_smoke.py
 
       - name: Stop local Supabase stack
         if: always()
