@@ -1,7 +1,26 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
-import firebaseAppletConfig from '../../firebase-applet-config.json';
+
+interface FirebaseAppletConfig {
+  apiKey?: string;
+  authDomain?: string;
+  projectId?: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+  appId?: string;
+  firestoreDatabaseId?: string;
+}
+
+// The local applet config is intentionally gitignored. Resolve it optionally so
+// clean CI/deployment checkouts can build without a developer-local config file.
+const appletConfigModules = import.meta.glob('/firebase-applet-config.json', {
+  eager: true,
+  import: 'default',
+});
+const firebaseAppletConfig = Object.values(appletConfigModules)[0] as
+  | FirebaseAppletConfig
+  | undefined;
 
 const hasAppletConfig = Boolean(
   firebaseAppletConfig?.apiKey &&
@@ -11,13 +30,13 @@ const hasAppletConfig = Boolean(
 
 const firebaseConfig = hasAppletConfig
   ? {
-      apiKey: firebaseAppletConfig.apiKey,
-      authDomain: firebaseAppletConfig.authDomain,
-      projectId: firebaseAppletConfig.projectId,
-      storageBucket: firebaseAppletConfig.storageBucket,
-      messagingSenderId: firebaseAppletConfig.messagingSenderId,
-      appId: firebaseAppletConfig.appId,
-      firestoreDatabaseId: firebaseAppletConfig.firestoreDatabaseId,
+      apiKey: firebaseAppletConfig?.apiKey,
+      authDomain: firebaseAppletConfig?.authDomain,
+      projectId: firebaseAppletConfig?.projectId,
+      storageBucket: firebaseAppletConfig?.storageBucket,
+      messagingSenderId: firebaseAppletConfig?.messagingSenderId,
+      appId: firebaseAppletConfig?.appId,
+      firestoreDatabaseId: firebaseAppletConfig?.firestoreDatabaseId,
     }
   : {
       apiKey: import.meta.env.VITE_FIREBASE_API_KEY?.trim() || '',
