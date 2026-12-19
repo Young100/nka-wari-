@@ -92,8 +92,9 @@ declare
  dst public.financial_accounts%rowtype;
  existing public.interspace_transfers%rowtype;
  transfer_id uuid;
- normalized_idempotency_key text := nullif(btrim(target_idempotency_key), '');
+ normalized_idempotency_key text;
 begin
+ normalized_idempotency_key := nullif(btrim(target_idempotency_key), '');
  if actor_id is null then raise exception 'Authentication required' using errcode='42501'; end if;
  if target_source_amount is null or target_destination_amount is null
   or target_source_amount<=0 or target_destination_amount<=0 or coalesce(target_fee_amount,0)<0 then
