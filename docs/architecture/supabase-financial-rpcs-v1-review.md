@@ -20,7 +20,8 @@
 - Verrouillage des comptes de transfert par ordre UUID stable.
 - Triggers différés qui exigent exactement deux jambes cohérentes à la validation du transfert.
 - Journal et transferts immuables ; privilèges d'exécution limités aux trois RPC exposées à `authenticated`.
-- Compensation autorisée sur un compte archivé si le droit d'écriture reste valide, afin de permettre la correction du journal historique.
+- Les fonctions privilégiées fixent `search_path` à `pg_catalog, pg_temp` : le catalogue système est prioritaire et le schéma temporaire est explicitement placé en dernier.
+- Compensation autorisée sur un compte archivé si le droit d'écriture reste valide, afin de permettre la correction du journal historique. L'archivage bloque les nouvelles opérations ordinaires, mais ne doit pas empêcher une correction comptable append-only.
 
 ## Limites explicites
 
@@ -28,9 +29,9 @@
 2. Aucune compensation de transfert : une RPC dédiée devra compenser atomiquement les deux jambes.
 3. Aucun frais, change, transfert partiel, découvert ou agrégation de devises.
 4. Pas de compteur documentaire : les références `TXN-`, `TRF-` et `CMP-` sont techniques et temporaires.
-5. La politique de précision reste alignée sur `NUMERIC(18,2)` ; le traitement métier des fractions XOF doit encore être décidé.
-6. Les retries idempotents sont testés dans le plan, mais aucun test n'a été exécuté.
-7. Le SQL doit être vérifié avec le parseur PostgreSQL de la version Supabase cible ; la revue statique ne suffit pas.
+5. La précision reste alignée sur `NUMERIC(18,2)` ; les fractions XOF sont rejetées par les contraintes SQL et les RPC.
+6. Les retries idempotents, les conflits de payload, les rollbacks et les scénarios de concurrence sont exécutés dans le harnais CI PostgreSQL 18.
+7. Le SQL a été analysé par le parseur PostgreSQL 18 et exécuté dans une base éphémère. La version PostgreSQL et les services Auth/PostgREST exacts du projet Supabase cible restent à valider.
 
 ## Vérifications statiques réalisées
 
@@ -41,17 +42,26 @@
 - Présence des révocations/grants EXECUTE pour les fonctions publiques.
 - Vérification textuelle des paramètres nuls et des chemins de compensation.
 
-Ces contrôles sont des vérifications textuelles du document. Ils ne prouvent ni la validité syntaxique PL/pgSQL ni le comportement transactionnel réel.
+Ces contrôles statiques sont complétés par les tests CI décrits ci-dessous ; ils ne prouvent pas à eux seuls le comportement exact de GoTrue, JWT et PostgREST dans un projet Supabase réel.
 
-## Conditions préalables aux tests
+## Validation automatisée réalisée
 
-- Revoir la chaîne de dépendance DDL v3 puis RPC v1.
-- Appliquer uniquement sur une base jetable de développement.
-- Tester propriétaire, collaborateur autorisé, permission refusée et membre suspendu.
-- Tester retries identiques/différents, révocation de permission, rollback et concurrence.
-- Tester l'invariant différé en provoquant volontairement des transferts incomplets.
-- Vérifier les privilèges effectifs et l'absence d'accès direct aux tables.
+- GitHub Actions applique le DDL v3 puis les RPC v1 dans un conteneur PostgreSQL 18 éphémère.
+- Les tests fonctionnels couvrent les écritures manuelles, l'idempotence, les transferts, les compensations, les invariants différés, la RLS, les privilèges directs et les permissions collaborateurs.
+- Le script multi-session couvre les principaux scénarios de concurrence financière.
+- Le workflow applique également le brouillon de provisionnement Auth et exécute ses tests.
+- Résultat du run de référence : https://github.com/Young100/nka-wari-/actions/runs/50510253596 (succès).
+- Le bootstrap Auth du CI est un shim minimal ; il ne remplace pas un test d'intégration avec GoTrue, les JWT Supabase et PostgREST.
+- Aucun de ces tests n'a appliqué de SQL à un projet Supabase persistant.
+
+## Validations restantes avant déploiement
+
+- Revoir la chaîne de dépendance DDL v3 puis RPC v1 avec la version PostgreSQL réellement utilisée par Supabase.
+- Rejouer les tests sur un projet Supabase de développement isolé, jamais sur la production.
+- Valider le vrai cycle Auth/GoTrue, les JWT et l'exposition PostgREST.
+- Vérifier les privilèges effectifs, propriétaires des fonctions et absence de droits CREATE non maîtrisés sur les schémas exposés.
+- Effectuer une revue indépendante des règles métier et du modèle de menace avant toute migration.
 
 ## Interdictions
 
-Aucune exécution de ce fichier, aucune migration locale ou distante, aucun accès Supabase, aucune modification de données et aucune fusion vers `main` à ce stade.
+Aucune exécution sur une base persistante, aucune migration distante, aucun accès en écriture au projet Supabase, aucune modification de données et aucune fusion vers `main` à ce stade. Les exécutions actuelles sont limitées au conteneur CI éphémère.

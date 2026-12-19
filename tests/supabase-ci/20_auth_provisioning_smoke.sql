@@ -94,6 +94,21 @@ begin
        'public.handle_new_auth_user_provisioning()', 'EXECUTE') then
     raise exception 'Auth trigger function is executable by client roles.';
   end if;
+
+  if exists (
+    select 1
+    from pg_catalog.pg_proc p
+    join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public'
+      and p.prosecdef
+      and p.proname in (
+        'provision_personal_space_for_auth_user',
+        'handle_new_auth_user_provisioning'
+      )
+      and coalesce(array_to_string(p.proconfig, ','), '') not like '%search_path=pg_catalog, pg_temp%'
+  ) then
+    raise exception 'An Auth SECURITY DEFINER function does not pin search_path to pg_catalog.';
+  end if;
 end
 $idempotency_validation$;
 
