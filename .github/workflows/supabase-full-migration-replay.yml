@@ -1,0 +1,52 @@
+name: Supabase full migration replay
+
+on:
+  push:
+    branches:
+      - work/firebase-supabase-cutover-assessment
+  pull_request:
+    branches:
+      - work/security-audit-hardening
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nka-wari-full-replay-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  replay-all-migrations:
+    name: Replay 31 deployed migrations on ephemeral Supabase
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pinned Supabase CLI v2
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.119.0
+
+      - name: Verify CLI and PostgreSQL 17 target
+        run: |
+          supabase --version
+          grep -F 'major_version = 17' supabase/config.toml
+
+      - name: Start clean local Supabase stack
+        run: supabase start
+
+      - name: Rebuild local database from all migrations
+        run: supabase db reset --local
+
+      - name: Assert full schema, Auth, pg_cron and empty financial tables
+        run: |
+          PGPASSWORD=postgres psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+            --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file tests/supabase-live-replay/10_verify_full_replay.sql
+
+      - name: Stop local Supabase stack
+        if: always()
+        run: supabase stop --no-backup
