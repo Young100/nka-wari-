@@ -481,11 +481,11 @@ begin
   if v_manager then
     if old.status = 'REVOKED' and new.status <> 'REVOKED' then
       raise exception 'Revoked memberships are terminal and cannot be reactivated.'
-        using errcode = '22023';
+        using errcode = '42501';
     end if;
     if old.status = 'SUSPENDED' and new.status not in ('SUSPENDED', 'REVOKED') then
       raise exception 'Suspended memberships may only remain suspended or be revoked.'
-        using errcode = '22023';
+        using errcode = '42501';
     end if;
     if new.status = 'ACTIVE' and old.status <> 'ACTIVE' then
       raise exception 'Only the invited user may accept an invitation.' using errcode = '42501';
