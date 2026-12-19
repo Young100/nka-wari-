@@ -19,7 +19,7 @@ begin
     from public.financial_accounts fa
     join public.personal_spaces ps on ps.id = fa.personal_space_id
     where fa.owner_user_id = v_user_id and ps.owner_user_id = v_user_id
-      and fa.account_kind = 'CASH' and fa.name = 'Caisse principale'
+      and fa.is_system_default = true and fa.account_kind = 'CASH'
       and fa.currency = 'XOF';
     if v_count <> 1 then raise exception 'Backfill default-cash count invalid for %.', v_user_id; end if;
   end loop;
@@ -47,7 +47,7 @@ begin
 
   select count(*) into v_count from public.financial_accounts
   where owner_user_id = '90000000-0000-4000-8000-000000000001'
-    and personal_space_id = v_space_id and name = 'Caisse principale'
+    and personal_space_id = v_space_id and is_system_default = true
     and account_kind = 'CASH' and currency = 'XOF';
   if v_count <> 1 then raise exception 'Auth trigger did not create exactly one default XOF cash account.'; end if;
 
@@ -80,7 +80,7 @@ begin
   if v_count <> 1 then raise exception 'Idempotent retry duplicated personal space.'; end if;
   select count(*) into v_count from public.financial_accounts
   where owner_user_id = '90000000-0000-4000-8000-000000000001'
-    and name = 'Caisse principale' and account_kind = 'CASH';
+    and is_system_default = true and account_kind = 'CASH';
   if v_count <> 1 then raise exception 'Idempotent retry duplicated default cash account.'; end if;
   if has_function_privilege('authenticated',
        'public.provision_personal_space_for_auth_user(uuid,text,jsonb)', 'EXECUTE')
@@ -103,7 +103,7 @@ create or replace function public.ci_fail_auth_provisioning_account()
 returns trigger language plpgsql as $$
 begin
   if new.owner_user_id = '90000000-0000-4000-8000-000000000099'::uuid
-     and new.name = 'Caisse principale' then
+     and new.is_system_default = true then
     raise exception 'CI_INJECTED_PROVISIONING_FAILURE';
   end if;
   return new;
