@@ -122,6 +122,21 @@ Ces modèles ne sont pas interchangeables. Une bascule directe de Firebase Auth 
 - Les brouillons SQL Supabase restent non exécutables hors conteneur CI tant qu'ils n'ont pas été approuvés et transformés en migrations versionnées.
 - Ne pas fusionner cette étude avec la PR de durcissement SQL ; les périmètres doivent rester séparés.
 
-## 8. Décision immédiate
+## 8. Résultat de l'inventaire des données
+
+Un inventaire détaillé est disponible dans `docs/architecture/firebase-supabase-data-inventory.md`.
+
+Il identifie 19 types de documents Firestore (profil + 18 sous-collections), contre 8 tables PostgreSQL/Drizzle historiques et 11 tables dans le DDL Supabase v3. Le modèle Supabase actuel ne couvre pas encore les budgets, l'épargne, le CRM, les devis, factures, paiements, dépenses, fournisseurs, relances et notifications.
+
+Des incompatibilités bloquantes ont également été relevées :
+- les types Orange Money, Moov Money, Telecel Money et Wave ne sont pas représentés distinctement dans le CHECK `account_kind` cible ;
+- les compteurs de références Firestore/PostgreSQL n'ont pas d'équivalent dans le DDL Supabase v3 ;
+- le statut `DRAFT` des écritures Firestore n'a pas de représentation dans la table cible `transactions` ;
+- les soldes de compte Firestore doivent être rapprochés des écritures `OPENING_BALANCE` sans double comptage ;
+- les règles Firestore propriétaire seul diffèrent des permissions collaborateur du modèle cible.
+
+Ces écarts doivent être traités avant une migration complète. Le détail des correspondances et des décisions à prendre figure dans le document d'inventaire.
+
+## 9. Décision immédiate
 
 **Ne pas remplacer Firebase dans le code à ce stade.** La première étape est de déterminer quelle base contient réellement les données authentifiées actuellement utilisées et de produire une cartographie complète des données à migrer. Le cutover d'identité et le cutover des données doivent être coordonnés, mais testés séparément.
