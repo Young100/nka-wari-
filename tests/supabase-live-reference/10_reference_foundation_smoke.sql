@@ -47,6 +47,18 @@ begin
 end;
 $assert_duplicate_manual_code$;
 
+-- Activity codes cannot occupy financial document reference namespaces.
+do $assert_reserved_prefix$
+begin
+  begin
+    insert into public.business_activities(workspace_id,name,code)
+    values ('20000000-0000-4000-8000-000000000001','Code réservé','NW-2026-000001');
+    raise exception 'Expected reserved financial prefix rejection';
+  exception when check_violation then null;
+  end;
+end;
+$assert_reserved_prefix$;
+
 -- NW sequence is per workspace and UTC year.
 insert into public.transactions(id,workspace_id,transaction_type,transaction_date)
 values
