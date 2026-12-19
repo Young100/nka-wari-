@@ -662,8 +662,7 @@ commit;
 -- - permissions catalog and role-to-permission seeding;
 -- - document counters;
 -- - module tables (budgets, savings, CRM, invoices, suppliers, R2 metadata);
--- - RLS tests for owner, invited member, denied permission, suspended member,
---   cross-space IDOR, anonymous access and service-role boundaries.
+-- - Full Supabase Auth / PostgREST integration and service-role boundary tests.
 --
 -- Do not treat the absence of these functions as permission to write directly
 -- to the tables. The application must not ship ledger mutations until RPCs exist.
