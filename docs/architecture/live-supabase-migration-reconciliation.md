@@ -147,3 +147,18 @@ Le commit `363cd6f831be77ee9e6390ed95ddf3f07c84e77c` est le HEAD observé de la 
 
 Le résultat doit être contrôlé à nouveau avant de déclarer ce commit validé par CI. Les commits concernés n'ajoutent que de la documentation ; ils ne modifient pas les scripts SQL ni les jobs de test.
 
+
+
+## 10. Fondations de références — draft v1 ajouté
+
+Un brouillon additif compatible avec les objets live a été préparé :
+- `docs/architecture/live-supabase-reference-foundation-v1-draft.sql`
+- `docs/architecture/live-supabase-reference-foundation-design.md`
+- fixture et tests dans `tests/supabase-live-reference/`
+- job CI indépendant `validate-live-reference-foundation`.
+
+Le modèle utilise des compteurs et un registre privés dans `app_private`, avec attribution par triggers serveur pour NW, TRF et ACT. Il conserve les codes ACT manuels, préserve les références canoniques existantes, reconstruit les compteurs et refuse les formats incohérents. Les références sont immuables après création.
+
+Le job PostgreSQL 18 couvre le backfill, les codes personnalisés, les références forgées, l'ACL des objets privés et 60 insertions concurrentes. Au moment de cette mise à jour, le commit de la branche déclenche les workflows push et pull_request ; les résultats de CI doivent encore être récupérés.
+
+**Limite :** ce lot attribue des références serveur mais ne rend pas encore obligatoires les clés d'idempotence métier et ne retire pas l'INSERT direct authenticated sur `transactions`. Ces opérations dépendent du cutover des clients vers des RPC métier et seront livrées dans un lot séparé. Aucun SQL n'a été appliqué au projet Supabase distant.
