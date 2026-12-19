@@ -18,7 +18,7 @@ def insert_one(index: int) -> str:
     )
     result = subprocess.run(
         [
-            "psql", "--no-psqlrc", "-X", "-A", "-t",
+            "psql", "--no-psqlrc", "-X", "-q", "-A", "-t",
             "-v", "ON_ERROR_STOP=1", "-c", sql,
         ],
         check=True,
