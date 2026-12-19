@@ -8,7 +8,7 @@ Ce dossier fournit un harnais CI pour analyser les brouillons SQL cœur v3 et RP
 2. Crée les rôles `anon` et `authenticated`, un schéma `auth`, une table minimale `auth.users` et une fonction `auth.uid()` pilotée par le paramètre de session `request.jwt.claim.sub`.
 3. Applique le DDL cœur v3 puis les RPC financières v1.
 4. Exécute les tests de fumée sur les écritures manuelles, l'idempotence, les transferts, les compensations, l'isolation RLS et les privilèges directs.
-5. Lance plusieurs processus `psql` indépendants pour vérifier la concurrence sur l'idempotence, les transferts inversés et les compensations.
+5. Lance plusieurs processus `psql` indépendants pour vérifier la concurrence sur l'idempotence, les transferts inversés et les compensations, puis injecte un échec sur la seconde jambe d'un transfert pour vérifier le rollback complet.
 
 ## Scénarios multi-session
 
@@ -18,6 +18,7 @@ Le script `concurrency_tests.py` orchestre des sessions PostgreSQL séparées à
 - Même clé et payload différent : un appel réussit, l'autre est rejeté avec SQLSTATE `22023`.
 - Transferts simultanés en sens inverse : les deux opérations doivent réussir, sans deadlock, avec quatre jambes de journal au total.
 - Deux compensations simultanées de la même transaction : une seule compensation doit être créée ; l'autre appel est rejeté avec SQLSTATE `23505`.
+- Échec injecté sur la jambe CREDIT d'un transfert : le transfert parent, la jambe DEBIT et la réservation d'idempotence doivent tous être annulés.
 
 ## Limites importantes
 
