@@ -129,7 +129,10 @@ begin
 
   select r.reference into existing_reference
   from app_private.document_reference_registry r
-  where r.resource_kind = target_resource_kind
+  where r.workspace_id = target_workspace_id
+    and r.prefix = target_prefix
+    and r.period_year = target_year
+    and r.resource_kind = target_resource_kind
     and r.resource_id = target_resource_id;
 
   if found then
