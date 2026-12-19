@@ -20,7 +20,7 @@
 - Verrouillage des comptes de transfert par ordre UUID stable.
 - Triggers différés qui exigent exactement deux jambes cohérentes à la validation du transfert.
 - Journal et transferts immuables ; privilèges d'exécution limités aux trois RPC exposées à `authenticated`.
-- Compensation autorisée sur un compte archivé si le droit d'écriture reste valide, afin de permettre la correction du journal historique.
+- Compensation autorisée sur un compte archivé si le droit d'écriture reste valide, afin de permettre la correction du journal historique. L'archivage bloque les nouvelles opérations ordinaires, mais ne doit pas empêcher une correction comptable append-only.
 
 ## Limites explicites
 
@@ -28,7 +28,7 @@
 2. Aucune compensation de transfert : une RPC dédiée devra compenser atomiquement les deux jambes.
 3. Aucun frais, change, transfert partiel, découvert ou agrégation de devises.
 4. Pas de compteur documentaire : les références `TXN-`, `TRF-` et `CMP-` sont techniques et temporaires.
-5. La politique de précision reste alignée sur `NUMERIC(18,2)` ; le traitement métier des fractions XOF doit encore être décidé.
+5. La précision reste alignée sur `NUMERIC(18,2)` ; les fractions XOF sont rejetées par les contraintes SQL et les RPC.
 6. Les retries idempotents sont testés dans le plan, mais aucun test n'a été exécuté.
 7. Le SQL doit être vérifié avec le parseur PostgreSQL de la version Supabase cible ; la revue statique ne suffit pas.
 
