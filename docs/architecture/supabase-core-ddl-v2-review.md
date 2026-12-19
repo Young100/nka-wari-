@@ -19,7 +19,7 @@ Le fichier `supabase-core-ddl-v2-draft.sql` décrit les fondations suivantes :
 - UUID comme identifiant canonique pour toutes les nouvelles tables.
 - `NUMERIC(18,2)` pour rester cohérent avec le schéma Drizzle actuel ; le traitement des fractions de XOF doit encore être tranché.
 - Une table financière porte exactement un scope personnel ou professionnel.
-- Les FK composites doivent empêcher les relations entre un compte, un propriétaire, un espace et une devise incohérents.
+- Les FK composites non nulles empêchent les relations compte/propriétaire/devise incohérentes. Le scope personnel/professionnel nullable est contrôlé explicitement par trigger : une FK composite PostgreSQL en MATCH SIMPLE serait ignorée dès qu'une colonne du scope est NULL.
 - Un transfert ne peut relier que deux comptes du même propriétaire et de la même devise.
 - Le journal est immuable : aucune modification ou suppression, correction par compensation.
 - Les écritures de transferts ne sont pas autorisées en accès direct : une RPC atomique devra créer le transfert et ses deux écritures.
@@ -31,6 +31,7 @@ Le fichier `supabase-core-ddl-v2-draft.sql` décrit les fondations suivantes :
 1. **Provisioning Auth** : écrire et tester le mécanisme de création du profil et de l'espace personnel après inscription, avec gestion des échecs et des comptes déjà existants.
 2. **RPC financières** : créer `create_manual_transaction`, `create_transfer` et `compensate_transaction` avec validation stricte, idempotence, verrouillage et contrôle des permissions.
 3. **Transfert complet** : imposer à la validation de transaction exactement une écriture DEBIT et une CREDIT, même montant/devise, comptes source/cible attendus. La seule contrainte UNIQUE direction ne suffit pas à elle seule.
+4. **Scope du compte** : le trigger de cohérence valide que le scope de chaque transaction correspond à celui du compte ; ce contrôle est nécessaire parce qu'une FK composite contenant des colonnes nullable peut être contournée en MATCH SIMPLE.
 4. **RLS et permissions** : auditer les politiques croisées et les fonctions SECURITY DEFINER avec de vrais utilisateurs de test ; vérifier les privilèges effectifs des rôles Supabase.
 5. **Gestion des permissions** : la création et la révocation de permissions doivent être exclusivement contrôlées côté serveur ; ne pas permettre à un membre de s'accorder lui-même un droit.
 6. **Transactions immuables** : décider si toutes les écritures sont insérées directement validées via RPC, ou si un workflow brouillon distinct est nécessaire. Le présent journal ne permet volontairement aucune mutation.
