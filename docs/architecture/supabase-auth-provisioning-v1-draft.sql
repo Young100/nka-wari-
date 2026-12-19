@@ -8,13 +8,37 @@
 
 begin;
 
--- A single system-managed cash account per personal space makes retries safe
--- without restricting users from creating other cash accounts.
+-- Explicit marker avoids guessing from account names and preserves existing
+-- user-created cash accounts. At most one system default exists per space.
+alter table public.financial_accounts
+  add column if not exists is_system_default boolean not null default false;
+
+do $default_account_constraint$
+begin
+  if not exists (
+    select 1 from pg_catalog.pg_constraint
+    where conname = 'financial_accounts_system_default_check'
+      and conrelid = 'public.financial_accounts'::regclass
+  ) then
+    alter table public.financial_accounts
+      add constraint financial_accounts_system_default_check
+      check (
+        not is_system_default
+        or (
+          personal_space_id is not null
+          and business_space_id is null
+          and activity_id is null
+          and account_kind = 'CASH'
+          and currency = 'XOF'
+        )
+      );
+  end if;
+end
+$default_account_constraint$;
+
 create unique index if not exists uq_financial_accounts_personal_default_cash
   on public.financial_accounts (personal_space_id)
-  where personal_space_id is not null
-    and account_kind = 'CASH'
-    and name = 'Caisse principale';
+  where is_system_default = true;
 
 -- Private helper. It is callable by the trigger and migration owner only.
 -- The auth.users UUID is the sole source of identity; metadata supplies display
@@ -30,6 +54,7 @@ set search_path = pg_catalog, public, auth
 as $$
 declare
   v_personal_space_id uuid;
+  v_default_account_id uuid;
   v_full_name text;
 begin
   if p_user_id is null then
@@ -63,25 +88,51 @@ begin
       using errcode = '23503';
   end if;
 
-  insert into public.financial_accounts (
-    owner_user_id,
-    personal_space_id,
-    name,
-    account_kind,
-    currency
-  )
-  values (
-    p_user_id,
-    v_personal_space_id,
-    'Caisse principale',
-    'CASH',
-    'XOF'
-  )
-  on conflict (personal_space_id)
-    where personal_space_id is not null
-      and account_kind = 'CASH'
-      and name = 'Caisse principale'
-    do nothing;
+  select fa.id
+    into v_default_account_id
+  from public.financial_accounts fa
+  where fa.personal_space_id = v_personal_space_id
+    and fa.is_system_default = true
+  for update;
+
+  if v_default_account_id is null then
+    -- Adopt the oldest existing XOF cash account instead of creating a
+    -- duplicate for a legacy user who already has a cash account.
+    select fa.id
+      into v_default_account_id
+    from public.financial_accounts fa
+    where fa.personal_space_id = v_personal_space_id
+      and fa.account_kind = 'CASH'
+      and fa.currency = 'XOF'
+    order by fa.created_at, fa.id
+    limit 1
+    for update;
+
+    if v_default_account_id is not null then
+      update public.financial_accounts
+      set is_system_default = true
+      where id = v_default_account_id;
+    else
+      insert into public.financial_accounts (
+        owner_user_id,
+        personal_space_id,
+        name,
+        account_kind,
+        currency,
+        is_system_default
+      )
+      values (
+        p_user_id,
+        v_personal_space_id,
+        'Caisse principale',
+        'CASH',
+        'XOF',
+        true
+      )
+      on conflict (personal_space_id) where is_system_default = true
+      do nothing;
+    end if;
+  end if;
 end;
 $$;
 
