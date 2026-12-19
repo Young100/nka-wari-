@@ -1,9 +1,16 @@
 import { Request, Response, NextFunction } from 'express';
-import { DecodedIdToken } from 'firebase-admin/auth';
 import { adminAuth } from '../lib/firebase-admin.ts';
 
+/** Minimal verified identity shared by the Firebase transition and Supabase adapter. */
+export interface AuthenticatedPrincipal {
+  uid: string;
+  id?: string;
+  email?: string | null;
+  name?: string;
+}
+
 export interface AuthRequest extends Request {
-  user?: DecodedIdToken;
+  user?: AuthenticatedPrincipal;
 }
 
 export const requireAuth = async (
