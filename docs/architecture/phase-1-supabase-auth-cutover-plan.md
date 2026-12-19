@@ -165,3 +165,22 @@ The live `user_profiles.id` remains the canonical profile identity and is provis
 - Other routers or route mounts: not yet exhaustively inventoried; complete repository-wide route and frontend call-site scan before implementation.
 
 This additional audit is static code inspection only. No routes, identities, databases or hosted settings were changed.
+
+
+## 9. First implementation slice — Express verification adapter
+
+A provider-neutral verified request principal and an isolated Supabase Auth middleware adapter have now been added:
+
+- `src/middleware/auth.ts` defines the minimal `AuthenticatedPrincipal` shared by the existing Firebase verifier and the new Supabase adapter. The active `requireAuth` remains Firebase-backed for now.
+- `src/middleware/supabase-auth.ts` defines `createRequireSupabaseAuth()` and `requireSupabaseAuth`. It validates the presented bearer token by calling the trusted Supabase Auth `/auth/v1/user` endpoint with the server-side public/anon key. It does not decode JWTs locally, trust caller-supplied roles/workspace IDs, or use a service-role key.
+- The verifier fails closed on missing configuration, invalid/expired tokens, malformed UUID identity, oversized tokens, upstream/network errors and timeout. Requests are not cached and redirects are rejected. Downstream Express errors are not swallowed as Auth errors.
+- `src/middleware/supabase-auth.test.ts` covers missing token/configuration, verified identity normalization, invalid/expired token, malformed UUID, absent email, network failure and oversized token.
+- `src/db/users.ts` no longer fabricates `<uid>@nkawari.local`. The legacy Drizzle `users.email` is NOT NULL, so an authenticated identity with no email now receives a clear 422 until the legacy schema is deliberately adapted or retired. A regression test was added in `src/db/__tests__/db-foundation.test.ts`.
+
+**Important scope boundary:** this is an additive, unused adapter. The existing routes still use the Firebase middleware, the frontend still uses Firebase Auth, and Firestore repository selection has not been changed. This avoids a half-cutover that would lock out the current application. No Supabase Auth provider settings or hosted services were modified.
+
+## 10. Application validation workflow
+
+Added `.github/workflows/app-auth-checks.yml`, which runs Bun locked install, TypeScript validation, Vite production build and the focused Supabase Auth middleware tests on branch pushes and PRs.
+
+At the time of this update, the latest run for commit `71dac9a5362454c517e367cf4817a92a3701cee5` is queued/pending. No green application CI result is claimed until that run completes.
