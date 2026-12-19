@@ -154,3 +154,45 @@ Les tests doivent capturer SQLSTATE `40P01` (deadlock_detected), `55P03` (lock_n
 ### Limite de validation
 
 La base live n'a pas été modifiée. Une fixture réduite ne suffit pas pour prétendre tester le comportement des fonctions live : les tests doivent réutiliser les définitions et triggers réels ou une fixture reproductible explicitement rapprochée du catalogue live. Les tests de concurrence du DDL v3 draft existant ne couvrent pas automatiquement ce cas du schéma live.
+
+
+## 10. Matrice de tests négatifs RLS à partir des policies live
+
+Les policies actuellement exposées par `pg_policies` sont les suivantes :
+
+| Table | Opération autorisée par policy | Permission requise |
+|---|---|---|
+| `financial_accounts` | SELECT | `accounts.read` |
+| `financial_accounts` | INSERT | `accounts.create` |
+| `financial_accounts` | UPDATE | `accounts.update` ou `accounts.archive` ou `accounts.close` |
+| `transactions` | SELECT | `transactions.read` |
+| `transactions` | INSERT | `transactions.create` |
+| `transactions` | UPDATE | statut courant draft/pending et `transactions.update_draft`; le WITH CHECK accepte draft/pending/cancelled |
+| `transaction_entries` | SELECT | `transactions.read` sur la transaction parente |
+| `interspace_transfers` | SELECT | `accounts.read` sur le périmètre source OU destination |
+| `financial_overdraft_settings` | SELECT | `accounts.read` |
+
+Aucune policy client INSERT/UPDATE/DELETE n'est définie sur `transaction_entries` ou `interspace_transfers`. Les paramètres de découvert sont lus via RLS et modifiés par RPC contrôlée.
+
+### Cas négatifs obligatoires
+
+1. Utilisateur anonyme : aucune lecture ni mutation des cinq tables.
+2. Membre d'un workspace A sans permission : aucune lecture de compte, transaction, écriture, transfert ou configuration de découvert dans A.
+3. Membre de A uniquement : aucune lecture des données privées de B ; un transfert inter-espace reste visible si et seulement si la permission `accounts.read` existe sur au moins l'un des deux côtés, conformément à la policy actuelle.
+4. Permission `accounts.read` sans `accounts.create` : lecture possible, insertion compte refusée.
+5. Permission `transactions.read` sans `transactions.create` : lecture possible, insertion transaction refusée.
+6. Permission `transactions.create` sans `transactions.update_draft` : création autorisée, modification du brouillon refusée.
+7. Tentative directe d'insertion, modification ou suppression de `transaction_entries` : refusée par ACL/RLS et trigger d'immutabilité, selon la commande.
+8. Tentative directe d'insertion ou modification d'une demande `interspace_transfers` : refusée ; seuls les RPC autorisés doivent changer son état.
+9. Permission `accounts.read` sans permission de paramétrage : lecture du découvert possible, modification via RPC refusée.
+10. Tentative de changer le workspace, l'activité, le compte financier, le fournisseur, le titulaire ou la devise d'un compte après création : refusée par le trigger de protection même si la policy UPDATE générique s'applique.
+11. Tentative de faire passer directement une transaction draft à validated/cancelled ou de modifier une transaction validée : refusée hors du cycle métier autorisé.
+12. Un utilisateur ayant accès au workspace mais pas à l'activité concernée ne doit pas obtenir les lignes de l'activité privée, conformément à la sémantique de `has_permission`.
+
+### Point de contrôle important
+
+La policy UPDATE de `transactions` autorise en `WITH CHECK` les statuts `draft`, `pending`, `cancelled`, alors que la clause `USING` limite les lignes initiales à `draft` ou `pending`. La policy seule ne permet donc pas de conclure qu'une annulation directe est exploitable : le trigger `guard_transaction_write` doit être testé avec un vrai JWT authentifié pour confirmer que seuls les chemins autorisés peuvent passer à `cancelled`.
+
+### Exigence de fixture
+
+Ces cas doivent être exécutés avec des rôles `anon` et `authenticated`, des claims JWT `sub` distincts et des membres synthétiques A/B. Il faut définir `request.jwt.claim.sub`/les claims comme le fait PostgREST, et non seulement appeler les fonctions comme superuser. Les tests doivent vérifier les lignes retournées, les SQLSTATE et l'absence de modifications après chaque tentative.
