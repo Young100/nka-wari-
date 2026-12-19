@@ -3,6 +3,7 @@ name: PostgreSQL 18 financial RPC draft validation
 on:
   push:
     branches:
+      - work/firebase-supabase-cutover-assessment
       - ci/postgres18-financial-rpcs
       - implementation/supabase-auth-provisioning-v1
       - fix/auth-provisioning-review-findings
@@ -20,6 +21,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: nka-wari-financial-rpc-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   validate-financial-rpcs:
@@ -92,3 +97,210 @@ jobs:
       - name: Run multi-session financial RPC concurrency tests
         run: |
           python3 tests/supabase-ci/concurrency_tests.py
+
+  validate-live-identity-provisioning:
+    name: Test live identity provisioning (ephemeral DB)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: nka_wari_live_identity_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d nka_wari_live_identity_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: ci-only-password
+      PGDATABASE: nka_wari_live_identity_ci
+      PGOPTIONS: "-c client_min_messages=warning"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+      - name: Verify isolated PostgreSQL 18
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 --command "SELECT version();"
+          test "$(psql -At --no-psqlrc --command "SHOW server_version_num;")" -ge 180000
+      - name: Create fixture matching deployed identity tables
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file tests/supabase-live-identity/00_live_identity_schema.sql
+      - name: Apply Auth provisioning draft
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file docs/architecture/live-supabase-auth-provisioning-v1-draft.sql
+      - name: Run signup, idempotency, RLS and rollback tests
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file tests/supabase-live-identity/10_auth_provisioning_smoke.sql
+
+  validate-live-view-grants:
+    name: Test account view grants (ephemeral DB)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: nka_wari_view_grants_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d nka_wari_view_grants_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: ci-only-password
+      PGDATABASE: nka_wari_view_grants_ci
+      PGOPTIONS: "-c client_min_messages=warning"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+      - name: Verify isolated PostgreSQL 18
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 --command "SELECT version();"
+          test "$(psql -At --no-psqlrc --command "SHOW server_version_num;")" -ge 180000
+      - name: Create pre-hardening view grants fixture
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file tests/supabase-live-view-grants/00_view_grants_fixture.sql
+      - name: Apply view grants hardening draft
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file docs/architecture/live-supabase-view-grants-hardening-v1-draft.sql
+      - name: Run ACL and RLS view tests
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file tests/supabase-live-view-grants/10_view_grants_smoke.sql
+
+  validate-live-reference-foundation:
+    name: Test live document reference foundation (ephemeral DB)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: nka_wari_live_reference_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d nka_wari_live_reference_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: ci-only-password
+      PGDATABASE: nka_wari_live_reference_ci
+      PGOPTIONS: "-c client_min_messages=warning"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+      - name: Verify isolated PostgreSQL 18
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 --command "SELECT version();"
+          test "$(psql -At --no-psqlrc --command "SHOW server_version_num;")" -ge 180000
+      - name: Create reduced fixture matching live reference dependencies
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file tests/supabase-live-reference/00_reference_fixture.sql
+      - name: Apply additive reference foundation draft
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file docs/architecture/live-supabase-reference-foundation-v1-draft.sql
+      - name: Run backfill, allocation, immutability and ACL tests
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file tests/supabase-live-reference/10_reference_foundation_smoke.sql
+      - name: Run multi-session allocation concurrency test
+        run: |
+          python3 tests/supabase-live-reference/concurrency_tests.py
+      - name: Verify migration fails closed when business data exists
+        run: |
+          bash tests/supabase-live-reference/preflight_rejects_existing_data.sh
+
+  validate-live-rpc-lock-order:
+    name: Test live RPC ordered account locking (ephemeral DB)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: nka_wari_live_rpc_lock_order_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d nka_wari_live_rpc_lock_order_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: ci-only-password
+      PGDATABASE: nka_wari_live_rpc_lock_order_ci
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+      - name: Verify isolated PostgreSQL 18
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 --command "SELECT version();"
+          test "$(psql -At --no-psqlrc --command "SHOW server_version_num;")" -ge 180000
+      - name: Create lock-order fixture
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file tests/supabase-live-rpc-lock-order/00_lock_order_fixture.sql
+      - name: Compile live RPC hardening draft on reduced schema
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file docs/architecture/live-supabase-rpc-lock-order-idempotency-v1-draft.sql
+      - name: Run helper functional and ACL checks
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file tests/supabase-live-rpc-lock-order/10_lock_order_smoke.sql
+      - name: Run multi-session lock-order regressions
+        run: |
+          python3 tests/supabase-live-rpc-lock-order/concurrency_tests.py
+      - name: Check live RPC draft integration contract
+        run: |
+          python3 tests/supabase-live-rpc-lock-order/check_draft_contract.py
