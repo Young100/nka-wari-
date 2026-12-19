@@ -4,7 +4,7 @@
 
 ## Changements par rapport à v2
 
-1. **Catalogue des permissions** : ajout de `permission_catalog` et d'une FK depuis `workspace_member_permissions`. Les permissions applicatives sont maintenant des clés connues et documentées, notamment `ledger.read` et `ledger.write`.
+1. **Catalogue des permissions** : ajout de `permission_catalog` avant la table `workspace_member_permissions` (ordre de création corrigé lors de la revue statique) et d'une FK depuis les permissions des membres. Les permissions applicatives sont des clés connues et documentées, notamment `ledger.read` et `ledger.write`.
 2. **Idempotence dédiée** : ajout de `financial_idempotency_keys`, dont la clé unique est `(actor_user_id, operation, idempotency_key)`. L'acteur est distinct du propriétaire financier.
 3. **Comparaison de requête sûre** : le registre stocke `request_payload JSONB`, plutôt qu'un hash transmis par le client. Les RPC devront construire elles-mêmes un objet JSON canonique à partir des paramètres validés, puis comparer l'égalité JSONB. Aucun hash fourni par le navigateur ne sera accepté.
 4. **Confidentialité de l'idempotence** : RLS activée, aucune policy client, privilèges directs révoqués pour `anon` et `authenticated`. Les RPC contrôlées seront les seules à lire/écrire ce registre.
