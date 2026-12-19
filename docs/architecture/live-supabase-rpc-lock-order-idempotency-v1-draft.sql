@@ -39,7 +39,7 @@ declare
 begin
  for account_id in
   select distinct u.candidate_id
-  from unnest(coalesce(target_account_ids, '{}'::uuid[])) as u(candidate_id)
+  from pg_catalog.unnest(coalesce(target_account_ids, '{}'::uuid[])) as u(candidate_id)
   where u.candidate_id is not null
   order by u.candidate_id
  loop
