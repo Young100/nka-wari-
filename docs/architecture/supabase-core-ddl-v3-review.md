@@ -27,12 +27,13 @@
 - La référence documentaire des transferts et son compteur atomique restent à concevoir.
 - La politique de transfert inter-espace doit être validée : la v2 impose même propriétaire et même devise aux deux comptes.
 - La portée et les droits du propriétaire de l'espace doivent être testés avec des utilisateurs distincts.
+- Les fonctions `SECURITY DEFINER` utilisent un `search_path` limité à `pg_catalog`; les objets applicatifs sont qualifiés par leur schéma.
 - Les tests RLS, d'intégration et de concurrence restent à écrire et exécuter sur un vrai projet Supabase de développement isolé.
 
 ## Risques / points à vérifier au prochain passage
 
-- Confirmer le comportement de `SECURITY DEFINER` avec les propriétaires de fonctions et les privilèges réels du projet Supabase cible.
-- Le helper `can_read_transfer` révoque explicitement EXECUTE à `PUBLIC` et `anon`, puis l'accorde à `authenticated` ; vérifier ces privilèges effectifs en environnement de test.
+- Confirmer le comportement de `SECURITY DEFINER` avec les propriétaires de fonctions et les privilèges réels du projet Supabase cible, notamment les privilèges effectifs EXECUTE et l'absence de droits CREATE non maîtrisés sur les schémas exposés.
+- Le helper `can_read_transfer` révoque explicitement EXECUTE à `PUBLIC`, `anon` et `authenticated`, puis l'accorde à `authenticated` ; vérifier ces privilèges effectifs en environnement de test.
 - Tester que le helper retourne false si un des deux comptes est inaccessible, inexistant ou ne correspond pas au propriétaire du transfert.
 - Le catalogue des permissions expose uniquement la lecture aux utilisateurs authentifiés ; aucune écriture client n'est accordée.
 - Tester les politiques combinées sur `transfers` et `financial_accounts` sans fuite inter-espace.
