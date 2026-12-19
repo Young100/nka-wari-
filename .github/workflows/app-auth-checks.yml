@@ -40,3 +40,6 @@ jobs:
 
       - name: Supabase Auth middleware tests
         run: bunx tsx --test src/middleware/supabase-auth.test.ts
+
+      - name: Legacy identity resolver regression tests
+        run: bunx tsx --test src/db/__tests__/db-foundation.test.ts
