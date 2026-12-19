@@ -1,0 +1,68 @@
+name: PostgreSQL 18 live-schema account view grants draft validation
+
+on:
+  push:
+    branches:
+      - work/firebase-supabase-cutover-assessment
+  pull_request:
+    branches:
+      - work/security-audit-hardening
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-live-view-grants:
+    name: Test account view grants (ephemeral DB)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: nka_wari_view_grants_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d nka_wari_view_grants_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: ci-only-password
+      PGDATABASE: nka_wari_view_grants_ci
+      PGOPTIONS: "-c client_min_messages=warning"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+
+      - name: Verify isolated PostgreSQL 18
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 --command "SELECT version();"
+          test "$(psql -At --no-psqlrc --command "SHOW server_version_num;")" -ge 180000
+
+      - name: Create pre-hardening view grants fixture
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file tests/supabase-live-view-grants/00_view_grants_fixture.sql
+
+      - name: Apply view grants hardening draft
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file docs/architecture/live-supabase-view-grants-hardening-v1-draft.sql
+
+      - name: Run ACL and RLS view tests
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file tests/supabase-live-view-grants/10_view_grants_smoke.sql
