@@ -33,6 +33,9 @@ assert "idempotent_replay',true" in accept
 accepted_pos=accept.index("if tr.status='accepted'")
 assert accepted_pos < accept.index("has_permission('transfers.interspace.accept'",accepted_pos)
 assert create.index("select * into existing") < create.index("if src.status<>'active'")
+assert "normalized_idempotency_key := nullif(btrim(target_idempotency_key), '')" in create
+assert "normalized_reason := btrim(target_reason)" in reverse_inter
+assert "normalized_reason := btrim(target_reason)" in reverse_one
 assert validate.count("lock_financial_accounts_in_order") == 3
 assert validate.index("where id = tx.reversal_of_transaction_id for update") < validate.index("lock_financial_accounts_in_order")
 assert reverse_inter.index("order by tx.id") < reverse_inter.index("lock_financial_accounts_in_order")
