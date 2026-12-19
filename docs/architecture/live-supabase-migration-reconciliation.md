@@ -42,7 +42,7 @@ Le projet Supabase `mpsbzyiewkfanjmisogt` retourne 31 migrations enregistrées :
 
 ## 2. Écart de traçabilité Git
 
-L'arbre Git récursif des branches de tête des PR #21 et #22 a été inspecté. Il ne contient pas de répertoire `supabase/migrations/` ni de fichiers versionnés correspondant aux 31 versions ci-dessus.
+Au début de la réconciliation, l'arbre Git ne contenait pas les 31 fichiers sources. Le 19 décembre 2026, les 31 tableaux `statements` de `supabase_migrations.schema_migrations` ont été récupérés en lecture seule, contrôlés par recherche de motifs d'affectation de secrets (aucune correspondance), puis restaurés à l'identique dans `supabase/migrations/` sur la branche de travail de la PR #22.
 
 Les fichiers SQL Supabase actuellement présents dans le dépôt sont des brouillons d'architecture et de tests, notamment :
 - `docs/architecture/supabase-core-ddl-v3-draft.sql`
@@ -122,7 +122,7 @@ Le plan de couverture métier a également été ajouté dans `docs/architecture
 
 ## 8. Suite de l'audit — références et idempotence (19 décembre 2026)
 
-Les 31 versions enregistrées ont été re-listées via l'API de gestion Supabase. Le dépôt Git ne contient toujours aucun répertoire `supabase/migrations/` ni les SQL exacts de ces versions ; seuls les noms et versions peuvent être réconciliés. Ne pas inventer leur contenu ni prétendre avoir reconstruit leur historique.
+Les 31 versions enregistrées ont été re-listées via l'API de gestion Supabase. Leurs SQL exacts ont ensuite été lus depuis `supabase_migrations.schema_migrations.statements` et restaurés dans `supabase/migrations/`, avec les noms `version_name.sql` dans l'ordre chronologique. Les fichiers sont une archive fidèle de scripts déjà appliqués ; ils ne doivent pas être rejoués sur le projet existant. La restauration dans Git ne prouve pas encore que le dossier peut être rejoué de zéro dans un projet Supabase vierge.
 
 Nouveaux audits :
 - `docs/architecture/live-supabase-document-reference-counters-design.md` : contrat de numérotation, formats legacy, allocation privée, idempotence et tests.
@@ -164,3 +164,10 @@ Le modèle utilise des compteurs et un registre privés dans `app_private`, avec
 Le job PostgreSQL 18 couvre les formats NW/TRF/ACT, codes manuels, année UTC, isolation par workspace, référence serveur, immutabilité, ACL privées, 60 insertions concurrentes et refus de migration sur fixture non vide. Le résultat CI doit être contrôlé avant validation du draft.
 
 **Limite :** ce lot attribue des références serveur mais ne rend pas encore obligatoires les clés d'idempotence métier et ne retire pas l'INSERT direct authenticated sur `transactions`. Ces opérations dépendent du cutover des clients vers des RPC métier et seront livrées dans un lot séparé. Aucun SQL n'a été appliqué au projet Supabase distant.
+
+
+## 11. Récupération des 31 sources SQL exactes (19 décembre 2026)
+
+Les 31 migrations ont été récupérées depuis la colonne `statements` de `supabase_migrations.schema_migrations` après vérification de son schéma et inventaire des longueurs. Un contrôle automatisé des 31 contenus n'a détecté aucune affectation potentielle de mot de passe, secret, clé API, jeton ou URL littérale selon les motifs examinés. Les 31 fichiers SQL sont maintenant versionnés sous `supabase/migrations/` dans la branche de la PR #22.
+
+Cette récupération est une opération de lecture du projet distant et d'écriture dans Git uniquement. Aucun SQL n'a été rejoué sur Supabase. La prochaine étape est de valider l'intégrité des fichiers, puis de reconstruire une base PostgreSQL 17/Supabase locale à partir de l'historique complet et d'y appliquer séparément les brouillons additifs live. Le schéma Supabase distant reste inchangé.
