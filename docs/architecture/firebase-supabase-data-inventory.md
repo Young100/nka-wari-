@@ -142,7 +142,15 @@ La migration doit être organisée par lots fonctionnels, pas en une importation
 
 Pour chaque lot, produire un export source autorisé, une table de correspondance d'identifiants, un import idempotent, un rapport de comptage, un rapprochement des montants par devise et une procédure de reprise. Les IDs Firestore, Firebase UID, IDs Drizzle et UUID Supabase doivent être conservés dans une table de correspondance explicite jusqu'à la fin de la période de vérification.
 
-## 7. Contrôles encore impossibles sans accès autorisé aux environnements
+## 7. Dépendances d'authentification et pièces jointes
+
+- Le `package.json` contient `firebase` et `firebase-admin`, mais pas `@supabase/supabase-js`. L'authentification frontend Supabase n'est donc pas encore implémentée dans les dépendances de cette branche.
+- Le dépôt ne présente pas de module ou de client Cloudflare R2/S3 identifiable dans l'arborescence examinée. Le blueprint Firestore prévoit seulement un champ `attachmentName` pour les écritures ; ce champ est un nom de pièce jointe, pas un emplacement ni une preuve que le fichier binaire est stocké dans Firestore.
+- Aucun manifeste Wrangler ou module de stockage R2 n'a été trouvé dans les chemins examinés. Si R2 est provisionné et utilisé en dehors de ce dépôt, il faudra inventorier séparément les buckets, clés d'objets, métadonnées, ACL, URLs signées et règles de rétention avec un accès lecture seule autorisé.
+
+**Conséquence :** le cutover doit traiter l'authentification et le stockage de fichiers comme deux chantiers distincts. Les fichiers binaires ne doivent pas être déduits du seul champ `attachmentName`, ni déplacés ou supprimés automatiquement.
+
+## 8. Contrôles encore impossibles sans accès autorisé aux environnements
 
 Cet inventaire est fondé sur les définitions du dépôt, pas sur des données réellement stockées. Il ne permet pas de connaître :
 - le nombre réel d'utilisateurs, espaces et documents ;
@@ -155,7 +163,7 @@ Cet inventaire est fondé sur les définitions du dépôt, pas sur des données 
 
 Ces points nécessitent un accès en lecture seule explicitement autorisé aux environnements concernés. Aucun secret ni export de données ne doit être ajouté au dépôt.
 
-## 8. Décision technique
+## 9. Décision technique
 
 **Le DDL Supabase v3 n'est pas encore une cible de migration complète pour toutes les fonctionnalités Firestore.** Avant tout remplacement de Firebase, il faut :
 
