@@ -332,16 +332,36 @@ def test_transfer_rollback() -> None:
 
 def test_auth_provisioning_concurrency_and_client_denial() -> None:
     user_id = "90000000-0000-4000-8000-000000000003"
+    email = "concurrent-provisioning@nka-wari.invalid"
+
+    # Simulate an Auth identity that predates the provisioning trigger/backfill.
+    # Keep trigger disable/enable in one transaction so a failed fixture cannot
+    # leave the disposable CI database with provisioning disabled.
     created = psql(
-        "insert into auth.users (id, email, raw_user_meta_data) values ("
-        f"'{user_id}', 'concurrent-provisioning@nka-wari.invalid', '{{}}'::jsonb);"
+        "BEGIN; "
+        "ALTER TABLE auth.users DISABLE TRIGGER on_auth_user_created_provisioning; "
+        "INSERT INTO auth.users (id, email, raw_user_meta_data) values ("
+        f"'{user_id}', '{email}', '{{}}'::jsonb); "
+        "ALTER TABLE auth.users ENABLE TRIGGER on_auth_user_created_provisioning; "
+        "COMMIT;"
     )
     if created.returncode != 0:
-        raise AssertionError(f"Could not create provisioning concurrency fixture: {created.stderr}")
+        raise AssertionError(f"Could not create unprovisioned Auth fixture: {created.stderr}")
+
+    for table, predicate in [
+        ("profiles", f"id = '{user_id}'"),
+        ("personal_spaces", f"owner_user_id = '{user_id}'"),
+        ("financial_accounts", f"owner_user_id = '{user_id}' and is_system_default = true"),
+    ]:
+        count = scalar(f"select count(*) from public.{table} where {predicate};")
+        if count != "0":
+            raise AssertionError(
+                f"Concurrency fixture unexpectedly has {count} pre-provisioned {table} rows."
+            )
 
     call = (
         "select public.provision_personal_space_for_auth_user("
-        f"'{user_id}', 'concurrent-provisioning@nka-wari.invalid', '{{}}'::jsonb);"
+        f"'{user_id}', '{email}', '{{}}'::jsonb);"
     )
     results = concurrent_admin([call, call])
     if any(item.returncode != 0 for item in results):
@@ -350,11 +370,17 @@ def test_auth_provisioning_concurrency_and_client_denial() -> None:
     for table, predicate in [
         ("profiles", f"id = '{user_id}'"),
         ("personal_spaces", f"owner_user_id = '{user_id}'"),
-        ("financial_accounts", f"owner_user_id = '{user_id}' and is_system_default = true"),
+        (
+            "financial_accounts",
+            f"owner_user_id = '{user_id}' and is_system_default = true "
+            "and is_archived = false and account_kind = 'CASH' and currency = 'XOF'",
+        ),
     ]:
         count = scalar(f"select count(*) from public.{table} where {predicate};")
         if count != "1":
-            raise AssertionError(f"Concurrent provisioning produced {count} {table} rows; expected one.")
+            raise AssertionError(
+                f"Concurrent initial provisioning produced {count} {table} rows; expected one."
+            )
 
     private_calls = [
         "select public.provision_personal_space_for_auth_user("
