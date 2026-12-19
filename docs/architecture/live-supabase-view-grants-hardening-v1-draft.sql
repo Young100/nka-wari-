@@ -55,5 +55,17 @@ BEGIN
   IF NOT has_table_privilege('authenticated', 'public.account_balances', 'SELECT') THEN
     RAISE EXCEPTION 'authenticated must retain SELECT on account_balances';
   END IF;
+
+  -- This correction must not alter the existing service_role privileges.
+  IF NOT has_table_privilege('service_role', 'public.account_available_balances', 'SELECT')
+     OR NOT has_table_privilege('service_role', 'public.account_available_balances', 'INSERT')
+     OR NOT has_table_privilege('service_role', 'public.account_available_balances', 'UPDATE')
+     OR NOT has_table_privilege('service_role', 'public.account_available_balances', 'DELETE')
+     OR NOT has_table_privilege('service_role', 'public.account_available_balances', 'TRUNCATE')
+     OR NOT has_table_privilege('service_role', 'public.account_available_balances', 'REFERENCES')
+     OR NOT has_table_privilege('service_role', 'public.account_available_balances', 'TRIGGER')
+     OR NOT has_table_privilege('service_role', 'public.account_available_balances', 'MAINTAIN') THEN
+    RAISE EXCEPTION 'service_role privileges changed unexpectedly on account_available_balances';
+  END IF;
 END;
-$$;
+$;
