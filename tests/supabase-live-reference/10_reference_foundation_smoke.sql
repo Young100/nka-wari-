@@ -156,6 +156,15 @@ begin
   ) then
     raise exception 'Allocator function is executable by a client role';
   end if;
+  if pg_catalog.has_function_privilege(
+    'authenticated','app_private.assign_business_activity_code()','EXECUTE'
+  ) or pg_catalog.has_function_privilege(
+    'authenticated','app_private.assign_transaction_reference()','EXECUTE'
+  ) or pg_catalog.has_function_privilege(
+    'authenticated','app_private.assign_interspace_transfer_reference()','EXECUTE'
+  ) then
+    raise exception 'A trigger wrapper is directly executable by authenticated';
+  end if;
 end;
 $assert_acl$;
 
