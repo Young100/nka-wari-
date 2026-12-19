@@ -12,7 +12,8 @@ begin
  if exists (
   select 1 from public.interspace_transfers
   where idempotency_key is null or btrim(idempotency_key)=''
-     or char_length(btrim(idempotency_key)) not between 1 and 128
+     or idempotency_key is distinct from btrim(idempotency_key)
+     or char_length(idempotency_key) not between 1 and 128
  ) then
   raise exception 'Preflight failed: NULL or invalid interspace transfer idempotency key exists';
  end if;
@@ -37,10 +38,10 @@ declare
  account_id uuid;
 begin
  for account_id in
-  select distinct candidate_id
-  from unnest(coalesce(target_account_ids, '{}'::uuid[])) as candidate_id
-  where candidate_id is not null
-  order by candidate_id
+  select distinct u.candidate_id
+  from unnest(coalesce(target_account_ids, '{}'::uuid[])) as u(candidate_id)
+  where u.candidate_id is not null
+  order by u.candidate_id
  loop
   perform 1 from public.financial_accounts fa where fa.id=account_id for update;
   if not found then
