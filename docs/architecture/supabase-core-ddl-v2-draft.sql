@@ -379,6 +379,7 @@ create policy workspace_members_read on public.workspace_members
   using (
     user_id = auth.uid()
     or public.has_business_space_permission(business_space_id, 'members.read')
+    or public.has_business_space_permission(business_space_id, 'members.manage')
   );
 create policy workspace_members_owner_manage on public.workspace_members
   for all to authenticated
@@ -447,7 +448,11 @@ create policy accounts_update on public.financial_accounts
     or (business_space_id is not null
       and public.has_business_space_permission(business_space_id, 'accounts.write'))
   )
-  with check (owner_user_id = auth.uid());
+  with check (
+    (personal_space_id is not null and owner_user_id = auth.uid())
+    or (business_space_id is not null
+      and public.has_business_space_permission(business_space_id, 'accounts.write'))
+  );
 
 create policy transfers_read on public.transfers
   for select to authenticated
