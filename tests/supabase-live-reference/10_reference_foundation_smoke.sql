@@ -71,7 +71,7 @@ $assert_duplicate_manual_code$;
 
 -- References are generated server-side even when a caller supplies a forged value.
 insert into public.transactions(id,workspace_id,transaction_type,transaction_date,reference)
-values ('50000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','income','2026-05-01T12:00:00Z','FORGED')
+values ('50000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','income','2026-05-01T12:00:00Z','FORGED');
 
 insert into public.transactions(workspace_id,transaction_type,transaction_date)
 values ('20000000-0000-4000-8000-000000000001','transfer','2026-05-02T12:00:00Z');
