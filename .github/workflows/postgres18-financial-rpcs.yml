@@ -284,11 +284,11 @@ jobs:
           test "$(psql -At --no-psqlrc --command "SHOW server_version_num;")" -ge 180000
       - name: Create lock-order fixture
         run: |
-          psql --no-psqlrc --set ON_ERROR_STOP=1 \\
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
             --file tests/supabase-live-rpc-lock-order/00_lock_order_fixture.sql
       - name: Run helper functional and ACL checks
         run: |
-          psql --no-psqlrc --set ON_ERROR_STOP=1 \\
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
             --file tests/supabase-live-rpc-lock-order/10_lock_order_smoke.sql
       - name: Run multi-session lock-order regressions
         run: |
