@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - ci/postgres18-financial-rpcs
+      - fix/p1-financial-scope-membership-xof
   pull_request:
     branches:
       - ci/postgres18-financial-rpcs
@@ -72,6 +73,13 @@ jobs:
         run: |
           psql --no-psqlrc --set ON_ERROR_STOP=1 \
             --file tests/supabase-ci/10_financial_rpcs_smoke.sql
+
+      - name: Apply Auth provisioning draft and run provisioning tests
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file docs/architecture/supabase-auth-provisioning-v1-draft.sql
+          psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --file tests/supabase-ci/20_auth_provisioning_smoke.sql
 
       - name: Run multi-session financial RPC concurrency tests
         run: |
