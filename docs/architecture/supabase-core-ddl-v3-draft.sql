@@ -149,7 +149,10 @@ as $$
             and deny_perm.effect = 'DENY'
         )
     );
-$$;
+$;
+
+revoke all on function public.has_business_space_permission(uuid, text) from public, anon;
+grant execute on function public.has_business_space_permission(uuid, text) to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- 3. Financial accounts, transfers and append-only transaction journal.
@@ -183,6 +186,25 @@ create table public.financial_accounts (
   unique (id, owner_user_id, currency)
 );
 
+-- Financial account identity is immutable. Moving an account would detach its journal history.
+create or replace function public.reject_financial_account_scope_change()
+returns trigger language plpgsql set search_path = pg_catalog, public as $
+begin
+  if new.owner_user_id is distinct from old.owner_user_id
+     or new.personal_space_id is distinct from old.personal_space_id
+     or new.business_space_id is distinct from old.business_space_id
+     or new.activity_id is distinct from old.activity_id
+     or new.currency is distinct from old.currency then
+    raise exception 'Financial account owner, scope, activity and currency are immutable; create a new account instead.'
+      using errcode = '55000';
+  end if;
+  return new;
+end;
+$;
+create trigger trg_financial_accounts_scope_immutable
+before update on public.financial_accounts
+for each row execute function public.reject_financial_account_scope_change();
+
 -- One transfer is one atomic business operation. Its two ledger entries are
 -- created together by a privileged SQL function in the next implementation lot.
 create table public.transfers (
@@ -191,7 +213,7 @@ create table public.transfers (
   created_by_user_id uuid not null references auth.users(id) on delete restrict,
   source_account_id uuid not null,
   target_account_id uuid not null,
-  amount numeric(18,2) not null check (amount > 0),
+  amount numeric(18,2) not null check (amount > 0 and (currency <> 'XOF' or amount = trunc(amount))),
   currency text not null check (currency in ('XOF', 'EUR', 'USD')),
   reference_code text not null,
   label text not null,
@@ -219,7 +241,7 @@ create table public.transactions (
   direction text not null check (direction in ('CREDIT', 'DEBIT')),
   entry_kind text not null
     check (entry_kind in ('INCOME', 'EXPENSE', 'TRANSFER', 'COMPENSATION', 'OPENING_BALANCE')),
-  amount numeric(18,2) not null check (amount > 0),
+  amount numeric(18,2) not null check (amount > 0 and (currency <> 'XOF' or amount = trunc(amount))),
   currency text not null check (currency in ('XOF', 'EUR', 'USD')),
   category text not null,
   label text not null,
@@ -430,10 +452,62 @@ create policy workspace_members_read on public.workspace_members
     or public.has_business_space_permission(business_space_id, 'members.read')
     or public.has_business_space_permission(business_space_id, 'members.manage')
   );
-create policy workspace_members_owner_manage on public.workspace_members
-  for all to authenticated
+-- Managers invite/suspend/revoke; only the invited identity may accept.
+create or replace function public.guard_workspace_member_lifecycle()
+returns trigger language plpgsql set search_path = pg_catalog, public, auth as $
+declare
+  v_actor uuid := auth.uid();
+  v_manager boolean;
+begin
+  if tg_op = 'INSERT' then
+    if v_actor is not null and (new.status <> 'INVITED' or new.invited_by <> v_actor) then
+      raise exception 'A manager may only create an invitation in INVITED status.'
+        using errcode = '42501';
+    end if;
+    return new;
+  end if;
+  if new.business_space_id is distinct from old.business_space_id
+     or new.user_id is distinct from old.user_id
+     or new.invited_by is distinct from old.invited_by
+     or new.created_at is distinct from old.created_at then
+    raise exception 'Membership identity fields are immutable.' using errcode = '55000';
+  end if;
+  if v_actor is null then return new; end if;
+  if v_actor = old.user_id and old.status = 'INVITED'
+     and new.status = 'ACTIVE' and new.role = old.role then
+    return new;
+  end if;
+  v_manager := public.has_business_space_permission(old.business_space_id, 'members.manage');
+  if v_manager then
+    if old.status in ('SUSPENDED', 'REVOKED') and new.status <> old.status then
+      raise exception 'Suspended or revoked memberships cannot be reactivated directly.'
+        using errcode = '22023';
+    end if;
+    if new.status = 'ACTIVE' and old.status <> 'ACTIVE' then
+      raise exception 'Only the invited user may accept an invitation.' using errcode = '42501';
+    end if;
+    return new;
+  end if;
+  raise exception 'Not authorized to change this membership.' using errcode = '42501';
+end;
+$;
+create trigger trg_workspace_member_lifecycle
+before insert or update on public.workspace_members
+for each row execute function public.guard_workspace_member_lifecycle();
+
+drop policy workspace_members_owner_manage on public.workspace_members;
+create policy workspace_members_manager_invite on public.workspace_members
+  for insert to authenticated
+  with check (status = 'INVITED' and invited_by = auth.uid()
+    and public.has_business_space_permission(business_space_id, 'members.manage'));
+create policy workspace_members_manager_update on public.workspace_members
+  for update to authenticated
   using (public.has_business_space_permission(business_space_id, 'members.manage'))
   with check (public.has_business_space_permission(business_space_id, 'members.manage'));
+create policy workspace_members_invitee_accept on public.workspace_members
+  for update to authenticated
+  using (user_id = auth.uid() and status = 'INVITED')
+  with check (user_id = auth.uid() and status = 'ACTIVE');
 
 create policy member_permissions_read on public.workspace_member_permissions
   for select to authenticated
