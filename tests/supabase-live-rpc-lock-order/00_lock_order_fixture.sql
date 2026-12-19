@@ -44,19 +44,19 @@ create table public.transactions(
  workspace_type text,
  activity_id uuid,
  transaction_type text,
- status text,
+ status text default 'draft',
  amount numeric,
  currency text,
  financial_account_id uuid,
  destination_account_id uuid,
  destination_currency text,
  transfer_status text,
- fee_amount numeric,
+ fee_amount numeric default 0,
  fee_currency text,
  exchange_rate numeric,
  amount_received numeric,
  description text,
- transaction_date timestamptz,
+ transaction_date timestamptz default now(),
  interspace_transfer_id uuid,
  related_transaction_id uuid,
  reversal_of_transaction_id uuid,
@@ -68,7 +68,7 @@ create table public.transactions(
  validated_at timestamptz,
  requires_second_approval boolean default false,
  adjustment_direction text,
- reference text not null
+ reference text not null default 'CI-NW'
 );
 
 create table public.transaction_entries(
@@ -104,8 +104,8 @@ create table public.interspace_transfers(
  fee_currency text,
  idempotency_key text,
  note text,
- status text,
- expires_at timestamptz,
+ status text default 'pending_acceptance',
+ expires_at timestamptz default (now()+interval '7 days'),
  responded_by uuid,
  responded_at timestamptz,
  reject_reason text,
@@ -118,7 +118,7 @@ create table public.interspace_transfers(
  source_reversal_transaction_id uuid,
  destination_reversal_transaction_id uuid,
  reversal_reason text,
- reference text not null,
+ reference text not null default 'CI-TRF',
  constraint interspace_transfers_idempotency_key_check
   check(idempotency_key is null or char_length(idempotency_key) between 8 and 200)
 );
@@ -149,7 +149,8 @@ insert into public.workspaces(id,type,status) values
 insert into public.financial_accounts(id,workspace_id,workspace_type,activity_id,status,currency) values
  ('30000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','business',null,'active','XOF'),
  ('30000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000001','business',null,'active','XOF'),
- ('30000000-0000-4000-8000-000000000003','20000000-0000-4000-8000-000000000002','personal',null,'active','XOF');
+ ('30000000-0000-4000-8000-000000000003','20000000-0000-4000-8000-000000000002','personal',null,'active','XOF'),
+ ('30000000-0000-4000-8000-000000000004','20000000-0000-4000-8000-000000000002','personal',null,'active','XOF');
 
 insert into public.transactions(id,workspace_id,workspace_type,transaction_type,status,reference) values
  ('40000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','business','transfer','validated','TRF-CI-1'),
