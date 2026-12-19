@@ -22,6 +22,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: nka-wari-financial-rpc-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   validate-financial-rpcs:
     name: Apply draft DDL and test atomic RPCs (ephemeral DB)
