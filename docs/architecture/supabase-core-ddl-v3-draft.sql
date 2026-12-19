@@ -188,6 +188,7 @@ create table public.financial_accounts (
 create table public.transfers (
   id uuid primary key default gen_random_uuid(),
   owner_user_id uuid not null references auth.users(id) on delete restrict,
+  created_by_user_id uuid not null references auth.users(id) on delete restrict,
   source_account_id uuid not null,
   target_account_id uuid not null,
   amount numeric(18,2) not null check (amount > 0),
@@ -210,6 +211,7 @@ create table public.transfers (
 create table public.transactions (
   id uuid primary key default gen_random_uuid(),
   owner_user_id uuid not null references auth.users(id) on delete restrict,
+  created_by_user_id uuid not null references auth.users(id) on delete restrict,
   account_id uuid not null,
   personal_space_id uuid,
   business_space_id uuid,
