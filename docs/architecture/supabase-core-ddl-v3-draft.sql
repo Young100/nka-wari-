@@ -479,8 +479,12 @@ begin
   end if;
   v_manager := public.has_business_space_permission(old.business_space_id, 'members.manage');
   if v_manager then
-    if old.status in ('SUSPENDED', 'REVOKED') and new.status <> old.status then
-      raise exception 'Suspended or revoked memberships cannot be reactivated directly.'
+    if old.status = 'REVOKED' and new.status <> 'REVOKED' then
+      raise exception 'Revoked memberships are terminal and cannot be reactivated.'
+        using errcode = '22023';
+    end if;
+    if old.status = 'SUSPENDED' and new.status not in ('SUSPENDED', 'REVOKED') then
+      raise exception 'Suspended memberships may only remain suspended or be revoked.'
         using errcode = '22023';
     end if;
     if new.status = 'ACTIVE' and old.status <> 'ACTIVE' then
