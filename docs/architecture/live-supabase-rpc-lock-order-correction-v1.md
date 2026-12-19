@@ -20,25 +20,43 @@ respect the global order across all rows touched by the RPC call graph.
 
 ## Corrected order
 
+Use one private helper with an array signature,
+`app_private.lock_financial_accounts_in_order(uuid[])`. It iterates distinct,
+non-null account UUIDs in ascending order and locks each row. An array helper is
+required because a normal same-workspace transfer reversal can contain more than
+one account entry; do not assume every reversal touches only one account.
+
 For `reverse_interspace_transfer`:
 
 1. Lock the `interspace_transfers` request row (`FOR UPDATE`) to serialize
    duplicate reversal attempts for that transfer.
 2. Check actor and both-workspace reversal permissions.
-3. Lock the two original transaction rows in deterministic UUID order.
+3. Lock both original transaction rows in deterministic UUID order.
 4. Verify both originals are the expected validated legs.
-5. Lock the two financial account rows in deterministic UUID order.
+5. Collect all distinct `financial_account_id` values from both original
+   transactions' `transaction_entries`, then lock that UUID array in ascending
+   order.
 6. Create the two reversal draft transactions and call
    `validate_transaction` for each. The newly created reversal rows are owned
-   by this transaction; the account locks are already held in canonical order.
+   by this transaction; original transaction and account locks are already held.
 7. Persist the reversal IDs and reason on the transfer row.
 
 For `validate_transaction` on an internal transfer:
 
 1. Lock the transaction row.
 2. Validate state, permissions and transfer metadata.
-3. Lock source and destination financial accounts in deterministic UUID order.
+3. Call the array helper with source and destination account UUIDs.
 4. Re-read and validate both account rows, then write entries.
+
+For `validate_transaction` on a reversal:
+
+1. Lock the reversal transaction row.
+2. Lock the original transaction row.
+3. Collect every distinct account UUID from the original transaction's entries.
+4. Lock those accounts in ascending UUID order before inserting reversal entries.
+
+This also makes ordinary reversal of a same-workspace transfer respect the same
+transaction-before-accounts order.
 
 For `create_interspace_transfer` and `accept_interspace_transfer`, keep
 existing request semantics, but acquire source and destination account locks
