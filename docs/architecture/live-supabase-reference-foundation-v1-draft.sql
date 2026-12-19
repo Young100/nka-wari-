@@ -245,7 +245,7 @@ begin
   if pg_catalog.char_length(normalized_code) not between 2 and 16
      or normalized_code !~ '^[A-Z0-9][A-Z0-9-]{0,14}[A-Z0-9]$'
      or normalized_code ~ '^ACT-0+$'
-     or normalized_code ~ '^ACT-[0-9]
+     or normalized_code ~ '^(NW|TRF|DEV|FAC|AVO|PAY)-' then
     raise exception 'Invalid activity code format'
       using errcode = '23514';
   end if;
