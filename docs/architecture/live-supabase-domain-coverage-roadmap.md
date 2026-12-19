@@ -53,6 +53,9 @@ La bascule complète de Firebase/Firestore vers Supabase est donc bloquée tant 
 
 ### 3.3 Compteurs documentaires
 
+> Le lot suivant, idempotence et verrous financiers, est spécifié dans [live-supabase-idempotency-hardening-design.md](./live-supabase-idempotency-hardening-design.md). Il couvre les clés obligatoires, le replay des RPC et quatre chemins de verrouillage à aligner, y compris les compensations inter-espace.
+
+
 > Fondations des références préparées en draft SQL et CI : [live-supabase-reference-foundation-design.md](./live-supabase-reference-foundation-design.md). Le job PostgreSQL 18 teste les compteurs NW/TRF/ACT, l'unicité, l'allocation multi-session et le refus fail-closed si les tables métier ne sont plus vides. Aucun SQL n'est appliqué au projet distant.
 
 
