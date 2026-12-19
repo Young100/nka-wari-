@@ -132,7 +132,7 @@ begin
  create_first := app_private.create_interspace_transfer(
   '30000000-0000-4000-8000-000000000002',
   '30000000-0000-4000-8000-000000000004',
-  20,20,null,null,null,null,0,'ci-accept-replay','CI accept'
+  20,20,null,null,null,null,2,'ci-accept-replay','CI accept'
  );
  transfer_id := (create_first->>'transfer_id')::uuid;
  accepted_first := app_private.accept_interspace_transfer(transfer_id);
@@ -140,6 +140,8 @@ begin
  if accepted_first->>'status' is distinct from 'accepted'
   or accepted_first->>'source_transaction_id' is distinct from accepted_replay->>'source_transaction_id'
   or accepted_first->>'destination_transaction_id' is distinct from accepted_replay->>'destination_transaction_id'
+  or accepted_first->>'fee_transaction_id' is null
+  or accepted_first->>'fee_transaction_id' is distinct from accepted_replay->>'fee_transaction_id'
   or accepted_replay->>'idempotent_replay' is distinct from 'true' then
   raise exception 'Accept replay did not return the original posted transactions';
  end if;
