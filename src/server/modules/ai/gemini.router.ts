@@ -1,7 +1,11 @@
 import { Router } from 'express';
 import { GoogleGenAI } from '@google/genai';
+import { requireAuth } from '../../../middleware/auth.ts';
 
 export const aiRouter = Router();
+
+// Toutes les opérations IA consomment des ressources serveur et exigent une session valide.
+aiRouter.use(requireAuth);
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
