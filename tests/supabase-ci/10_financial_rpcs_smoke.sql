@@ -158,6 +158,18 @@ begin
     null;
   end;
 
+  -- XOF transfers also reject fractional francs.
+  begin
+    perform public.create_transfer(
+      '30000000-0000-4000-8000-000000000001',
+      '30000000-0000-4000-8000-000000000002',
+      10.50, 'XOF', 'Fractional XOF transfer', now(),
+      'ci-fractional-xof-transfer-0001'
+    );
+    raise exception 'Fractional XOF transfer was unexpectedly accepted.';
+  exception when sqlstate '22023' then null;
+  end;
+
   -- XOF is integer-valued; EUR/USD retain cent precision.
   begin
     perform public.create_manual_transaction(
@@ -371,6 +383,12 @@ set role authenticated;
 select set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',false);
 do $manager_invite$
 begin
+  begin
+    update public.workspace_members set status='ACTIVE'
+    where id='23000000-0000-4000-8000-000000000006';
+    raise exception 'Manager reactivated a suspended membership.';
+  exception when insufficient_privilege then null;
+  end;
   begin
     insert into public.workspace_members (business_space_id,user_id,role,status,invited_by)
     values ('21000000-0000-4000-8000-000000000001',
