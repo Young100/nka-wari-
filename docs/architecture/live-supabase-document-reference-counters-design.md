@@ -95,9 +95,9 @@ La stratégie recommandée est d'utiliser les clés d'idempotence des RPC métie
 4. Sinon, elle verrouille/alloue la séquence, crée le document avec sa référence et enregistre la clé d'idempotence, le tout dans la même transaction.
 5. Toute erreur provoque le rollback du document et de l'incrément du compteur.
 
-Les tables live `transactions` et `interspace_transfers` disposent déjà d'une clé d'idempotence. Les futures tables devis, factures, avoirs et paiements devront disposer d'une contrainte d'idempotence au niveau workspace avant de recevoir une référence.
+Les tables live `transactions` et `interspace_transfers` disposent déjà d'une clé d'idempotence, mais les RPC doivent la rendre obligatoire et restituer l'objet existant au retry. Les futures tables devis, factures, avoirs et paiements devront disposer d'une contrainte d'idempotence au niveau workspace avant de recevoir une référence.
 
-Pour un transfert, la RPC doit créer atomiquement le transfert maître, sa référence TRF et les références NW des écritures comptables associées. Un retry doit retourner le même transfert, la même référence TRF et les mêmes références NW.
+Pour un transfert inter-espace, la RPC crée atomiquement le parent `interspace_transfers` avec sa référence TRF ; lors de l'acceptation, les deux en-têtes comptables créés portent chacun une référence NW dans leur workspace respectif. Un retry de création retourne le même parent et la même référence TRF ; un retry d'acceptation retourne les mêmes transactions sans créer de nouvelles références. Pour un transfert du même workspace, le modèle live utilise un seul en-tête `transactions` avec des `transaction_entries` : cet en-tête porte TRF et les lignes de journal ne reçoivent pas de références NW indépendantes.
 
 Ne pas utiliser une clé d'idempotence générée à chaque tentative côté client. Elle doit être créée une fois par intention d'action et réutilisée en cas de retry.
 
@@ -125,8 +125,8 @@ Le schéma live utilise actuellement `app_private.has_permission(permission, wor
 Permissions observées actuellement : `transactions.create`, `transfers.interspace.send`, `invoicing.create`, `payments.read`, `activity.settings.manage`, etc. Les permissions dédiées `quotes.create`, `invoices.create`, `invoices.issue`, `credit_notes.create`, `payments.create` et `activities.create` n'ont pas été trouvées dans l'allowlist live examinée.
 
 Matrice de départ à valider lors de chaque domaine métier :
-- NW : `transactions.create` pour la création d'écritures ordinaires ; les jambes d'un transfert doivent être créées par la RPC de transfert autorisée, pas par un appel client direct.
-- TRF : permission de création de transfert interne dédiée à ajouter si le transfert ordinaire est distinct de `transfers.interspace.send`. La permission inter-espace existante ne doit pas être réutilisée sans vérifier le périmètre exact.
+- NW : `transactions.create` pour les transactions ordinaires ; `accounts.create` pour la création d'un compte et de son écriture d'ouverture atomique ; `transactions.reverse` pour une contrepassation. Les jambes comptables d'un transfert inter-espace sont créées par les RPC autorisées, jamais par le client.
+- TRF : `transactions.create` pour un transfert même workspace (en-tête `transactions`) ; `transfers.interspace.send` pour un transfert inter-espace (parent `interspace_transfers`). Le compteur TRF est partagé par workspace initiateur.
 - ACT : permission de gestion d'activité ; `activity.settings.manage` est présente mais sa sémantique couvre actuellement les réglages d'activité, pas nécessairement la création. Ajouter `activities.create` si nécessaire.
 - DEV : permission dédiée `quotes.create` ou permission commerciale équivalente à introduire.
 - FAC : permission dédiée `invoices.create` / `invoices.issue` à introduire ; `invoicing.create` ne doit être conservée comme permission générique que si le produit assume explicitement qu'elle couvre devis, factures et avoirs.
@@ -183,3 +183,6 @@ Les tests doivent s'exécuter sur PostgreSQL 18 éphémère, avec rôles `anon` 
 - Les données réelles Firestore n'ont pas été inventoriées ici. Aucun compteur live ne doit être initialisé tant que le relevé des références existantes n'est pas disponible.
 
 **Aucune migration n'est créée ni appliquée par ce document.**
+
+
+> Complément de cartographie des RPC live et distinction TRF/NW entre transfert même workspace et transfert inter-espace : [live-supabase-creation-paths-idempotency-audit.md](./live-supabase-creation-paths-idempotency-audit.md).
