@@ -36,7 +36,7 @@ Des triggers BEFORE INSERT attribuent les références aux nouvelles ressources 
 
 Les colonnes `business_activities.code`, `transactions.reference` et `interspace_transfers.reference` deviennent NOT NULL. Les références/codes sont immuables après création. Le client ne peut pas imposer une référence financière arbitraire : toute valeur `reference` reçue à l'INSERT est remplacée par le trigger serveur.
 
-Les codes ACT personnalisés sont conservés (ex. `ACT-SOL`). Si un code manuel occupe un numéro séquentiel (ex. `ACT-03`), le prochain générateur saute cette valeur, comme l'ancien repository Firestore.
+Les codes ACT personnalisés sont conservés (ex. `ACT-SOL`). Si un code manuel occupe un numéro séquentiel (ex. `ACT-03`), le prochain générateur saute cette valeur, comme l'ancien repository Firestore. Les préfixes financiers réservés (NW, TRF, DEV, FAC, AVO, PAY) sont interdits comme codes activité afin de ne pas réserver artificiellement l'espace de numérotation documentaire ; le validateur TypeScript devra reprendre cette règle lors du cutover.
 
 ## 2. Précondition de migration : tables métier vides
 
