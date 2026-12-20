@@ -107,6 +107,7 @@ describe('Supabase Auth Express adapter', () => {
       name: 'Test User',
     });
     assert.equal('role' in (req.user as unknown as Record<string, unknown>), false);
+    assert.equal(req.supabaseAccessToken, 'verified-access-token');
   });
 
   it('rejects invalid or expired tokens', async () => {

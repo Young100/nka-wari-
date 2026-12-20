@@ -157,6 +157,10 @@ export function createRequireSupabaseAuth(
     }
 
     req.user = verifiedUser;
+    // Preserve the verified end-user JWT only for this request so downstream
+    // Supabase Data API calls can execute under the caller's RLS identity.
+    // Never log, persist, or return this token to the client.
+    req.supabaseAccessToken = token;
     // Keep next() outside the fetch try/catch so downstream errors are not
     // misreported as an upstream Supabase outage.
     return next();
