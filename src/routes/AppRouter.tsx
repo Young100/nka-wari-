@@ -217,7 +217,7 @@ const LoginRoutePage: React.FC = () => {
             Connexion à votre espace
           </h1>
           <p className="text-xs text-[#667085] dark:text-[#AAB6C5] leading-relaxed">
-            Connectez votre compte Google via Firebase Auth pour synchroniser vos espaces personnel et professionnel, ou explorez l’application en mode démonstration sans connexion.
+            Connectez votre compte Google pour accéder à vos espaces personnel et professionnel, ou explorez l’application en mode démonstration sans connexion.
           </p>
         </div>
 

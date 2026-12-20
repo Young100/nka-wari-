@@ -1,9 +1,31 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { User, onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
-import { auth, googleAuthProvider, isFirebaseConfigured } from '../lib/firebase.ts';
+import {
+  User as FirebaseUser,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+} from 'firebase/auth';
+import {
+  auth as firebaseAuth,
+  googleAuthProvider,
+  isFirebaseConfigured,
+} from '../lib/firebase.ts';
 
-interface AuthContextValue {
-  user: User | null;
+/**
+ * Provider-neutral identity consumed by the application.
+ *
+ * Keep Firebase-specific fields and SDK objects out of the rest of the UI.
+ * This boundary allows the auth provider to move to Supabase without forcing
+ * workspace controllers and components to depend on either vendor's User type.
+ */
+export interface AppAuthUser {
+  uid: string;
+  email: string | null;
+  displayName: string | null;
+}
+
+export interface AuthContextValue {
+  user: AppAuthUser | null;
   loading: boolean;
   authReady: boolean;
   authError: string | null;
@@ -14,21 +36,29 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function toAppAuthUser(user: FirebaseUser): AppAuthUser {
+  return {
+    uid: user.uid,
+    email: user.email,
+    displayName: user.displayName,
+  };
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<AppAuthUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!auth) {
+    if (!firebaseAuth) {
       setLoading(false);
       setAuthReady(true);
       return;
     }
 
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
+    const unsubscribe = onAuthStateChanged(firebaseAuth, (firebaseUser) => {
+      setUser(firebaseUser ? toAppAuthUser(firebaseUser) : null);
       setLoading(false);
       setAuthReady(true);
     });
@@ -37,14 +67,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signInWithGoogle = async () => {
     setAuthError(null);
-    if (!isFirebaseConfigured || !auth || !googleAuthProvider) {
+    if (!isFirebaseConfigured || !firebaseAuth || !googleAuthProvider) {
       setAuthError(
-        'Connexion Google indisponible : configuration Firebase manquante.'
+        'Connexion Google indisponible : configuration du fournisseur d’authentification manquante.'
       );
       return;
     }
     try {
-      await signInWithPopup(auth, googleAuthProvider);
+      await signInWithPopup(firebaseAuth, googleAuthProvider);
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : 'Erreur de connexion Google';
       setAuthError(msg);
@@ -53,13 +83,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = async () => {
     setAuthError(null);
-    if (!auth) return;
-    await signOut(auth);
+    if (!firebaseAuth) return;
+    await signOut(firebaseAuth);
   };
 
   const getIdToken = async () => {
-    if (!auth?.currentUser) return null;
-    return await auth.currentUser.getIdToken();
+    if (!firebaseAuth?.currentUser) return null;
+    return await firebaseAuth.currentUser.getIdToken();
   };
 
   return (
