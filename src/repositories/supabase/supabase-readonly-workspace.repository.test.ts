@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  createSupabaseReadOnlyWorkspaceRepositoryForRequest,
   SupabaseReadOnlyWorkspaceRepository,
   type SupabaseReadClient,
 } from './supabase-readonly-workspace.repository.ts';
