@@ -85,3 +85,56 @@ A baseline must not be pushed/applied to the existing hosted production database
 - GitHub documentation: this report only; no historical SQL files fabricated.
 - Hosted Supabase changes: **none**.
 - Data changes, Auth changes, deployments, route cutover and Firebase removal: **none**.
+
+
+## Read-only live schema inventory (2026-12-20)
+
+A second, read-only catalog inspection was performed against the hosted project after confirming that application tables and data remain present. No DDL, DML, Auth, Storage, or migration-history writes were issued.
+
+### Public application schema
+
+| Object | Count | Result |
+|---|---:|---|
+| Tables | 11 | All 11 have RLS enabled |
+| Views | 2 | `account_balances`, `account_available_balances` |
+| RLS policies | 21 | Definitions and predicates were enumerated |
+| Trigger functions attached to public tables | 13 | Trigger names, timing, events and called functions were enumerated |
+| Indexes | 73 | Index definitions were enumerated |
+
+The 11 public tables are:
+
+- `user_profiles`
+- `workspaces`
+- `workspace_members`
+- `business_activities`
+- `activity_members`
+- `permission_audit_logs`
+- `financial_accounts`
+- `financial_overdraft_settings`
+- `transactions`
+- `transaction_entries`
+- `interspace_transfers`
+
+### Private routines
+
+The `app_private` schema contains 24 functions. 22 are marked `SECURITY DEFINER`; this makes preserving their exact definitions, ownership, grants and safe execution context essential. The public schema also exposes a wrapper function named `set_member_permission_overrides`.
+
+The views depend on private balance-calculation routines. A future baseline must therefore restore the private schema and its routines before creating dependent views and policies.
+
+### TypeScript contract
+
+The generated public-schema TypeScript contract is present at `src/types/supabase-database.ts` in this branch. It is a client typing artifact, **not** a SQL schema dump: it does not recreate tables, constraints, indexes, RLS policies, triggers, grants or private routines.
+
+### Baseline status and remaining work
+
+This inventory is a verified catalog-level snapshot, not yet an executable baseline. In particular, it does not yet constitute a complete, tested reconstruction of:
+
+- table DDL, defaults, identity/generated properties, comments and all constraints;
+- function bodies plus ownership, grants, configuration and dependency ordering;
+- exact trigger DDL and trigger enablement state;
+- view options, grants and dependencies;
+- schema/role grants, extension setup and any project-specific objects outside `public` and `app_private`.
+
+The next safe step is to obtain a full schema-only dump (for example, via the Supabase CLI `db dump` against the linked project) or to continue extracting and validating catalog definitions. The resulting artifact must be restored into a disposable local database and compared against this hosted inventory before it is called a baseline.
+
+**No hosted schema, application data, Auth users, Storage objects, or migration ledger entries were changed by this inventory.**
