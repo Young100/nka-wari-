@@ -154,6 +154,21 @@ privileged secret.
 7. Keep Firebase auth and legacy repositories available until end-to-end
    parity and rollback are proven.
 
+## 7. Current Supabase security advisor finding
+
+The current Supabase security issue check returned one warning:
+
+- `auth_leaked_password_protection`: leaked-password protection is disabled.
+  Supabase Auth can reject compromised passwords using the Have I Been Pwned
+  integration. Enable this in Auth security settings if password-based signup
+  or password login is enabled. If the product intentionally uses Google OAuth
+  only, document that decision and still reassess the setting before enabling
+  password authentication. This setting was not changed during the audit.
+
+No other security issue was returned by the completed security check at the
+requested minimum severity. This is not a guarantee that the entire application
+is secure; the check covers the platform's available advisor rules.
+
 ## Explicit non-actions
 
 This audit did not alter the hosted schema, RLS, grants, views, functions,
