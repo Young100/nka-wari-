@@ -1,9 +1,22 @@
 import { Request, Response, NextFunction } from 'express';
-import { DecodedIdToken } from 'firebase-admin/auth';
 import { adminAuth } from '../lib/firebase-admin.ts';
 
+/**
+ * Minimal identity contract shared by the current Firebase provider and the
+ * future Supabase provider. Only the server-verified provider subject is used
+ * as the identity key; caller-supplied IDs, roles and workspace claims are
+ * never accepted here.
+ */
+export interface AuthenticatedPrincipal {
+  uid: string;
+  /** Supabase Auth UUID; absent for legacy Firebase identities. */
+  id?: string;
+  email?: string | null;
+  name?: string;
+}
+
 export interface AuthRequest extends Request {
-  user?: DecodedIdToken;
+  user?: AuthenticatedPrincipal;
 }
 
 export const requireAuth = async (
