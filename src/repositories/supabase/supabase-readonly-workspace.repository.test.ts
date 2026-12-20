@@ -143,4 +143,33 @@ describe('Supabase read-only workspace repository', () => {
     assert.deepEqual(await repository.getAccountBalances([]), []);
     assert.equal(calls.length, 0);
   });
+
+  it('composes the repository from the verified request token for RLS-aware reads', async () => {
+    let authorization = '';
+    const repository = createSupabaseReadOnlyWorkspaceRepositoryForRequest(
+      { supabaseAccessToken: 'verified-request-jwt' },
+      {
+        getConfig: () => ({
+          url: 'https://project.supabase.co',
+          publicKey: 'sb_publishable_test_key',
+        }),
+        fetchImpl: async (_input, init) => {
+          authorization = new Headers(init?.headers).get('Authorization') ?? '';
+          return new Response('[]', { status: 200 });
+        },
+      }
+    );
+
+    assert.equal(await repository.getProfile(userId), null);
+    assert.equal(authorization, 'Bearer verified-request-jwt');
+    assert.throws(
+      () =>
+        createSupabaseReadOnlyWorkspaceRepositoryForRequest(
+          {},
+          { getConfig: () => null }
+        ),
+      /session Supabase vérifiée/
+    );
+  });
+
 });
