@@ -78,11 +78,11 @@ describe('request-scoped Supabase REST client', () => {
   });
 
   it('prevents caller headers from replacing the verified identity', async () => {
-    let captured: Headers | null = null;
+    const captured: { headers: Headers | null } = { headers: null };
     const client = createSupabaseRestClient(accessToken, {
       getConfig: () => config,
       fetchImpl: async (_input, init) => {
-        captured = new Headers(init?.headers);
+        captured.headers = new Headers(init?.headers);
         return new Response('[]', { status: 200 });
       },
     });
@@ -94,8 +94,8 @@ describe('request-scoped Supabase REST client', () => {
       },
     });
 
-    assert.equal(captured?.get('Authorization'), `Bearer ${accessToken}`);
-    assert.equal(captured?.get('apikey'), config.publicKey);
+    assert.equal(captured.headers?.get('Authorization'), `Bearer ${accessToken}`);
+    assert.equal(captured.headers?.get('apikey'), config.publicKey);
   });
 
   it('supports RPC resources while rejecting arbitrary URLs and path traversal', async () => {
