@@ -3,9 +3,10 @@ name: Supabase backend auth adapter checks
 on:
   push:
     branches:
-      - work/supabase-auth-backend-verifier
+      - 'work/supabase-*'
   pull_request:
     branches:
+      - 'work/supabase-*'
       - docs/cloudflare-supabase-oauth-origins
 
 permissions:
