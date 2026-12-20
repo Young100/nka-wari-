@@ -53,3 +53,31 @@ Before enabling Supabase auth on any financial route, implement and test the
 repository/service layer against the actual Supabase schema, including workspace
 membership authorization and financial transaction invariants. Do not map a
 Supabase UUID to a legacy numeric user ID by email or by guessing.
+
+## Live Supabase onboarding prerequisite (read-only audit, 2026-12-20)
+
+The hosted project's current public trigger inventory includes
+`workspaces_add_owner_membership`, which creates the owner membership after a
+workspace is inserted. It does **not** include an `auth.users` insert trigger
+that provisions `user_profiles` and a personal `workspaces` row.
+
+Consequently, successful Google OAuth alone must not be treated as complete
+application onboarding. Before enabling Supabase Auth for end users, prepare
+and review an additive `auth.users` provisioning migration that:
+
+1. Creates `user_profiles` using the Auth UUID as its primary/foreign key.
+2. Creates exactly one personal workspace for that Auth UUID.
+3. Relies on the existing workspace-owner trigger for the owner membership.
+4. Uses only a bounded display name from user metadata; never copies metadata
+   roles, workspace IDs, or permissions.
+5. Does not create a business workspace, financial account, or transaction
+   automatically.
+6. Does not backfill, rewrite, or delete existing Auth users.
+
+The current `user_profiles` table has no email column. The application must
+read email from the verified Auth session rather than expecting it in the
+profile row.
+
+This audit was read-only. No trigger or migration was applied to the hosted
+Supabase project. The provisioning migration remains a prerequisite for the
+later signup cutover.
