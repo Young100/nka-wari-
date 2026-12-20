@@ -158,8 +158,14 @@ export function createSupabaseRestClient(
       };
 
       if (request.body !== undefined) {
+        const serializedBody = JSON.stringify(request.body);
+        if (serializedBody === undefined) {
+          throw new SupabaseRestConfigurationError(
+            'Le corps de la requête Supabase doit être sérialisable en JSON.'
+          );
+        }
         headers.set('Content-Type', 'application/json');
-        init.body = JSON.stringify(request.body);
+        init.body = serializedBody;
       }
 
       const response = await fetchImpl(url, init);
