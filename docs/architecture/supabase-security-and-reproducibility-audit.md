@@ -169,6 +169,27 @@ No other security issue was returned by the completed security check at the
 requested minimum severity. This is not a guarantee that the entire application
 is secure; the check covers the platform's available advisor rules.
 
+## 8. Current combined advisor check
+
+The combined Supabase advisor check completed for security, performance and
+health. It returned:
+
+- The leaked-password protection warning documented above.
+- 20 `unused_index` informational findings across activity memberships,
+  financial accounts, overdraft settings, interspace transfers, permission
+  audit logs and transactions.
+
+Do not remove these indexes solely because the advisor currently reports zero
+observed usage. The hosted schema is newly created and may not yet have a
+representative production workload. Several indexes support foreign keys,
+permission filters, or expected future query paths. Reassess using query plans
+and representative traffic after launch; any removal must be a separately
+reviewed migration with a rollback plan.
+
+The combined check reported successful completion of the available security,
+performance and health checks. It is an advisor snapshot, not an application
+penetration test or proof of correctness.
+
 ## Explicit non-actions
 
 This audit did not alter the hosted schema, RLS, grants, views, functions,
