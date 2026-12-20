@@ -40,4 +40,4 @@ jobs:
         run: bun run build
 
       - name: Supabase Auth middleware and REST client tests
-        run: bunx tsx --test src/middleware/supabase-auth.test.ts src/services/supabase-rest.test.ts
+        run: bunx tsx --test src/middleware/supabase-auth.test.ts src/services/supabase-rest.test.ts src/repositories/supabase/supabase-readonly-workspace.repository.test.ts
