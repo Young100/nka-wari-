@@ -1,5 +1,10 @@
+import type { AuthRequest } from '../../middleware/auth.ts';
+import {
+  createSupabaseRestClientForRequest,
+  type SupabaseRestClientOptions,
+  type SupabaseRestRequestOptions,
+} from '../../services/supabase-rest.ts';
 import type { Tables } from '../../types/supabase-database.ts';
-import type { SupabaseRestRequestOptions } from '../../services/supabase-rest.ts';
 
 export interface SupabaseReadClient {
   request<T>(
@@ -134,4 +139,17 @@ export class SupabaseReadOnlyWorkspaceRepository {
       }
     );
   }
+}
+
+/**
+ * Safe composition helper for Express handlers protected by requireSupabaseAuth.
+ * It fails closed when the request has no verified Supabase token.
+ */
+export function createSupabaseReadOnlyWorkspaceRepositoryForRequest(
+  req: Pick<AuthRequest, 'supabaseAccessToken'>,
+  options: SupabaseRestClientOptions = {}
+): SupabaseReadOnlyWorkspaceRepository {
+  return new SupabaseReadOnlyWorkspaceRepository(
+    createSupabaseRestClientForRequest(req, options)
+  );
 }
