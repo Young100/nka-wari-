@@ -17,6 +17,8 @@ export interface AuthenticatedPrincipal {
 
 export interface AuthRequest extends Request {
   user?: AuthenticatedPrincipal;
+  /** Original bearer token verified by requireSupabaseAuth; request-scoped only. */
+  supabaseAccessToken?: string;
 }
 
 export const requireAuth = async (
