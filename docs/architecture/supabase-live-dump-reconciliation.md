@@ -73,6 +73,19 @@ The hosted migration ledger contains 31 applied version/name records. The sequen
 
 This is a functional correlation based on migration names and current object definitions. It does **not** prove which exact DDL statement belonged to any particular historical migration. The migration ledger stores version/name metadata, not the SQL bodies.
 
+## PostgreSQL compatibility note: `pg_attver`
+
+The dump contains 155 column-option statements of the form `ALTER TABLE ... ALTER COLUMN ... SET (pg_attver=...)`.
+
+A read-only query against the hosted project confirmed:
+
+- Server build: PostgreSQL 17.12.
+- `pg_attribute.attoptions` contains `pg_attver` on the hosted server.
+
+This is not an unexplained dump corruption. PostgreSQL 17.12 includes attribute-versioning defenses for composite row types. The upstream PostgreSQL commit notes that `ALTER COLUMN ... SET (pg_attver = ...)` is intentionally ignored; it also warns that servers without this support reject such dump statements. See the [PostgreSQL 17.12 release notes](https://www.postgresql.org/docs/17/release-17-12.html) and the [upstream attribute-versioning commit discussion](https://www.postgresql.org/message-id/E1xQQFr-000000003OT-3txh%40gemulon.postgresql.org).
+
+**Restore implication:** use PostgreSQL 17.12 with the attribute-versioning backport, or a compatible later server, for the disposable restore. Do not use an older/unpatched PostgreSQL target. The hosted version and catalog check establish compatibility on the source project, but an actual isolated restore is still required before declaring the dump executable.
+
 ## Important restoration caveats
 
 1. Do not apply this dump directly to the live production project.
@@ -97,6 +110,7 @@ This is a functional correlation based on migration names and current object def
 - 31 historical migration metadata entries: available.
 - Exact original SQL bodies: still not recovered.
 - Supplied current schema dump: integrity verified and reconciled with hosted object counts.
+- `pg_attver` support on hosted PostgreSQL 17.12: verified.
 - Disposable restore/parity test: not yet performed.
 - Production schema/data/Auth/Storage/migration ledger: unchanged.
 - Raw SQL dump: intentionally not committed to this repository.
