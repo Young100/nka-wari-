@@ -12,6 +12,7 @@ create table if not exists public.business_expenses (
   label text not null check (char_length(btrim(label)) between 1 and 180),
   supplier_name text not null check (char_length(btrim(supplier_name)) between 1 and 180),
   category text not null check (char_length(btrim(category)) between 1 and 100),
+  channel text not null check (channel in ('CASH','BANK_TRANSFER','MOBILE_MONEY_MANUAL','CARD','MANUAL')),
   amount numeric(20,4) not null check (amount > 0),
   currency text not null check (currency ~ '^[A-Z]{3}$'),
   status text not null check (status in ('committed','payable','paid','cancelled')),
@@ -252,6 +253,7 @@ create or replace function public.create_business_expense(
  target_label text,
  target_supplier_name text,
  target_category text,
+ target_channel text,
  target_amount numeric,
  target_currency text,
  target_status text,
@@ -280,6 +282,7 @@ begin
   raise exception 'Invalid expense amount' using errcode='22023';
  end if;
  if target_currency not in ('XOF','EUR','USD') then raise exception 'Invalid expense currency' using errcode='22023'; end if;
+ if target_channel not in ('CASH','BANK_TRANSFER','MOBILE_MONEY_MANUAL','CARD','MANUAL') then raise exception 'Invalid expense channel' using errcode='22023'; end if;
  if char_length(btrim(coalesce(target_label,''))) not between 1 and 180
   or char_length(btrim(coalesce(target_supplier_name,''))) not between 1 and 180
   or char_length(btrim(coalesce(target_category,''))) not between 1 and 100 then
@@ -302,6 +305,7 @@ begin
   if existing_row.activity_id<>target_activity_id or existing_row.requested_status<>target_status
    or existing_row.due_date is distinct from target_due_date or existing_row.label<>btrim(target_label)
    or existing_row.supplier_name<>btrim(target_supplier_name) or existing_row.category<>btrim(target_category)
+   or existing_row.channel<>target_channel
    or existing_row.amount<>target_amount or existing_row.currency<>target_currency
    or (existing_row.status='committed' and existing_row.reservation_account_id is distinct from target_reservation_account_id) then
    raise exception 'Idempotency key conflict' using errcode='23505';
@@ -333,11 +337,11 @@ begin
  end if;
 
  insert into public.business_expenses(
-  workspace_id,workspace_type,activity_id,label,supplier_name,category,amount,currency,
+  workspace_id,workspace_type,activity_id,label,supplier_name,category,channel,amount,currency,
   status,requested_status,reservation_account_id,due_date,idempotency_key,created_by
  ) values (
   target_workspace_id,'business',target_activity_id,btrim(target_label),btrim(target_supplier_name),
-  btrim(target_category),target_amount,target_currency,
+  btrim(target_category),target_channel,target_amount,target_currency,
   case when target_status='paid' then 'payable' else target_status end,
   target_status,
   case when target_status='committed' then target_reservation_account_id else null end,
@@ -381,10 +385,10 @@ begin
 end;
 $$;
 
-revoke all on function public.create_business_expense(uuid,uuid,text,text,text,numeric,text,text,uuid,date,uuid,uuid) from public, anon;
+revoke all on function public.create_business_expense(uuid,uuid,text,text,text,text,numeric,text,text,uuid,date,uuid,uuid) from public, anon;
 revoke all on function public.pay_business_expense(uuid,uuid,numeric,uuid) from public, anon;
 revoke all on function public.cancel_business_expense(uuid) from public, anon;
-grant execute on function public.create_business_expense(uuid,uuid,text,text,text,numeric,text,text,uuid,date,uuid,uuid) to authenticated;
+grant execute on function public.create_business_expense(uuid,uuid,text,text,text,text,numeric,text,text,uuid,date,uuid,uuid) to authenticated;
 grant execute on function public.pay_business_expense(uuid,uuid,numeric,uuid) to authenticated;
 grant execute on function public.cancel_business_expense(uuid) to authenticated;
 
