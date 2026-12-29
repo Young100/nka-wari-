@@ -859,7 +859,7 @@ export function useWorkspaceController(
   );
 
   const demoStoreRef = useRef<DemoWorkspaceStore | null>(null);
-  if (!demoStoreRef.current) {
+  if (import.meta.env.DEV && !demoStoreRef.current) {
     demoStoreRef.current = createDemoWorkspaceStore();
   }
 
@@ -1386,7 +1386,13 @@ export function useWorkspaceController(
         setFeedback(null);
       }
       setGlobalSyncing(false);
-      applyDemoWorkspaceState();
+      if (import.meta.env.DEV) {
+        applyDemoWorkspaceState();
+      } else {
+        setIsDemoMode(false);
+        resetToEmptyWorkspaceState();
+        setModuleStates(createDefaultModuleMap('idle'));
+      }
       setWorkspaceReady(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
