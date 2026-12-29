@@ -39,6 +39,7 @@ import {
   ROUTES,
 } from './routes.config.ts';
 import { resolveAuthenticatedHomePath } from '../utils/space-routing.ts';
+import { hasCompletedIntro } from '../services/auth-flow.adapter.ts';
 
 const BusinessWorkspaceIndexRedirect: React.FC = () => {
   const { workspaceId } = useParams<{ workspaceId: string }>();
@@ -104,6 +105,9 @@ const AssistantRoutePage: React.FC = () => {
 
 const RootEntryRedirect: React.FC = () => {
   const { user, personalSpace, businessSpaces } = useWorkspaceContext();
+  if (!hasCompletedIntro()) {
+    return <Navigate to={ROUTES.AUTH.INTRO} replace />;
+  }
   if (!user) {
     return <Navigate to={ROUTES.PERSONAL.OVERVIEW} replace />;
   }
