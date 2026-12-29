@@ -127,6 +127,7 @@ export async function readErrorFromResponse(
         upstreamStatus?: unknown;
         upstreamCode?: unknown;
         diagnostic?: unknown;
+        stage?: unknown;
       };
       if (payload?.error === 'WORKSPACE_OVERVIEW_QUERY_FAILED') {
         const resource =
@@ -144,7 +145,12 @@ export async function readErrorFromResponse(
       } else if (payload?.error === 'WORKSPACE_OVERVIEW_UNAVAILABLE') {
         const diagnostic =
           typeof payload.diagnostic === 'string' ? payload.diagnostic : 'UNKNOWN_ERROR';
-        serverMessage = `Le Worker n’a pas pu traiter la requête des espaces. Diagnostic : ${diagnostic}.`;
+        const stage =
+          typeof payload.stage === 'string' ? payload.stage : null;
+        serverMessage = [
+          `Le Worker n’a pas pu traiter la requête des espaces. Diagnostic : ${diagnostic}.`,
+          stage ? `Étape : ${stage}.` : null,
+        ].filter(Boolean).join(' ');
       } else if (typeof payload?.error === 'string' && payload.error.trim()) {
         serverMessage = payload.error.trim();
       } else if (typeof payload?.message === 'string' && payload.message.trim()) {
