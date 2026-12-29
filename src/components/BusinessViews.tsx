@@ -271,11 +271,16 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
     [expenses, business, selectedActivityId]
   );
 
+  const workspaceExpenses = useMemo(
+    () => filterScopedExpenses(expenses, business?.id, 'ALL'),
+    [expenses, business]
+  );
+
   // Supplier cards are projections of the canonical supplier FK and its
   // expense/payment ledger, never a separately mutable payable balance.
   const scopedSuppliers = useMemo(() => {
     const grouped = new Map<string, SupplierProfile>();
-    for (const expense of scopedExpenses) {
+    for (const expense of workspaceExpenses) {
       if (expense.stage !== 'Dette fournisseur') continue;
       const identity = expense.supplierId || `legacy:${expense.businessSpaceId}:${expense.vendor.trim().toLowerCase()}`;
       const key = `${identity}:${expense.currency}`;
@@ -306,7 +311,7 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
     return [...grouped.values()].sort(
       (left, right) => (right.totalAmount - right.paidAmount) - (left.totalAmount - left.paidAmount)
     );
-  }, [scopedExpenses]);
+  }, [workspaceExpenses]);
 
   const scopedRecurring = useMemo(
     () => filterScopedRecurringExpenses(recurringExpenses, business?.id),
@@ -349,8 +354,8 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
   );
 
   const supplierDebtsXof = useMemo(
-    () => computeSupplierDebtsXof(scopedExpenses),
-    [scopedExpenses]
+    () => computeSupplierDebtsXof(workspaceExpenses),
+    [workspaceExpenses]
   );
 
   const pendingQuotesXof = useMemo(
