@@ -103,7 +103,6 @@ export const BusinessSpaceLayout: React.FC = () => {
     invoices,
     payments,
     expenses,
-    suppliers,
     recurringExpenses,
     projectBudgets,
     taxCalendar,
