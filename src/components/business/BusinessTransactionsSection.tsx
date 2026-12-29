@@ -8,7 +8,7 @@ import type {
 import {
   formatChannelLabel,
   formatMoney,
-  formatShortDate,
+  formatShortDateTime,
   maskAmount,
 } from '../../utils/format.ts';
 import type { ModalKind } from '../SpaceModals.tsx';
@@ -126,7 +126,7 @@ export const BusinessTransactionsSection: React.FC<BusinessTransactionsSectionPr
                         className="hover:bg-slate-50/70 dark:hover:bg-[#1C2B3D]/50 cursor-pointer"
                       >
                         <td className="py-3.5 px-5 text-xs text-[#667085] dark:text-[#AAB6C5] whitespace-nowrap tabular-nums">
-                          {formatShortDate(tx.occurredAt)}
+                          {formatShortDateTime(tx.occurredAt)}
                         </td>
                         <td className="py-3.5 px-4">
                           <p className="text-[13px] font-medium text-[#172A3A] dark:text-[#F8FAFC]">
