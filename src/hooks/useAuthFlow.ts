@@ -13,7 +13,7 @@ export function useAuthFlow() {
     requestPasswordReset: auth.requestPasswordReset,
     resendVerificationEmail: auth.resendVerificationEmail,
     updatePassword: auth.updatePassword,
-    supportsRememberMe: true,
+    supportsRememberMe: false,
   }), [auth.signInWithEmail, auth.signUpWithEmail, auth.requestPasswordReset, auth.resendVerificationEmail, auth.updatePassword]);
   const adapter = useMemo(() => createAuthFlowAdapter(externalMethods), [externalMethods]);
   const capabilities = useMemo(() => resolveAuthFlowCapabilities(externalMethods, true), [externalMethods]);
