@@ -11,7 +11,7 @@ insert into public.transaction_entries(transaction_id,financial_account_id,amoun
 select id,financial_account_id,100000,currency,'opening_balance' from public.transactions
 where transaction_type='opening_balance';
 
-do $$
+do $expense_test$
 declare created jsonb; expense_id uuid; result jsonb; available numeric;
 begin
  created:=public.create_business_expense(
@@ -102,6 +102,6 @@ begin
   where p.expense_id=expense_id and t.category='Services' and t.channel='CASH') then
   raise exception 'Immediate payment did not preserve the expense metadata in the ledger';
  end if;
-end $;
+end $expense_test$;
 
 select 'business expense lifecycle SQL integration tests passed' as result;
