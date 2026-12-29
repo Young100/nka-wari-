@@ -1,7 +1,8 @@
 -- Nka Wari — forward-only candidate migration.
--- This is intentionally NOT in supabase/migrations: the hosted project's 31
--- historical migration bodies have not yet been recovered. Review/restore the
--- exact live baseline before applying this file to any Supabase project.
+-- This is intentionally NOT in supabase/migrations: the hosted project's
+-- historical migration bodies have not yet been recovered. The candidate has
+-- been exercised against an isolated PostgreSQL fixture and checked against
+-- the live schema, but is not yet approved for production application.
 begin;
 
 create table if not exists public.business_expenses (
