@@ -58,7 +58,9 @@ export const PersonalSpaceLayout: React.FC = () => {
         evolutionData={personalEvolutionData}
         hideBalances={hideBalances}
         onToggleHideBalances={toggleHideBalances}
-        onCreatePersonalSpace={handleCreatePersonalSpace}
+        onCreatePersonalSpace={async () => {
+          await handleCreatePersonalSpace();
+        }}
         creatingPersonalSpace={creatingPersonalSpace}
         onOpenModal={setModal}
         onRequestCompensate={setPendingCompensationTx}
