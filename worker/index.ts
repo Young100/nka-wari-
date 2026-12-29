@@ -247,7 +247,11 @@ const worker = {
   async fetch(request: Request, env: Env): Promise<Response> {
     const { pathname } = new URL(request.url);
 
-    if (pathname === "/api/public-config" && request.method === "GET") {\n      return getPublicConfig(env);\n    }\n\n    if (pathname === "/api/spaces/overview" && request.method === "GET") {
+    if (pathname === "/api/public-config" && request.method === "GET") {
+      return getPublicConfig(env);
+    }
+
+    if (pathname === "/api/spaces/overview" && request.method === "GET") {
       return getSpacesOverview(request, env);
     }
 
