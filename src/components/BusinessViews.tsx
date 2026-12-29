@@ -542,6 +542,7 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
       {/* 8. PAIEMENTS, MOYENS & RELANCES (PDF Pages 31–33) */}
       {activeModule === 'payments' && (
         <BusinessPaymentsSection
+          business={business}
           scopedPayments={scopedPayments}
           overdueInvoices={overdueInvoices}
           reminderLogs={reminderLogs}
