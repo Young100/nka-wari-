@@ -30,6 +30,7 @@ begin
   end if;
 
   if p_workspace_id is null
+     or p_workspace_type is null
      or p_workspace_type not in ('personal', 'business')
      or (p_workspace_type = 'personal' and p_activity_id is not null)
      or (p_workspace_type = 'business' and p_activity_id is null) then
