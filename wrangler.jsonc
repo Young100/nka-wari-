@@ -9,6 +9,14 @@
     "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_jumKBh_DgZYyNIuHh66bgQ_wsfs0IgS",
     "SUPABASE_URL": "https://mpsbzyiewkfanjmisogt.supabase.co"
   },
+  "previews": {
+    "vars": {
+      "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_jumKBh_DgZYyNIuHh66bgQ_wsfs0IgS",
+      "SUPABASE_URL": "https://mpsbzyiewkfanjmisogt.supabase.co",
+      "VITE_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_jumKBh_DgZYyNIuHh66bgQ_wsfs0IgS",
+      "VITE_SUPABASE_URL": "https://mpsbzyiewkfanjmisogt.supabase.co"
+    }
+  },
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
