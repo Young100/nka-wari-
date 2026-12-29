@@ -1,0 +1,158 @@
+import type { ExpenseItem, TransactionChannel } from '../shared/types.ts';
+import type { ApiService } from '../services/api.service.ts';
+import type { DemoWorkspaceStore } from '../types/repositories.ts';
+import { AppError } from '../utils/errors.ts';
+import { createTechnicalId } from '../utils/ids.ts';
+
+export interface CreateBusinessExpenseInput {
+  workspaceId: string;
+  activityId: string;
+  label: string;
+  vendor: string;
+  category: string;
+  amount: number;
+  stage: 'Payée' | 'Dette fournisseur' | 'Engagée';
+  channel: TransactionChannel;
+  accountId?: string | null;
+  dueDate?: string | null;
+}
+
+export interface BusinessExpensesRepository {
+  loadBusinessExpenses(): Promise<ExpenseItem[]>;
+  addBusinessExpense(input: CreateBusinessExpenseInput): Promise<ExpenseItem>;
+}
+
+interface RawBusinessExpense {
+  id: string;
+  workspace_id: string;
+  activity_id: string;
+  label: string;
+  supplier_name: string;
+  category: string;
+  channel: TransactionChannel;
+  amount: string | number;
+  currency: ExpenseItem['currency'];
+  status: 'committed' | 'payable' | 'paid' | 'cancelled';
+  reservation_account_id: string | null;
+  due_date: string | null;
+  created_at: string;
+  payments?: Array<{ amount: string | number }>;
+}
+
+function mapExpense(row: RawBusinessExpense): ExpenseItem | null {
+  if (row.status === 'cancelled') return null;
+  const paidAmount = (row.payments ?? []).reduce((sum, payment) => {
+    const amount = Number(payment.amount);
+    return sum + (Number.isFinite(amount) && amount > 0 ? amount : 0);
+  }, 0);
+  const amount = Number(row.amount);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const stage =
+    row.status === 'paid' ? 'Payée'
+      : row.status === 'committed' ? 'Engagée'
+        : 'Dette fournisseur';
+  return {
+    id: row.id,
+    businessSpaceId: row.workspace_id,
+    activityId: row.activity_id,
+    label: row.label,
+    vendor: row.supplier_name,
+    category: row.category,
+    stage,
+    amount,
+    currency: row.currency,
+    channel: row.channel ?? 'MANUAL',
+    date: row.created_at.slice(0, 10),
+    status: row.status === 'paid' ? 'VALIDÉE' : 'EN_ATTENTE',
+    reservationAccountId: row.reservation_account_id,
+    dueDate: row.due_date,
+    paidAmount,
+    remainingAmount: Math.max(0, amount - paidAmount),
+  };
+}
+
+export class DemoBusinessExpensesRepository implements BusinessExpensesRepository {
+  constructor(private readonly store: DemoWorkspaceStore) {}
+
+  async loadBusinessExpenses(): Promise<ExpenseItem[]> {
+    return this.store.expenses.map((expense) => ({ ...expense }));
+  }
+
+  async addBusinessExpense(input: CreateBusinessExpenseInput): Promise<ExpenseItem> {
+    const created: ExpenseItem = {
+      id: createTechnicalId('exp'),
+      businessSpaceId: input.workspaceId,
+      activityId: input.activityId,
+      label: input.label.trim(),
+      vendor: input.vendor.trim() || 'Fournisseur divers',
+      category: input.category,
+      amount: input.amount,
+      currency: this.store.businessSpaces.find((space) => space.id === input.workspaceId)?.primaryCurrency ?? 'XOF',
+      stage: input.stage,
+      channel: input.channel,
+      date: new Date().toISOString().slice(0, 10),
+      status: input.stage === 'Payée' ? 'VALIDÉE' : 'EN_ATTENTE',
+      reservationAccountId: input.stage === 'Engagée' ? input.accountId ?? null : null,
+      dueDate: input.dueDate ?? null,
+      paidAmount: input.stage === 'Payée' ? input.amount : 0,
+      remainingAmount: input.stage === 'Payée' ? 0 : input.amount,
+    };
+    this.store.expenses = [created, ...this.store.expenses];
+    return created;
+  }
+}
+
+export class AuthenticatedBusinessExpensesRepository implements BusinessExpensesRepository {
+  constructor(private readonly api: ApiService) {}
+
+  async loadBusinessExpenses(): Promise<ExpenseItem[]> {
+    const rows = await this.api.get<RawBusinessExpense[]>(
+      '/api/business/expenses',
+      'Impossible de charger les dépenses professionnelles.'
+    );
+    return rows.map(mapExpense).filter((expense): expense is ExpenseItem => expense !== null);
+  }
+
+  async addBusinessExpense(input: CreateBusinessExpenseInput): Promise<ExpenseItem> {
+    if (input.stage === 'Engagée' && !input.accountId) {
+      throw new AppError('Sélectionnez le compte à réserver pour cette dépense engagée.', {
+        code: 'VALIDATION',
+        retryable: false,
+      });
+    }
+    if (input.stage === 'Payée' && !input.accountId) {
+      throw new AppError('Sélectionnez le compte ayant réglé cette dépense.', {
+        code: 'VALIDATION',
+        retryable: false,
+      });
+    }
+    const response = await this.api.post<{ expense_id: string }>(
+      '/api/business/expenses',
+      {
+        workspaceId: input.workspaceId,
+        activityId: input.activityId,
+        label: input.label,
+        supplierName: input.vendor || 'Fournisseur divers',
+        category: input.category,
+        amount: input.amount,
+        currency: 'XOF',
+        stage: input.stage,
+        channel: input.channel,
+        reservationAccountId: input.stage === 'Engagée' ? input.accountId : null,
+        paymentAccountId: input.stage === 'Payée' ? input.accountId : null,
+        dueDate: input.dueDate ?? null,
+        idempotencyKey: crypto.randomUUID(),
+      },
+      'Impossible d’enregistrer la dépense professionnelle.'
+    );
+    const refreshed = await this.loadBusinessExpenses();
+    const created = refreshed.find((expense) => expense.id === response.expense_id);
+    if (!created) {
+      throw new AppError('La dépense a été enregistrée, mais sa confirmation de lecture a échoué. Actualisez le module avant toute nouvelle saisie.', {
+        code: 'SERVER',
+        retryable: true,
+      });
+    }
+    return created;
+  }
+}
