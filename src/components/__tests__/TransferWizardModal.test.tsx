@@ -1012,7 +1012,7 @@ describe('Lot A1.1 — Tests d’intégration DOM React/JSDOM (TransferWizardMod
     assert.equal(sentPayloads.length, 1);
     assert.match(
       container.textContent ?? '',
-      /Conflit d’idempotence bloquant détecté/
+      /Conflit d’idempotence serveur/
     );
     assert.equal(findButtonByText(container, 'Confirmer le transfert').disabled, true);
 
@@ -1021,7 +1021,7 @@ describe('Lot A1.1 — Tests d’intégration DOM React/JSDOM (TransferWizardMod
     await rerender({ open: true });
     assert.match(
       container.textContent ?? '',
-      /Conflit d’idempotence bloquant détecté/
+      /Conflit d’idempotence serveur/
     );
     assert.ok((container.textContent ?? '').includes(sentPayloads[0].transferGroupId));
     assert.equal(findButtonByText(container, 'Confirmer le transfert').disabled, true);
