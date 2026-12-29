@@ -36,6 +36,7 @@ import {
 
 interface TransferWizardModalProps {
   open: boolean;
+  ownerUid?: string;
   onClose: () => void;
   accounts: FinancialAccount[];
   onCreateTransfer: (payload: CreateTransferDto) => Promise<TransferExecutionResult>;
@@ -89,6 +90,7 @@ function pickInitialAccountPair(accounts: FinancialAccount[]): {
 
 export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
   open,
+  ownerUid = 'anonymous',
   onClose,
   accounts,
   onCreateTransfer,
@@ -122,7 +124,7 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
     fallbackError: "L'opération n'a pas abouti. Vérifiez les informations et réessayez.",
   });
 
-  const [receiptData, setReceiptData] = useState<TransferReceiptUiData | null>(() => getTransferUiSnapshot().receipt);
+  const [receiptData, setReceiptData] = useState<TransferReceiptUiData | null>(() => getTransferUiSnapshot(ownerUid).receipt);
   const attemptRef = useRef<TransferAttemptContext | null>(null);
   const prevOpenRef = useRef(false);
   const activeAccountsRef = useRef(activeAccounts);
@@ -254,12 +256,12 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
   );
 
   useEffect(() => subscribeTransferUi(() => {
-    const savedReceipt = getTransferUiSnapshot().receipt;
+    const savedReceipt = getTransferUiSnapshot(ownerUid).receipt;
     if (savedReceipt) {
       setReceiptData(savedReceipt);
       setStep(4);
     }
-  }), []);
+  }), [ownerUid]);
 
   useEffect(() => {
     const wasOpen = prevOpenRef.current;
@@ -381,7 +383,7 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
 
   const handleSafeClose = () => {
     if (submitting) return;
-    clearTransferUi();
+    clearTransferUi(ownerUid);
     clearError();
     setFieldErrors({});
     onClose();
@@ -782,7 +784,7 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
         balancesSynced,
         label: transferPayload.label,
       };
-      saveTransferReceiptUi(confirmedReceipt);
+      saveTransferReceiptUi(confirmedReceipt, ownerUid);
       setReceiptData(confirmedReceipt);
       setStep(4);
     } else if (!isControlledPersistence) {
