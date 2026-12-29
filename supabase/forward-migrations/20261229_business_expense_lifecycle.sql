@@ -229,13 +229,16 @@ begin
   'expense:'||target_idempotency_key::text
  ) returning id into transaction_id;
 
- perform app_private.validate_transaction(transaction_id);
-
+ -- Register the payment inside this transaction before ledger validation.
+ -- The reservation guard then sees that this debit consumes this expense's own
+ -- reserved amount, while continuing to protect every other outstanding reserve.
  insert into public.business_expense_payments(
   expense_id,financial_account_id,transaction_id,amount,currency,idempotency_key,paid_by
  ) values (
   expense_row.id,account_row.id,transaction_id,payment_amount,expense_row.currency,target_idempotency_key,actor_id
  ) returning id into payment_id;
+
+ perform app_private.validate_transaction(transaction_id);
 
  select coalesce(sum(p.amount),0) into already_paid
  from public.business_expense_payments p where p.expense_id=expense_row.id;
