@@ -504,6 +504,7 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
       {/* 6. DEVIS 4 ÉTAPES (PDF Page 28) */}
       {activeModule === 'quotes' && (
         <BusinessQuotesSection
+          business={business}
           scopedQuotes={scopedQuotes}
           pendingQuotesXof={pendingQuotesXof}
           hideBalances={hideBalances}
@@ -541,6 +542,7 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
       {/* 8. PAIEMENTS, MOYENS & RELANCES (PDF Pages 31–33) */}
       {activeModule === 'payments' && (
         <BusinessPaymentsSection
+          business={business}
           scopedPayments={scopedPayments}
           overdueInvoices={overdueInvoices}
           reminderLogs={reminderLogs}
@@ -682,6 +684,7 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
 
       <InvoiceDetailDrawer
         invoice={liveSelectedInvoice}
+        business={business}
         payments={scopedPayments}
         hideBalances={hideBalances}
         onClose={() => setSelectedInvoice(null)}

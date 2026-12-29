@@ -428,13 +428,12 @@ describe('Lot A1.1 — Tests d’intégration DOM React/JSDOM (TransferWizardMod
       dom.window.HTMLAnchorElement.prototype.click = origClick;
     }
 
-    assert.equal(capturedDownloadName, `recu-${realUuid}.txt`);
+    assert.equal(capturedDownloadName, `recu-transfert-${realUuid}.pdf`);
     assert.ok(capturedBlob);
-    const downloadedText = await (capturedBlob as Blob).text();
-    assert.ok(downloadedText.includes(`Référence : ${realUuid}`));
-    assert.doesNotMatch(downloadedText, /NW-TR-/);
-    assert.match(downloadedText, /95[\s\u00a0\u202f]?000/);
-    assert.match(downloadedText, /60[\s\u00a0\u202f]?000/);
+    assert.equal((capturedBlob as Blob).type, 'application/pdf');
+    const downloadedPdf = Buffer.from(await (capturedBlob as Blob).arrayBuffer()).toString('latin1');
+    assert.ok(downloadedPdf.startsWith('%PDF-1.4'));
+    assert.ok(downloadedPdf.includes(Buffer.from(realUuid).toString('hex').toUpperCase()));
   });
 
   it('T1b: affiche un état explicite "En cours de synchronisation (non disponible)" sans estimation locale si post-sync échoue', async () => {
