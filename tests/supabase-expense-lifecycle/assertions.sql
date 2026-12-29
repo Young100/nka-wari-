@@ -148,11 +148,16 @@ begin
   or has_table_privilege('authenticated','public.business_expenses','DELETE') then
   raise exception 'Authenticated users must not write directly to expense tables';
  end if;
- if has_table_privilege('authenticated','public.business_suppliers','SELECT')
+ if has_table_privilege('public','public.business_suppliers','SELECT')
+  or has_table_privilege('public','public.business_suppliers','INSERT')
+  or has_table_privilege('public','public.business_suppliers','UPDATE')
+  or has_table_privilege('public','public.business_suppliers','DELETE')
+  or has_table_privilege('anon','public.business_suppliers','SELECT')
+  or has_table_privilege('authenticated','public.business_suppliers','SELECT')
   or has_table_privilege('authenticated','public.business_suppliers','INSERT')
   or has_table_privilege('authenticated','public.business_suppliers','UPDATE')
   or has_table_privilege('authenticated','public.business_suppliers','DELETE') then
-  raise exception 'Supplier records must be accessed only through authorized expense workflows';
+  raise exception 'Supplier records must be inaccessible to public API roles';
  end if;
  if has_function_privilege('anon',
   'public.create_business_expense(uuid,uuid,text,text,text,text,numeric,text,text,uuid,date,uuid,uuid)','EXECUTE')
