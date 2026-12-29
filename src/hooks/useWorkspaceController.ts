@@ -1662,6 +1662,7 @@ export function useWorkspaceController(
       channel: TransactionChannel;
       occurredAt?: string;
       attachmentName?: string;
+      idempotencyKey?: string;
     }) => {
       const validation = validateWithZod(createTransactionSchema, payload);
       if (!validation.ok) {

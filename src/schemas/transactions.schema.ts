@@ -61,7 +61,8 @@ export const createTransactionSchema = z.object({
     if (!val) return undefined;
     return val.includes('T') ? val : `${val}T12:00:00Z`;
   }),
-  attachmentName: optionalTrimmedString(160),
+  attachmentName: optionalTrimmedString(255),
+  idempotencyKey: z.string().trim().min(8).max(200).optional(),
 });
 
 export const createTransactionFormSchema = createTransactionSchema.extend({
