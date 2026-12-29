@@ -349,8 +349,13 @@ describe('Lot A1.2 — Cycle de vie des modales et drawers (Tests d’intégrati
       await Promise.resolve();
     });
 
-    // Simule l'effet AppShell qui remet modal à null après un changement de pathname.
-    await rerender(React.createElement(SpaceModals, makeProps(null)));
+    // Simule un véritable démontage/remontage de SpaceModals pendant la requête.
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+    container.remove();
+    await mountElement(React.createElement(SpaceModals, makeProps(null)));
     assert.match(container.textContent ?? '', /Étape 3\/4/);
     assert.ok(container.querySelector('[role="dialog"]'));
 
@@ -368,6 +373,19 @@ describe('Lot A1.2 — Cycle de vie des modales et drawers (Tests d’intégrati
     assert.match(container.textContent ?? '', /Étape 4\/4/);
     assert.match(container.textContent ?? '', /Transfert enregistré/);
     assert.ok(container.textContent?.includes('11223344-5566-4778-99aa-bbccddeeff00'));
+
+    // Un second remount après confirmation doit encore restituer le reçu validé.
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+    container.remove();
+    await mountElement(React.createElement(SpaceModals, makeProps(null)));
+    assert.match(container.textContent ?? '', /Étape 4\/4/);
+    assert.ok(container.textContent?.includes('11223344-5566-4778-99aa-bbccddeeff00'));
+    await act(async () => {
+      findButtonByText(container, 'Terminer').click();
+    });
   });
 
   it('T1a (SpaceModals): préserve les saisies lors de nouvelles références de accounts et activities', async () => {
