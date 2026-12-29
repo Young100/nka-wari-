@@ -12,6 +12,8 @@ on:
     paths:
       - "worker/**"
       - "src/**"
+      - "supabase/forward-migrations/**"
+      - "tests/supabase-expense-lifecycle/**"
       - ".env.example"
       - "wrangler.jsonc"
       - "package.json"
@@ -25,6 +27,19 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -42,8 +57,18 @@ jobs:
       - name: Type-check application
         run: npm run lint
 
-      - name: Test business expense lifecycle
+      - name: Test business expense lifecycle repository
         run: npm run test:expenses
+
+      - name: Test business expense SQL migration on isolated PostgreSQL
+        env:
+          PGPASSWORD: postgres
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/supabase-expense-lifecycle/bootstrap.sql
+          psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -f supabase/forward-migrations/20261229_business_expense_lifecycle.sql
+          psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/supabase-expense-lifecycle/assertions.sql
 
       - name: Build frontend
         env:
