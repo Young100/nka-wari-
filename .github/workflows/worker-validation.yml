@@ -1,0 +1,43 @@
+name: Worker validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - release/mvp-preview
+    paths:
+      - "worker/**"
+      - "wrangler.jsonc"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/worker-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: release/mvp-preview
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+
+      - name: Type-check application
+        run: npm run lint
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Validate Cloudflare Worker bundle (dry run)
+        run: npx --yes wrangler@4.177.0 deploy --dry-run
