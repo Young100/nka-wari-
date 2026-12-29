@@ -181,7 +181,6 @@ export function buildA5Pdf(document: A5PdfDocument): Uint8Array {
     ensure(25);
     stream += text(MARGIN, y, 'DÉTAILS', 8, true, MUTED);
     y -= 15;
-    const labelWidth = 150;
     for (const row of rows) {
       const labelLines = wrap(row.label, 28);
       const valueLines = wrap(row.value, 27);
