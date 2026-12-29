@@ -274,6 +274,163 @@ async function getSpacesOverview(request: Request, env: Env): Promise<Response> 
   }
 }
 
+
+async function getLedgerTransactions(request: Request, env: Env): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = request.headers.get("Authorization") ?? "";
+  const match = /^Bearer\s+(\S+)$/i.exec(auth);
+  if (!match || match[1].length > 16_384) {
+    return json({ error: "UNAUTHORIZED", message: "Authentification requise." }, 401);
+  }
+
+  let stage = "supabase_auth_request";
+  try {
+    const identityResponse = await fetch(config.url + "/auth/v1/user", {
+      method: "GET", cache: "no-store", redirect: "manual",
+      signal: AbortSignal.timeout(8_000),
+      headers: { apikey: config.key, Authorization: "Bearer " + match[1], Accept: "application/json" },
+    });
+    if (identityResponse.status === 401 || identityResponse.status === 403) {
+      return json({ error: "UNAUTHORIZED", message: "Session invalide ou expirée." }, 401);
+    }
+    if (!identityResponse.ok) return json({ error: "AUTH_UNAVAILABLE" }, 503);
+    const identity: unknown = await identityResponse.json();
+    if (!isRecord(identity) || typeof identity.id !== "string" || !UUID_PATTERN.test(identity.id)) {
+      return json({ error: "UNAUTHORIZED" }, 401);
+    }
+
+    stage = "workspace_members";
+    const memberships = await supabaseRequest<JsonRecord[]>(config, match[1], "workspace_members", {
+      select: "workspace_id", user_id: "eq." + identity.id, status: "eq.active",
+    });
+    const workspaceIds = [...new Set(memberships
+      .map((row) => row.workspace_id)
+      .filter((id): id is string => typeof id === "string" && UUID_PATTERN.test(id)))];
+    if (workspaceIds.length === 0) return json([]);
+
+    stage = "transactions";
+    const transactions = await supabaseRequest<JsonRecord[]>(config, match[1], "transactions", {
+      select: "id,workspace_id,workspace_type,activity_id,transaction_type,status,amount,currency,financial_account_id,description,reference,transaction_date,adjustment_direction,related_transaction_id,reversal_of_transaction_id,interspace_transfer_id,created_at",
+      workspace_id: "in.(" + workspaceIds.join(",") + ")",
+      status: "neq.cancelled",
+      order: "transaction_date.desc,created_at.desc",
+      limit: "500",
+    });
+    if (transactions.length === 0) return json([]);
+
+    const transactionIds = transactions
+      .map((row) => row.id)
+      .filter((id): id is string => typeof id === "string" && UUID_PATTERN.test(id));
+    const idsFilter = "in.(" + transactionIds.join(",") + ")";
+
+    stage = "transaction_entries";
+    const entries = await supabaseRequest<JsonRecord[]>(config, match[1], "transaction_entries", {
+      select: "id,transaction_id,financial_account_id,amount,currency,entry_role,reversal_of_entry_id,created_at",
+      transaction_id: idsFilter,
+      order: "created_at.asc",
+    });
+
+    const accountIds = [...new Set([
+      ...entries.map((row) => row.financial_account_id),
+      ...transactions.map((row) => row.financial_account_id),
+    ].filter((id): id is string => typeof id === "string" && UUID_PATTERN.test(id)))];
+    let accounts: JsonRecord[] = [];
+    if (accountIds.length > 0) {
+      stage = "financial_accounts";
+      accounts = await supabaseRequest<JsonRecord[]>(config, match[1], "financial_accounts", {
+        select: "id,workspace_id,workspace_type,activity_id,name,currency,status",
+        id: "in.(" + accountIds.join(",") + ")",
+      });
+    }
+
+    const accountById = new Map(accounts
+      .filter((row) => typeof row.id === "string")
+      .map((row) => [row.id as string, row]));
+    const entriesByTransaction = new Map<string, JsonRecord[]>();
+    for (const entry of entries) {
+      if (typeof entry.transaction_id !== "string") continue;
+      const group = entriesByTransaction.get(entry.transaction_id) ?? [];
+      group.push(entry);
+      entriesByTransaction.set(entry.transaction_id, group);
+    }
+
+    const mapped: JsonRecord[] = [];
+    for (const tx of transactions) {
+      if (typeof tx.id !== "string") continue;
+      const txType = String(tx.transaction_type ?? "").toLowerCase();
+      const entryKindByType: Record<string, string> = {
+        income: "INCOME", revenue: "INCOME", expense: "EXPENSE", transfer: "TRANSFER",
+        opening_balance: "OPENING_BALANCE", adjustment: "ADJUSTMENT", compensation: "COMPENSATION",
+      };
+      const entryKind = entryKindByType[txType] ?? "ADJUSTMENT";
+      const txEntries = entriesByTransaction.get(tx.id) ?? [];
+      const rows = txEntries.length > 0 ? txEntries : [{
+        financial_account_id: tx.financial_account_id,
+        amount: tx.amount,
+        currency: tx.currency,
+        entry_role: txType,
+        reversal_of_entry_id: null,
+      }];
+
+      for (const entry of rows) {
+        if (typeof entry.financial_account_id !== "string") continue;
+        const account = accountById.get(entry.financial_account_id);
+        if (!account) continue;
+        const signedAmount = Number(entry.amount ?? 0);
+        if (!Number.isFinite(signedAmount)) continue;
+        const role = String(entry.entry_role ?? "").toLowerCase();
+        const direction = signedAmount < 0 || role.includes("out") || role.includes("debit")
+          ? "DEBIT" : "CREDIT";
+        const amount = Math.abs(signedAmount);
+        if (amount <= 0) continue;
+        mapped.push({
+          id: typeof entry.id === "string" ? entry.id : tx.id,
+          referenceCode: typeof tx.reference === "string" ? tx.reference : null,
+          accountId: entry.financial_account_id,
+          accountName: typeof account.name === "string" ? account.name : "Compte",
+          spaceType: account.workspace_type === "business" ? "BUSINESS" : "PERSONAL",
+          businessSpaceId: account.workspace_type === "business" ? account.workspace_id ?? null : null,
+          activityId: account.activity_id ?? tx.activity_id ?? null,
+          direction,
+          entryKind,
+          amount,
+          currency: entry.currency ?? account.currency ?? tx.currency ?? "XOF",
+          category: entryKind,
+          label: typeof tx.description === "string" && tx.description.trim()
+            ? tx.description : "Opération",
+          channel: "MANUAL",
+          status: tx.status === "draft" ? "DRAFT" : "VALIDATED",
+          origin: typeof entry.entry_role === "string" ? entry.entry_role : txType,
+          reconciled: tx.status === "validated",
+          transferGroupId: entryKind === "TRANSFER"
+            ? (typeof tx.interspace_transfer_id === "string" ? tx.interspace_transfer_id : tx.id)
+            : null,
+          reversalOfId: typeof tx.reversal_of_transaction_id === "string"
+            ? tx.reversal_of_transaction_id : null,
+          occurredAt: typeof tx.transaction_date === "string" ? tx.transaction_date : null,
+        });
+      }
+    }
+    return json(mapped);
+  } catch (error) {
+    if (error instanceof Error && error.message === "SUPABASE_ACCESS_DENIED") {
+      return json({ error: "FORBIDDEN", message: "Accès aux écritures refusé par les règles Supabase." }, 403);
+    }
+    if (error instanceof SupabaseQueryError) {
+      return json({
+        error: "LEDGER_TRANSACTIONS_QUERY_FAILED", resource: error.resource,
+        upstreamStatus: error.status, upstreamCode: error.code, stage,
+        message: "La lecture du journal a échoué sur une ressource Supabase.",
+      }, 503);
+    }
+    return json({
+      error: "LEDGER_TRANSACTIONS_UNAVAILABLE", stage,
+      diagnostic: error instanceof Error ? error.name : "UNKNOWN_ERROR",
+    }, 503);
+  }
+}
+
 async function createPersonalSpace(request: Request, env: Env): Promise<Response> {
   const config = readConfig(env);
   if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED", message: "Configuration Supabase absente côté Worker." }, 503);
@@ -383,6 +540,10 @@ const worker = {
 
     if (pathname === "/api/spaces/overview" && request.method === "GET") {
       return getSpacesOverview(request, env);
+    }
+
+    if (pathname === "/api/ledger/transactions" && request.method === "GET") {
+      return getLedgerTransactions(request, env);
     }
 
     if (pathname === "/api/spaces/personal" && request.method === "POST") {
