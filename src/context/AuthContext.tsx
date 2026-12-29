@@ -275,10 +275,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const config = await getSupabaseConfig();
       if (!config) throw new Error('Configuration Supabase manquante.');
       const redirectTo = new URL('/verify-email', window.location.origin).toString();
+      const { verifier, challenge } = await createPkcePair();
+      window.localStorage.setItem(VERIFIER_KEY, verifier);
       const response = await fetch(`${config.url}/auth/v1/signup?redirect_to=${encodeURIComponent(redirectTo)}`, {
         method: 'POST',
         headers: { apikey: config.key, 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ email: input.email.trim(), password: input.password, data: { full_name: input.fullName.trim(), name: input.fullName.trim() } }),
+        body: JSON.stringify({ email: input.email.trim(), password: input.password, data: { full_name: input.fullName.trim(), name: input.fullName.trim() }, code_challenge: challenge, code_challenge_method: 's256' }),
         cache: 'no-store',
       });
       const payload = await response.json().catch(() => ({})) as SupabaseTokenResponse & { msg?: string; message?: string; error_description?: string };
@@ -303,9 +305,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const config = await getSupabaseConfig();
       if (!config) throw new Error('Configuration Supabase manquante.');
       const redirectTo = new URL('/reset-password', window.location.origin).toString();
+      const { verifier, challenge } = await createPkcePair();
+      window.localStorage.setItem(VERIFIER_KEY, verifier);
       const response = await fetch(`${config.url}/auth/v1/recover?redirect_to=${encodeURIComponent(redirectTo)}`, {
         method: 'POST', headers: { apikey: config.key, 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ email: input.email.trim() }), cache: 'no-store',
+        body: JSON.stringify({ email: input.email.trim(), code_challenge: challenge, code_challenge_method: 's256' }), cache: 'no-store',
       });
       const payload = await response.json().catch(() => ({})) as { msg?: string; message?: string; error_description?: string };
       if (!response.ok) throw new Error(payload.msg || payload.message || payload.error_description || 'Envoi du lien impossible.');
@@ -330,24 +334,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { status: 'error', message: error instanceof Error ? error.message : 'Renvoi de l’e-mail impossible.' };
     }
   }, []);
-
-  const updatePassword = useCallback(async (input: ResetPasswordInput): Promise<AuthActionResult> => {
-    try {
-      const token = await getIdToken();
-      if (!token) throw new Error('Le lien de récupération est invalide ou expiré. Demandez un nouveau lien.');
-      const config = await getSupabaseConfig();
-      if (!config) throw new Error('Configuration Supabase manquante.');
-      const response = await fetch(`${config.url}/auth/v1/user`, {
-        method: 'PUT', headers: { apikey: config.key, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ password: input.newPassword }), cache: 'no-store',
-      });
-      const payload = await response.json().catch(() => ({})) as { msg?: string; message?: string; error_description?: string };
-      if (!response.ok) throw new Error(payload.msg || payload.message || payload.error_description || 'Mise à jour du mot de passe impossible.');
-      return { status: 'success', message: 'Votre mot de passe a été mis à jour. Vous pouvez maintenant vous connecter.' };
-    } catch (error) {
-      return { status: 'error', message: error instanceof Error ? error.message : 'Mise à jour du mot de passe impossible.' };
-    }
-  }, [getIdToken]);
 
   const logout = useCallback(async () => {
     const current = session;
@@ -376,6 +362,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return null;
     }
   }, [session, refreshSession, applySession]);
+
+  const updatePassword = useCallback(async (input: ResetPasswordInput): Promise<AuthActionResult> => {
+    try {
+      const token = await getIdToken();
+      if (!token) throw new Error('Le lien de récupération est invalide ou expiré. Demandez un nouveau lien.');
+      const config = await getSupabaseConfig();
+      if (!config) throw new Error('Configuration Supabase manquante.');
+      const response = await fetch(`${config.url}/auth/v1/user`, {
+        method: 'PUT', headers: { apikey: config.key, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ password: input.newPassword }), cache: 'no-store',
+      });
+      const payload = await response.json().catch(() => ({})) as { msg?: string; message?: string; error_description?: string };
+      if (!response.ok) throw new Error(payload.msg || payload.message || payload.error_description || 'Mise à jour du mot de passe impossible.');
+      return { status: 'success', message: 'Votre mot de passe a été mis à jour. Vous pouvez maintenant vous connecter.' };
+    } catch (error) {
+      return { status: 'error', message: error instanceof Error ? error.message : 'Mise à jour du mot de passe impossible.' };
+    }
+  }, [getIdToken]);
 
   return (
     <AuthContext.Provider value={{
