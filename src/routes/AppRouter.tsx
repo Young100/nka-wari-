@@ -236,7 +236,7 @@ export const AppRouter: React.FC = () => {
       <Route element={<AppShellLayout />}>
         <Route
           path={ROUTES.ROOT}
-          element={<Navigate to={ROUTES.PERSONAL.OVERVIEW} replace />}
+          element={<Navigate to={hasCompletedIntro() ? ROUTES.PERSONAL.OVERVIEW : ROUTES.AUTH.INTRO} replace />}
         />
 
         {/* Espace Personnel */}
