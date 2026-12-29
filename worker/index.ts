@@ -1,29 +1,248 @@
 interface Env {
-  ASSETS: {
-    fetch(request: Request): Promise<Response>;
+  ASSETS: { fetch(request: Request): Promise<Response> };
+  SUPABASE_URL?: string;
+  SUPABASE_PUBLISHABLE_KEY?: string;
+  SUPABASE_ANON_KEY?: string;
+}
+
+type JsonRecord = Record<string, unknown>;
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function json(data: unknown, status = 200): Response {
+  return Response.json(data, {
+    status,
+    headers: { "Cache-Control": "no-store" },
+  });
+}
+
+function isRecord(value: unknown): value is JsonRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readConfig(env: Env): { url: string; key: string } | null {
+  const rawUrl = env.SUPABASE_URL?.trim();
+  const key = env.SUPABASE_PUBLISHABLE_KEY?.trim() || env.SUPABASE_ANON_KEY?.trim();
+  if (!rawUrl || !key) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return null;
+    return { url: parsed.toString().replace(/\/$/, ""), key };
+  } catch {
+    return null;
+  }
+}
+
+async function supabaseRequest<T>(
+  config: { url: string; key: string },
+  token: string,
+  resource: string,
+  query: Record<string, string>
+): Promise<T> {
+  const url = new URL(`/rest/v1/${resource}`, config.url);
+  for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
+  const response = await fetch(url, {
+    method: "GET",
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(8_000),
+    headers: {
+      apikey: config.key,
+      Authorization: `Bearer ${token}`,
+      Accept: "application/json",
+    },
+  });
+  if (response.status === 401 || response.status === 403) {
+    throw new Error("SUPABASE_ACCESS_DENIED");
+  }
+  if (!response.ok) throw new Error("SUPABASE_DATA_UNAVAILABLE");
+  return (await response.json()) as T;
+}
+
+function accountKind(accountType: unknown, providerCode: unknown): string {
+  const value = String(providerCode ?? accountType ?? "").trim().toUpperCase();
+  const known: Record<string, string> = {
+    CASH: "CASH",
+    BANK: "BANK",
+    ORANGE_MONEY: "ORANGE_MONEY",
+    ORANGE: "ORANGE_MONEY",
+    OM: "ORANGE_MONEY",
+    MOOV_MONEY: "MOOV_MONEY",
+    MOOV: "MOOV_MONEY",
+    TELECEL_MONEY: "TELECEL_MONEY",
+    TELECEL: "TELECEL_MONEY",
+    WAVE: "WAVE",
+    SAVINGS: "SAVINGS",
+    MOBILE_MONEY_MANUAL: "MOBILE_MONEY_MANUAL",
   };
+  return known[value] ?? "CASH";
+}
+
+async function getSpacesOverview(request: Request, env: Env): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) {
+    return json({ error: "SUPABASE_NOT_CONFIGURED", message: "Configuration Supabase absente côté Worker." }, 503);
+  }
+
+  const auth = request.headers.get("Authorization") ?? "";
+  const match = /^Bearer\s+(\S+)$/i.exec(auth);
+  if (!match || match[1].length > 16_384) {
+    return json({ error: "UNAUTHORIZED", message: "Authentification requise." }, 401);
+  }
+  const token = match[1];
+
+  try {
+    const identityResponse = await fetch(`${config.url}/auth/v1/user`, {
+      method: "GET",
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(8_000),
+      headers: { apikey: config.key, Authorization: `Bearer ${token}`, Accept: "application/json" },
+    });
+    if (identityResponse.status === 401 || identityResponse.status === 403) {
+      return json({ error: "UNAUTHORIZED", message: "Session invalide ou expirée." }, 401);
+    }
+    if (!identityResponse.ok) {
+      return json({ error: "AUTH_UNAVAILABLE", message: "Vérification Supabase temporairement indisponible." }, 503);
+    }
+    const identity: unknown = await identityResponse.json();
+    if (!isRecord(identity) || typeof identity.id !== "string" || !UUID_PATTERN.test(identity.id)) {
+      return json({ error: "UNAUTHORIZED", message: "Identité Supabase invalide." }, 401);
+    }
+    const userId = identity.id;
+
+    // Every Data API request carries the verified end-user JWT: PostgreSQL RLS
+    // remains the authorization boundary; no service-role key is used.
+    const memberships = await supabaseRequest<JsonRecord[]>(config, token, "workspace_members", {
+      select: "workspace_id,user_id,role,status",
+      user_id: `eq.${userId}`,
+      status: "eq.active",
+    });
+    const workspaceIds = [...new Set(memberships
+      .map((row) => row.workspace_id)
+      .filter((id): id is string => typeof id === "string" && UUID_PATTERN.test(id)))];
+
+    if (workspaceIds.length === 0) {
+      const profiles = await supabaseRequest<JsonRecord[]>(config, token, "user_profiles", {
+        select: "id,display_name",
+        id: `eq.${userId}`,
+        limit: "1",
+      });
+      return json({
+        user: { id: userId, email: typeof identity.email === "string" ? identity.email : null,
+          fullName: typeof profiles[0]?.display_name === "string" ? profiles[0].display_name : null,
+          defaultCurrency: "XOF" },
+        personalSpace: null, businessSpaces: [], accounts: [],
+      });
+    }
+
+    const ids = `in.(${workspaceIds.join(",")})`;
+    const [workspaces, activities, accounts, balances, profiles] = await Promise.all([
+      supabaseRequest<JsonRecord[]>(config, token, "workspaces", {
+        select: "id,type,owner_user_id,name,status,created_at,updated_at",
+        id: ids, status: "eq.active", order: "created_at.asc",
+      }),
+      supabaseRequest<JsonRecord[]>(config, token, "business_activities", {
+        select: "id,workspace_id,workspace_type,name,description,status,created_at",
+        workspace_id: ids, workspace_type: "eq.business", status: "eq.active",
+        order: "created_at.asc",
+      }),
+      supabaseRequest<JsonRecord[]>(config, token, "financial_accounts", {
+        select: "id,workspace_id,workspace_type,activity_id,name,account_type,provider_code,currency,status",
+        workspace_id: ids, order: "created_at.asc",
+      }),
+      supabaseRequest<JsonRecord[]>(config, token, "account_balances", {
+        select: "financial_account_id,balance,currency",
+        workspace_id: ids,
+      }),
+      supabaseRequest<JsonRecord[]>(config, token, "user_profiles", {
+        select: "id,display_name",
+        id: `eq.${userId}`, limit: "1",
+      }),
+    ]);
+
+    const balanceByAccount = new Map<string, number>();
+    for (const row of balances) {
+      if (typeof row.financial_account_id !== "string") continue;
+      const amount = Number(row.balance ?? 0);
+      balanceByAccount.set(row.financial_account_id, Number.isFinite(amount) ? amount : 0);
+    }
+
+    const personal = workspaces.find((space) => space.type === "personal");
+    const businessSpaces = workspaces
+      .filter((space) => space.type === "business")
+      .map((space) => ({
+        id: space.id,
+        name: space.name,
+        // These legal identifiers are not part of the current hosted schema.
+        legalForm: null,
+        ifuNumber: null,
+        rccmNumber: null,
+        primaryCurrency: "XOF",
+        countryCode: "BF",
+        activities: activities
+          .filter((activity) => activity.workspace_id === space.id)
+          .map((activity) => ({
+            id: activity.id,
+            businessSpaceId: activity.workspace_id,
+            code: null,
+            name: activity.name,
+            sector: activity.description,
+            isActive: activity.status === "active",
+          })),
+      }));
+
+    const mappedAccounts = accounts.map((account) => ({
+      id: account.id,
+      spaceType: account.workspace_type === "business" ? "BUSINESS" : "PERSONAL",
+      businessSpaceId: account.workspace_type === "business" ? account.workspace_id : null,
+      activityId: account.activity_id ?? null,
+      name: account.name,
+      accountKind: accountKind(account.account_type, account.provider_code),
+      providerName: account.provider_code ?? null,
+      currency: account.currency ?? "XOF",
+      computedBalance: typeof account.id === "string" ? balanceByAccount.get(account.id) ?? 0 : 0,
+      status: account.status === "closed" ? "ARCHIVÉ" : "ACTIF",
+    }));
+
+    return json({
+      user: {
+        id: userId,
+        email: typeof identity.email === "string" ? identity.email : null,
+        fullName: typeof profiles[0]?.display_name === "string" ? profiles[0].display_name : null,
+        defaultCurrency: "XOF",
+      },
+      personalSpace: personal ? {
+        id: personal.id, label: personal.name, primaryCurrency: "XOF",
+      } : null,
+      businessSpaces,
+      accounts: mappedAccounts,
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === "SUPABASE_ACCESS_DENIED") {
+      return json({ error: "FORBIDDEN", message: "Accès aux données refusé par les règles Supabase." }, 403);
+    }
+    return json({
+      error: "WORKSPACE_OVERVIEW_UNAVAILABLE",
+      message: "Impossible de charger les espaces et comptes depuis Supabase.",
+    }, 503);
+  }
 }
 
 const worker = {
   async fetch(request: Request, env: Env): Promise<Response> {
     const { pathname } = new URL(request.url);
 
-    // Do not return the SPA HTML for API requests while the API runtime
-    // is not yet configured for Cloudflare Workers.
+    if (pathname === "/api/spaces/overview" && request.method === "GET") {
+      return getSpacesOverview(request, env);
+    }
+
     if (pathname === "/api" || pathname.startsWith("/api/")) {
-      return Response.json(
-        {
-          error: "API_NOT_CONFIGURED",
-          message:
-            "Le frontend Nka Wari est déployé, mais le backend API n'est pas encore configuré sur Cloudflare Workers.",
-        },
-        {
-          status: 503,
-          headers: {
-            "Cache-Control": "no-store",
-          },
-        }
-      );
+      return json({
+        error: "API_ENDPOINT_NOT_IMPLEMENTED",
+        message: "Cette opération n’est pas encore disponible dans le backend de production.",
+      }, 501);
     }
 
     return env.ASSETS.fetch(request);
