@@ -988,50 +988,57 @@ describe('Lot A1.1 — Tests d’intégration DOM React/JSDOM (TransferWizardMod
     assert.equal(calls, 0);
   });
 
-  it('T11-fix02 (C.1-FIX-02): bloque CONFLICT (409), EXPIRED (>7j) et CORRUPTED en UI sans régénérer de clé et permet la réconciliation manuelle explicite', async () => {
+  it('T11-fix02 (C.1-FIX-02): reprend un CONFLICT avec la même clé et bloque les états EXPIRED / CORRUPTED', async () => {
     const { TRANSFER_INTENT_TTL_MS, buildTransferIntentStorageKey } = await import(
       '../../utils/transfer-intent-storage.ts'
     );
     const { AppError } = await import('../../utils/errors.ts');
 
-    // 1. Conflit 409 lors de la soumission -> bloque l'UI et conserve la clé en CONFLICT même après réouverture
+    // 1. Un conflit 409 conserve la même intention et autorise uniquement son rejeu idempotent exact.
     const sentPayloads: CreateTransferDto[] = [];
+    let calls = 0;
     const rerender = await mountWizard({
       open: true,
       accounts: makeAccounts(120000, 35000),
       onCreateTransfer: async (payload) => {
         sentPayloads.push(payload);
-        throw new AppError('Conflit d’idempotence serveur.', {
-          code: 'CONFLICT',
-          status: 409,
-        });
+        calls += 1;
+        if (calls === 1) {
+          throw new AppError('Conflit d’idempotence serveur.', {
+            code: 'CONFLICT',
+            status: 409,
+          });
+        }
+        return {
+          transferGroupId: payload.transferGroupId,
+          entriesCount: 2,
+          balancesSynced: true,
+          sourceBalanceAfter: 95000,
+          targetBalanceAfter: 60000,
+        };
       },
     });
 
     await advanceToStep3AndConfirm('25000', 'Conflit 409');
     assert.equal(sentPayloads.length, 1);
-    assert.match(
-      container.textContent ?? '',
-      /Conflit d’idempotence bloquant détecté/
-    );
-    assert.equal(findButtonByText(container, 'Confirmer le transfert').disabled, true);
+    assert.match(container.textContent ?? '', /Conflit d’idempotence serveur/);
 
-    // Fermeture puis réouverture -> toujours bloqué en CONFLICT avec la même clé (pas de nouvelle clé générée)
     await rerender({ open: false });
     await rerender({ open: true });
-    assert.match(
-      container.textContent ?? '',
-      /Conflit d’idempotence bloquant détecté/
-    );
-    assert.ok((container.textContent ?? '').includes(sentPayloads[0].transferGroupId));
-    assert.equal(findButtonByText(container, 'Confirmer le transfert').disabled, true);
+    assert.match(container.textContent ?? '', /Étape 3\/4/);
+    assert.equal(findButtonByText(container, 'Confirmer le transfert').disabled, false);
 
-    // Réconciliation manuelle explicite -> débloque et revient à l'étape 1
     await act(async () => {
-      findButtonByText(container, 'réinitialiser la reprise').click();
+      findButtonByText(container, 'Confirmer le transfert').click();
     });
-    assert.match(container.textContent ?? '', /Étape 1\/4/);
-    assert.equal(findButtonByText(container, 'Continuer').disabled, false);
+    assert.equal(sentPayloads.length, 2);
+    assert.equal(
+      sentPayloads[1].transferGroupId,
+      sentPayloads[0].transferGroupId,
+      'Le rejeu doit réutiliser strictement la clé d’idempotence initiale'
+    );
+    assert.equal(sentPayloads[1].occurredAt, sentPayloads[0].occurredAt);
+    assert.match(container.textContent ?? '', /Étape 4\/4/);
 
     // 2. Données corrompues dans sessionStorage -> bloque sans reconstruire ni régénérer de clé
     await rerender({ open: false });

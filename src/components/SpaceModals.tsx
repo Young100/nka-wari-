@@ -127,6 +127,24 @@ export const SpaceModals: React.FC<SpaceModalsProps> = ({
 
   const [fieldErrors, setFieldErrors] = useState<ValidationFieldErrors>({});
 
+  // Keep the transfer wizard mounted if a route refresh clears the global modal state mid-request.
+  const [transferModalPinned, setTransferModalPinned] = useState(false);
+
+  const handleCreateTransfer = async (payload: CreateTransferDto) => {
+    setTransferModalPinned(true);
+    try {
+      return await onCreateTransfer(payload);
+    } catch (error) {
+      setTransferModalPinned(false);
+      throw error;
+    }
+  };
+
+  const handleTransferModalClose = () => {
+    setTransferModalPinned(false);
+    onClose();
+  };
+
   const [bizName, setBizName] = useState('');
   const [legalForm, setLegalForm] = useState('SARL');
   const [ifuNumber, setIfuNumber] = useState('');
@@ -280,20 +298,22 @@ export const SpaceModals: React.FC<SpaceModalsProps> = ({
     trapFocus: true,
   });
 
-  if (!modal) return null;
+  if (!modal && !transferModalPinned) return null;
 
-  if (modal === 'new_transfer') {
+  if (modal === 'new_transfer' || transferModalPinned) {
     return (
       <TransferWizardModal
         open={true}
-        onClose={onClose}
+        onClose={handleTransferModalClose}
         accounts={accounts}
-        onCreateTransfer={onCreateTransfer}
+        onCreateTransfer={handleCreateTransfer}
         transferIntentState={transferIntentState}
         onReconcileTransferIntent={onReconcileTransferIntent}
       />
     );
   }
+
+  if (!modal) return null;
 
   const isTxModal = modal === 'new_transaction' || modal === 'new_income' || modal === 'new_expense';
   const selectedTxAccount = accounts.find((a) => a.id === txAccountId) ?? accounts[0];

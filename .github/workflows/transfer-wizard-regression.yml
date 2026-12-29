@@ -1,0 +1,46 @@
+name: Transfer wizard regression tests
+
+on:
+  pull_request:
+    branches:
+      - release/mvp-preview
+    paths:
+      - "src/components/SpaceModals.tsx"
+      - "src/components/TransferWizardModal.tsx"
+      - "src/components/__tests__/ModalsAndDrawersLifecycle.test.tsx"
+      - "src/components/__tests__/TransferWizardModal.test.tsx"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/transfer-wizard-regression.yml"
+  push:
+    branches:
+      - fix/transfer-modal-persist-after-confirm
+    paths:
+      - "src/components/SpaceModals.tsx"
+      - "src/components/TransferWizardModal.tsx"
+      - "src/components/__tests__/ModalsAndDrawersLifecycle.test.tsx"
+      - "src/components/__tests__/TransferWizardModal.test.tsx"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/transfer-wizard-regression.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  transfer-wizard-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+      - name: Run transfer wizard regression tests
+        run: node --import tsx --test src/components/__tests__/ModalsAndDrawersLifecycle.test.tsx src/components/__tests__/TransferWizardModal.test.tsx
+      - name: Type-check application
+        run: npm run lint
