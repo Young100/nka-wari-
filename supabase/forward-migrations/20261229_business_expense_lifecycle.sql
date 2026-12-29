@@ -298,6 +298,9 @@ begin
  if not app_private.has_permission('transactions.create',target_workspace_id,target_activity_id) then
   raise exception 'Missing transactions.create permission' using errcode='42501';
  end if;
+ -- Serialize same-workspace creation so concurrent retries with the same key
+ -- observe the first committed row and return it as an idempotent replay.
+ perform pg_advisory_xact_lock(hashtextextended(target_workspace_id::text||':'||target_idempotency_key::text,0));
  select * into workspace_row from public.workspaces
  where id=target_workspace_id and type='business' and status='active';
  if not found then raise exception 'Business workspace not found' using errcode='P0002'; end if;
