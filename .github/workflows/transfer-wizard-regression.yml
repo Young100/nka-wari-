@@ -13,6 +13,7 @@ on:
       - "src/components/DetailDrawers.tsx"
       - "src/components/BusinessViews.tsx"
       - "src/components/business/BusinessQuotesSection.tsx"
+      - "src/components/business/BusinessPaymentsSection.tsx"
       - "drizzle/0007_transfer_receipt_reference_codes.sql"
       - "src/components/__tests__/ModalsAndDrawersLifecycle.test.tsx"
       - "src/components/__tests__/TransferWizardModal.test.tsx"
