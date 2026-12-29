@@ -212,7 +212,7 @@ export class DemoBusinessExpensesRepository implements BusinessExpensesRepositor
 export class AuthenticatedBusinessExpensesRepository implements BusinessExpensesRepository {
   constructor(
     private readonly api: ApiService,
-    private readonly storage: DurableIdempotencyStorage = resolveDurableStorage()
+    private readonly storage?: DurableIdempotencyStorage
   ) {}
 
   async loadBusinessExpenses(): Promise<ExpenseItem[]> {
@@ -236,8 +236,9 @@ export class AuthenticatedBusinessExpensesRepository implements BusinessExpenses
         retryable: false,
       });
     }
+    const storage = this.storage ?? resolveDurableStorage();
     const storageKey = buildExpenseCreationStorageKey(input);
-    const idempotencyKey = durableAttemptKey(this.storage, storageKey, input.idempotencyKey);
+    const idempotencyKey = durableAttemptKey(storage, storageKey, input.idempotencyKey);
     const response = await this.api.post<{ expense_id: string }>(
       '/api/business/expenses',
       {
@@ -265,13 +266,14 @@ export class AuthenticatedBusinessExpensesRepository implements BusinessExpenses
         retryable: true,
       });
     }
-    clearDurableAttempt(this.storage, storageKey);
+    clearDurableAttempt(storage, storageKey);
     return created;
   }
 
   async payBusinessExpense(expenseId: string, accountId: string, amount: number): Promise<ExpenseItem> {
+    const storage = this.storage ?? resolveDurableStorage();
     const storageKey = buildExpensePaymentStorageKey(expenseId, accountId, amount);
-    const key = durableAttemptKey(this.storage, storageKey);
+    const key = durableAttemptKey(storage, storageKey);
     await this.api.post(
       `/api/business/expenses/${expenseId}/pay`,
       { accountId, amount, idempotencyKey: key },
@@ -280,7 +282,7 @@ export class AuthenticatedBusinessExpensesRepository implements BusinessExpenses
     const refreshed = await this.loadBusinessExpenses();
     const updated = refreshed.find((expense) => expense.id === expenseId);
     if (!updated) throw new AppError('Le règlement a été traité, mais la dépense est introuvable après actualisation.', { code: 'SERVER', retryable: true });
-    clearDurableAttempt(this.storage, storageKey);
+    clearDurableAttempt(storage, storageKey);
     return updated;
   }
 
