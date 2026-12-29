@@ -23,7 +23,7 @@ create table if not exists public.business_suppliers (
   constraint business_suppliers_name_uq unique (workspace_id, normalized_name)
 );
 alter table public.business_suppliers enable row level security;
-revoke all on public.business_suppliers from anon, authenticated;
+revoke all on public.business_suppliers from public, anon, authenticated;
 
 create table if not exists public.business_expenses (
   id uuid primary key default gen_random_uuid(),
