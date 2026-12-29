@@ -140,6 +140,7 @@ interface BusinessViewsProps {
     amount: number;
     stage: 'Payée' | 'Dette fournisseur' | 'Engagée';
     channel: TransactionChannel;
+    accountId?: string | null;
   }) => Promise<void> | void;
   onPaySupplierPartial: (supplierId: string, amount: number) => Promise<void> | void;
   onApproveReminder: (invoiceRef: string, stage: string) => Promise<void> | void;
@@ -720,6 +721,7 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
       <BusinessExpenseModal
         open={expenseModalOpen}
         onClose={() => setExpenseModalOpen(false)}
+        accounts={scopedAccounts}
         onSave={onAddBusinessExpense}
       />
     </div>
