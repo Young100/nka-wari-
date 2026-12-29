@@ -274,6 +274,92 @@ async function getSpacesOverview(request: Request, env: Env): Promise<Response> 
   }
 }
 
+async function createPersonalSpace(request: Request, env: Env): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED", message: "Configuration Supabase absente côté Worker." }, 503);
+  const auth = request.headers.get("Authorization") ?? "";
+  const match = /^Bearer\s+(\S+)$/i.exec(auth);
+  if (!match || match[1].length > 16_384) return json({ error: "UNAUTHORIZED", message: "Authentification requise." }, 401);
+
+  let label = "Mon Espace Personnel";
+  try {
+    const body: unknown = await request.json();
+    if (isRecord(body) && typeof body.label === "string" && body.label.trim()) label = body.label.trim().slice(0, 120);
+  } catch {
+    return json({ error: "INVALID_REQUEST", message: "Corps JSON invalide." }, 400);
+  }
+
+  const token = match[1];
+  let stage = "supabase_auth_request";
+  try {
+    const identityResponse = await fetch(`${config.url}/auth/v1/user`, {
+      method: "GET", cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(8_000),
+      headers: { apikey: config.key, Authorization: `Bearer ${token}`, Accept: "application/json" },
+    });
+    if (identityResponse.status === 401 || identityResponse.status === 403) return json({ error: "UNAUTHORIZED", message: "Session invalide ou expirée." }, 401);
+    if (!identityResponse.ok) return json({ error: "AUTH_UNAVAILABLE", message: "Vérification Supabase temporairement indisponible." }, 503);
+    const identity: unknown = await identityResponse.json();
+    if (!isRecord(identity) || typeof identity.id !== "string" || !UUID_PATTERN.test(identity.id)) {
+      return json({ error: "UNAUTHORIZED", message: "Identité Supabase invalide." }, 401);
+    }
+
+    const userId = identity.id;
+    stage = "find_existing_personal_workspace";
+    const query = { select: "id,name", type: "eq.personal", owner_user_id: `eq.${userId}`, limit: "1" };
+    const existing = await supabaseRequest<JsonRecord[]>(config, token, "workspaces", query);
+    if (typeof existing[0]?.id === "string") {
+      return json({ id: existing[0].id, label: existing[0].name ?? label, primaryCurrency: "XOF" });
+    }
+
+    stage = "insert_personal_workspace";
+    const response = await fetch(new URL("/rest/v1/workspaces", config.url), {
+      method: "POST", cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(8_000),
+      headers: {
+        apikey: config.key, Authorization: `Bearer ${token}`, Accept: "application/json",
+        "Content-Type": "application/json", Prefer: "return=representation",
+      },
+      body: JSON.stringify({ type: "personal", owner_user_id: userId, name: label }),
+    });
+    if (!response.ok) {
+      let code: string | null = null;
+      try {
+        const payload: unknown = await response.json();
+        if (isRecord(payload) && typeof payload.code === "string") code = payload.code;
+      } catch { /* Do not expose upstream response bodies. */ }
+      if (response.status === 409 || code === "23505") {
+        const raced = await supabaseRequest<JsonRecord[]>(config, token, "workspaces", query);
+        if (typeof raced[0]?.id === "string") {
+          return json({ id: raced[0].id, label: raced[0].name ?? label, primaryCurrency: "XOF" });
+        }
+      }
+      throw new SupabaseQueryError("workspaces", response.status, code);
+    }
+
+    const created: unknown = await response.json();
+    const row = Array.isArray(created) ? created[0] : null;
+    if (!isRecord(row) || typeof row.id !== "string") {
+      return json({ error: "INVALID_SUPABASE_RESPONSE", message: "Supabase n’a pas retourné l’espace créé." }, 502);
+    }
+    return json({ id: row.id, label: typeof row.name === "string" ? row.name : label, primaryCurrency: "XOF" }, 201);
+  } catch (error) {
+    if (error instanceof Error && error.message === "SUPABASE_ACCESS_DENIED") {
+      return json({ error: "FORBIDDEN", message: "Accès à la création de l’espace refusé par les règles Supabase." }, 403);
+    }
+    if (error instanceof SupabaseQueryError) {
+      return json({
+        error: "PERSONAL_SPACE_CREATE_QUERY_FAILED", resource: error.resource,
+        upstreamStatus: error.status, upstreamCode: error.code,
+        message: "Supabase a refusé la création ou la lecture de l’espace personnel.", stage,
+      }, 503);
+    }
+    return json({
+      error: "PERSONAL_SPACE_CREATE_UNAVAILABLE", message: "Le Worker n’a pas pu créer l’espace personnel.",
+      diagnostic: error instanceof Error ? error.name : "UNKNOWN_ERROR",
+      diagnosticMessage: error instanceof Error ? error.message.slice(0, 240) : String(error).slice(0, 240), stage,
+    }, 503);
+  }
+}
+
 function getPublicConfig(env: Env): Response {
   const config = readConfig(env);
   if (!config) {
@@ -297,6 +383,10 @@ const worker = {
 
     if (pathname === "/api/spaces/overview" && request.method === "GET") {
       return getSpacesOverview(request, env);
+    }
+
+    if (pathname === "/api/spaces/personal" && request.method === "POST") {
+      return createPersonalSpace(request, env);
     }
 
     if (pathname === "/api" || pathname.startsWith("/api/")) {
