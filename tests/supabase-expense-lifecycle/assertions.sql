@@ -123,6 +123,10 @@ begin
   'public.create_business_expense(uuid,uuid,text,text,text,text,numeric,text,text,uuid,date,uuid,uuid)','EXECUTE') then
   raise exception 'Authenticated users must be able to execute the authorized expense RPC';
  end if;
+ if has_function_privilege('authenticated','app_private.guard_transfer_overdraft()','EXECUTE')
+  or has_function_privilege('authenticated','app_private.guard_expense_reservation_account()','EXECUTE') then
+  raise exception 'Internal trigger functions must not be directly executable by authenticated users';
+ end if;
 end;
 $expense_security$;
 
