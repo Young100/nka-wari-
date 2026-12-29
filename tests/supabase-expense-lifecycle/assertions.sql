@@ -1,0 +1,74 @@
+select set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000001',false);
+insert into auth.users(id) values ('10000000-0000-0000-0000-000000000001');
+insert into public.workspaces(id,type,status) values ('20000000-0000-0000-0000-000000000001','business','active');
+insert into public.business_activities(id,workspace_id,status) values ('30000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','active');
+insert into public.financial_accounts(id,workspace_id,workspace_type,activity_id,currency,status)
+values ('40000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','business','30000000-0000-0000-0000-000000000001','XOF','active');
+
+insert into public.transactions(workspace_id,workspace_type,activity_id,transaction_type,status,amount,currency,financial_account_id,created_by)
+values ('20000000-0000-0000-0000-000000000001','business','30000000-0000-0000-0000-000000000001','opening_balance','validated',100000,'XOF','40000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001');
+insert into public.transaction_entries(transaction_id,financial_account_id,amount,currency,entry_role)
+select id,financial_account_id,100000,currency,'opening_balance' from public.transactions
+where transaction_type='opening_balance';
+
+do $$
+declare created jsonb; expense_id uuid; result jsonb; available numeric;
+begin
+ created:=public.create_business_expense(
+  '20000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001',
+  'Achat test','Fournisseur test','Achats','BANK_TRANSFER',70000,'XOF','committed',
+  '40000000-0000-0000-0000-000000000001',null,'50000000-0000-0000-0000-000000000001',null);
+ expense_id:=(created->>'expense_id')::uuid;
+ select available_balance into available from public.account_available_balances
+ where financial_account_id='40000000-0000-0000-0000-000000000001';
+ if available<>30000 then raise exception 'Expected 30000 available after reservation, got %',available; end if;
+
+ begin
+  insert into public.transactions(workspace_id,workspace_type,activity_id,transaction_type,status,amount,currency,financial_account_id,created_by)
+  values ('20000000-0000-0000-0000-000000000001','business','30000000-0000-0000-0000-000000000001','transfer','draft',40000,'XOF','40000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001')
+  returning id into expense_id;
+  perform app_private.validate_transaction(expense_id);
+  raise exception 'Expected transfer to fail against reserved expense funds';
+ exception when check_violation then null;
+ end;
+
+ insert into public.transactions(workspace_id,workspace_type,activity_id,transaction_type,status,amount,currency,financial_account_id,created_by)
+ values ('20000000-0000-0000-0000-000000000001','business','30000000-0000-0000-0000-000000000001','transfer','draft',20000,'XOF','40000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001')
+ returning id into expense_id;
+ perform app_private.validate_transaction(expense_id);
+
+ begin
+  insert into public.interspace_transfers(source_account_id,source_amount,fee_amount,status,expires_at)
+  values ('40000000-0000-0000-0000-000000000001',15000,0,'pending_acceptance',now()+interval '1 day');
+  raise exception 'Expected interspace transfer to fail against reserved expense funds';
+ exception when check_violation then null;
+ end;
+
+ insert into public.interspace_transfers(source_account_id,source_amount,fee_amount,status,expires_at)
+ values ('40000000-0000-0000-0000-000000000001',5000,0,'pending_acceptance',now()+interval '1 day');
+
+ result:=public.pay_business_expense(expense_id,'40000000-0000-0000-0000-000000000001',20000,'60000000-0000-0000-0000-000000000001');
+ -- expense_id currently points to the transfer transaction; recover the actual expense id.
+ select id into expense_id from public.business_expenses where id=(created->>'expense_id')::uuid;
+ result:=public.pay_business_expense(expense_id,'40000000-0000-0000-0000-000000000001',20000,'60000000-0000-0000-0000-000000000001');
+ if result->>'status'<>'committed' or (result->>'remaining_amount')::numeric<>50000 then
+  raise exception 'Partial payment did not retain the remaining commitment: %',result;
+ end if;
+ result:=public.pay_business_expense(expense_id,'40000000-0000-0000-0000-000000000001',50000,'60000000-0000-0000-0000-000000000002');
+ if result->>'status'<>'paid' or (result->>'remaining_amount')::numeric<>0 then
+  raise exception 'Final payment did not settle expense: %',result;
+ end if;
+ result:=public.pay_business_expense(expense_id,'40000000-0000-0000-0000-000000000001',50000,'60000000-0000-0000-0000-000000000002');
+ if result->>'idempotent_replay'<>'true' then raise exception 'Payment retry was not idempotent'; end if;
+
+ created:=public.create_business_expense(
+  '20000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001',
+  'Dette test','Fournisseur test','Achats','CASH',1000,'XOF','payable',
+  null,'2027-01-15','50000000-0000-0000-0000-000000000002',null);
+ expense_id:=(created->>'expense_id')::uuid;
+ perform public.cancel_business_expense(expense_id);
+ result:=public.cancel_business_expense(expense_id);
+ if result->>'idempotent_replay'<>'true' then raise exception 'Cancellation retry was not idempotent'; end if;
+end $$;
+
+select 'business expense lifecycle SQL integration tests passed' as result;
