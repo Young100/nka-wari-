@@ -253,14 +253,16 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
                                 >
                                   {busyActionId === `pay-exp-${e.id}` ? 'Règlement...' : 'Enregistrer le règlement'}
                                 </button>
-                                <button
-                                  type="button"
-                                  disabled={isActionLoading}
-                                  onClick={() => onCancelExpense(e.id)}
-                                  className="w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] px-2 py-1.5 text-[11px] font-medium text-[#667085] disabled:opacity-50"
-                                >
-                                  {busyActionId === `cancel-exp-${e.id}` ? 'Annulation...' : 'Annuler la dépense'}
-                                </button>
+                                {(e.paidAmount ?? 0) === 0 && (
+                                  <button
+                                    type="button"
+                                    disabled={isActionLoading}
+                                    onClick={() => onCancelExpense(e.id)}
+                                    className="w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] px-2 py-1.5 text-[11px] font-medium text-[#667085] disabled:opacity-50"
+                                  >
+                                    {busyActionId === `cancel-exp-${e.id}` ? 'Annulation...' : 'Annuler la dépense'}
+                                  </button>
+                                )}
                               </div>
                             )}
                           </td>
