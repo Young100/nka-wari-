@@ -1,23 +1,5 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import {
-  User as FirebaseUser,
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-} from 'firebase/auth';
-import {
-  auth as firebaseAuth,
-  googleAuthProvider,
-  isFirebaseConfigured,
-} from '../lib/firebase.ts';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 
-/**
- * Provider-neutral identity consumed by the application.
- *
- * Keep Firebase-specific fields and SDK objects out of the rest of the UI.
- * This boundary allows the auth provider to move to Supabase without forcing
- * workspace controllers and components to depend on either vendor's User type.
- */
 export interface AppAuthUser {
   uid: string;
   email: string | null;
@@ -34,68 +16,244 @@ export interface AuthContextValue {
   getIdToken: () => Promise<string | null>;
 }
 
-const AuthContext = createContext<AuthContextValue | null>(null);
+interface SupabaseSession {
+  access_token: string;
+  refresh_token: string;
+  expires_at: number;
+  user: AppAuthUser;
+}
 
-function toAppAuthUser(user: FirebaseUser): AppAuthUser {
-  return {
-    uid: user.uid,
-    email: user.email,
-    displayName: user.displayName,
+interface SupabaseTokenResponse {
+  access_token?: string;
+  refresh_token?: string;
+  expires_in?: number;
+  user?: {
+    id?: string;
+    email?: string | null;
+    user_metadata?: { full_name?: string; name?: string };
   };
 }
 
+const SESSION_KEY = 'nka-wari.supabase.session';
+const VERIFIER_KEY = 'nka-wari.supabase.pkce_verifier';
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+function getSupabaseConfig() {
+  const url = import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\/+$/, '');
+  const key =
+    import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+    import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
+  if (!url || !key) return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' && parsed.hostname !== 'localhost' && parsed.hostname !== '127.0.0.1') return null;
+    return { url, key };
+  } catch {
+    return null;
+  }
+}
+
+function mapUser(user: SupabaseTokenResponse['user']): AppAuthUser | null {
+  if (!user || typeof user.id !== 'string') return null;
+  const metadata = user.user_metadata ?? {};
+  return {
+    uid: user.id,
+    email: typeof user.email === 'string' ? user.email : null,
+    displayName:
+      (typeof metadata.full_name === 'string' && metadata.full_name) ||
+      (typeof metadata.name === 'string' && metadata.name) ||
+      null,
+  };
+}
+
+function readSession(): SupabaseSession | null {
+  try {
+    const raw = window.localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const value = JSON.parse(raw) as SupabaseSession;
+    if (
+      typeof value.access_token !== 'string' ||
+      typeof value.refresh_token !== 'string' ||
+      !Number.isFinite(value.expires_at) ||
+      !value.user?.uid
+    ) return null;
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+function saveSession(session: SupabaseSession | null) {
+  if (session) window.localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  else window.localStorage.removeItem(SESSION_KEY);
+}
+
+async function requestToken(
+  grant: 'pkce' | 'refresh_token',
+  body: Record<string, string>
+): Promise<SupabaseSession> {
+  const config = getSupabaseConfig();
+  if (!config) throw new Error('Configuration Supabase manquante : renseignez VITE_SUPABASE_URL et VITE_SUPABASE_ANON_KEY.');
+  const response = await fetch(`${config.url}/auth/v1/token?grant_type=${grant}`, {
+    method: 'POST',
+    headers: { apikey: config.key, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(body),
+    cache: 'no-store',
+  });
+  const payload = (await response.json().catch(() => ({}))) as SupabaseTokenResponse & { msg?: string; message?: string; error_description?: string };
+  if (!response.ok || !payload.access_token || !payload.refresh_token) {
+    throw new Error(payload.error_description || payload.msg || payload.message || 'Échange du jeton Supabase impossible.');
+  }
+  const user = mapUser(payload.user);
+  if (!user) throw new Error('Supabase n’a pas retourné une identité utilisateur valide.');
+  return {
+    access_token: payload.access_token,
+    refresh_token: payload.refresh_token,
+    expires_at: Date.now() + Math.max(0, payload.expires_in ?? 3600) * 1000,
+    user,
+  };
+}
+
+async function createPkcePair() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const verifier = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+  const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return { verifier, challenge };
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<AppAuthUser | null>(null);
+  const [session, setSession] = useState<SupabaseSession | null>(null);
   const [loading, setLoading] = useState(true);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!firebaseAuth) {
-      setLoading(false);
-      setAuthReady(true);
-      return;
-    }
-
-    const unsubscribe = onAuthStateChanged(firebaseAuth, (firebaseUser) => {
-      setUser(firebaseUser ? toAppAuthUser(firebaseUser) : null);
-      setLoading(false);
-      setAuthReady(true);
-    });
-    return () => unsubscribe();
+  const applySession = useCallback((next: SupabaseSession | null) => {
+    saveSession(next);
+    setSession(next);
   }, []);
 
-  const signInWithGoogle = async () => {
+  const refreshSession = useCallback(async (current: SupabaseSession) => {
+    const next = await requestToken('refresh_token', { refresh_token: current.refresh_token });
+    applySession(next);
+    return next;
+  }, [applySession]);
+
+  useEffect(() => {
+    let active = true;
+    const initialize = async () => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const code = params.get('code');
+        const oauthError = params.get('error_description') || params.get('error');
+        if (oauthError) {
+          throw new Error(oauthError);
+        }
+        if (code) {
+          const verifier = window.localStorage.getItem(VERIFIER_KEY);
+          if (!verifier) throw new Error('Vérification OAuth PKCE absente. Relancez la connexion Google.');
+          const next = await requestToken('pkce', { auth_code: code, code_verifier: verifier });
+          window.localStorage.removeItem(VERIFIER_KEY);
+          window.history.replaceState({}, document.title, window.location.pathname);
+          if (active) applySession(next);
+        } else {
+          const stored = readSession();
+          if (stored) {
+            const next = stored.expires_at <= Date.now() + 60_000
+              ? await requestToken('refresh_token', { refresh_token: stored.refresh_token })
+              : stored;
+            if (active) applySession(next);
+          }
+        }
+      } catch (error) {
+        saveSession(null);
+        if (active) {
+          setSession(null);
+          setAuthError(error instanceof Error ? error.message : 'Connexion Supabase impossible.');
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+          setAuthReady(true);
+        }
+      }
+    };
+    void initialize();
+    return () => { active = false; };
+  }, [applySession]);
+
+  useEffect(() => {
+    if (!session) return;
+    const delay = Math.max(5_000, session.expires_at - Date.now() - 60_000);
+    const timer = window.setTimeout(() => {
+      void refreshSession(session).catch((error: unknown) => {
+        applySession(null);
+        setAuthError(error instanceof Error ? error.message : 'La session Supabase a expiré.');
+      });
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [session, refreshSession, applySession]);
+
+  const signInWithGoogle = useCallback(async () => {
     setAuthError(null);
-    if (!isFirebaseConfigured || !firebaseAuth || !googleAuthProvider) {
-      setAuthError(
-        'Connexion Google indisponible : configuration du fournisseur d’authentification manquante.'
-      );
+    const config = getSupabaseConfig();
+    if (!config) {
+      setAuthError('Connexion Google indisponible : configurez VITE_SUPABASE_URL et VITE_SUPABASE_ANON_KEY.');
       return;
     }
     try {
-      await signInWithPopup(firebaseAuth, googleAuthProvider);
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Erreur de connexion Google';
-      setAuthError(msg);
+      const { verifier, challenge } = await createPkcePair();
+      window.localStorage.setItem(VERIFIER_KEY, verifier);
+      const authorizeUrl = new URL(`${config.url}/auth/v1/authorize`);
+      authorizeUrl.searchParams.set('provider', 'google');
+      authorizeUrl.searchParams.set('redirect_to', window.location.origin);
+      authorizeUrl.searchParams.set('code_challenge', challenge);
+      authorizeUrl.searchParams.set('code_challenge_method', 's256');
+      window.location.assign(authorizeUrl.toString());
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Impossible de démarrer la connexion Google.');
     }
-  };
+  }, []);
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
+    const current = session;
+    applySession(null);
     setAuthError(null);
-    if (!firebaseAuth) return;
-    await signOut(firebaseAuth);
-  };
+    if (!current) return;
+    const config = getSupabaseConfig();
+    if (!config) return;
+    const response = await fetch(`${config.url}/auth/v1/logout`, {
+      method: 'POST',
+      headers: { apikey: config.key, Authorization: `Bearer ${current.access_token}` },
+      cache: 'no-store',
+    });
+    if (!response.ok && response.status !== 401) {
+      throw new Error('La session locale a été fermée, mais Supabase n’a pas confirmé la déconnexion distante.');
+    }
+  }, [session, applySession]);
 
-  const getIdToken = async () => {
-    if (!firebaseAuth?.currentUser) return null;
-    return await firebaseAuth.currentUser.getIdToken();
-  };
+  const getIdToken = useCallback(async () => {
+    if (!session) return null;
+    if (session.expires_at > Date.now() + 60_000) return session.access_token;
+    try {
+      return (await refreshSession(session)).access_token;
+    } catch {
+      applySession(null);
+      return null;
+    }
+  }, [session, refreshSession, applySession]);
 
   return (
-    <AuthContext.Provider
-      value={{ user, loading, authReady, authError, signInWithGoogle, logout, getIdToken }}
-    >
+    <AuthContext.Provider value={{
+      user: session?.user ?? null,
+      loading,
+      authReady,
+      authError,
+      signInWithGoogle,
+      logout,
+      getIdToken,
+    }}>
       {children}
     </AuthContext.Provider>
   );
@@ -103,8 +261,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
 export function useAuth(): AuthContextValue {
   const ctx = useContext(AuthContext);
-  if (!ctx) {
-    throw new Error('useAuth must be used inside AuthProvider');
-  }
+  if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
   return ctx;
 }
