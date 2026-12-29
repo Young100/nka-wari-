@@ -148,7 +148,7 @@ export const InitialSpaceSetupPage: React.FC = () => {
       <div className="min-h-screen w-full flex flex-col items-center justify-center bg-[#F9EBE0]/55 dark:bg-[#101C2B] px-5 py-10">
         <div className="w-full max-w-md rounded-2xl border border-[#172A3A]/10 dark:border-[#29384A] bg-white dark:bg-[#172A3A] p-7 text-center space-y-5">
           <div className="flex justify-center">
-            <BrandMark variant="horizontal" className="w-[168px] -my-2" />
+            <BrandMark />
           </div>
           <div className="space-y-2">
             <h1 className="font-display text-xl font-bold text-[#172A3A] dark:text-[#F8FAFC]">
@@ -390,7 +390,7 @@ export const InitialSpaceSetupPage: React.FC = () => {
         <header className="flex items-center justify-between gap-4 px-5 sm:px-8 h-16 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="lg:hidden">
-              <BrandMark variant="horizontal" className="w-[146px] -ml-2 -my-2" />
+              <BrandMark />
             </div>
             <span className="hidden lg:inline text-xs font-medium text-[#52606D] dark:text-[#AAB6C5] truncate">
               Connecté : {user.email ?? displayName}
@@ -834,7 +834,7 @@ export const InitialSpaceSetupPage: React.FC = () => {
 
 const SetupFullPageStatus: React.FC<{ label: string }> = ({ label }) => (
   <div className="min-h-screen w-full flex flex-col items-center justify-center bg-[#F9EBE0]/55 dark:bg-[#101C2B] px-6 text-center gap-5">
-    <BrandMark variant="horizontal" className="w-[178px] -my-2" />
+    <BrandMark />
     <div className="inline-flex items-center gap-2.5 text-sm font-medium text-[#52606D] dark:text-[#AAB6C5]">
       <Loader2 className="w-4 h-4 animate-spin text-[#176C89] dark:text-[#48A9C9]" aria-hidden="true" />
       <span>{label}</span>
