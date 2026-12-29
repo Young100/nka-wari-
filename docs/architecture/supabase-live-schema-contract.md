@@ -1,6 +1,6 @@
 # Hosted Supabase live schema contract
 
-**Audit date:** 2026-12-20  
+**Audit date:** 2026-12-29 (refreshed from hosted catalog)  
 **Project:** `mpsbzyiewkfanjmisogt` (`eu-central-1`)  
 **Scope:** read-only inspection of the hosted PostgreSQL catalog, Supabase migration history, RLS policies, triggers, views and function ACLs. This document records observed state; it is not a migration or a claim that the schema is reproducible locally.
 
@@ -25,7 +25,7 @@ All following tables were observed with row-level security enabled:
 | `activity_members` | Activity-level roles and permission overrides |
 | `permission_audit_logs` | Audit trail for custom permission changes |
 | `financial_accounts` | Cash, Mobile Money, bank, savings and other accounts |
-| `transactions` | Financial transaction headers and lifecycle metadata |
+| `transactions` | Financial transaction headers and lifecycle metadata, including non-null `category` and `channel` text columns |
 | `transaction_entries` | Ledger postings attached to financial accounts |
 | `interspace_transfers` | Transfers between workspaces/accounts, with FX, approval and reversal data |
 | `financial_overdraft_settings` | Workspace/activity overdraft policy |
@@ -93,9 +93,9 @@ Several `app_private` functions are `SECURITY DEFINER`. Do not move them into `p
 
 ## Migration reproducibility
 
-The hosted migration ledger currently contains 31 versions, from `20261203204036` through `20261203234802`. Their names describe identity/workspaces, permission engine, financial accounts, ledger, interspace transfers, FX, reversals and overdraft hardening.
+The hosted migration ledger currently contains 31 versions, from `20261203204036` through `20261229173516`, including four additional 2026-12-29 migrations for personal workspace creation, internal transfers, idempotent replay/RLS and transfer receipt reference codes. Their names describe identity/workspaces, permission engine, financial accounts, ledger, interspace transfers, FX, reversals and overdraft hardening.
 
-The repository does not yet contain the complete canonical SQL source for these 31 applied versions. Legacy SQL files under `src/db/sql` are not a substitute for the exact migration sequence that produced the hosted schema. Consequently:
+The repository does not yet contain the complete canonical SQL source for all 35 applied versions. Legacy SQL files under `src/db/sql` are not a substitute for the exact migration sequence that produced the hosted schema. Consequently:
 
 1. Do not fabricate migration files from the current catalog and label them as the original history.
 2. Do not run a reset or schema recreation against the hosted project.
@@ -123,4 +123,4 @@ The repository does not yet contain the complete canonical SQL source for these 
 
 ## Change log / safety boundary
 
-This audit performed catalog and metadata reads only. It did not change hosted tables, policies, grants, functions, triggers, Auth settings, data, secrets or deployments. It did not merge any pull request or switch any application route.
+The 2026-12-29 refresh performed catalog and metadata reads only. It did not change hosted tables, policies, grants, functions, triggers, Auth settings, data, secrets or deployments. It did not merge any pull request or switch any application route.
