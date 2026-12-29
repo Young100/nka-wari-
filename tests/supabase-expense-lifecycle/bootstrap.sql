@@ -46,8 +46,6 @@ create table public.transactions (
  idempotency_key text,
  fee_amount numeric(20,4) not null default 0,
  transfer_status text,
- category text not null default 'Opération courante',
- channel text not null default 'MANUAL',
  foreign key(workspace_id,workspace_type) references public.workspaces(id,type),
  foreign key(activity_id,workspace_id) references public.business_activities(id,workspace_id)
 );
