@@ -91,6 +91,18 @@ Observed financial RPC/function operations include `validate_transaction`, `reve
 
 Several `app_private` functions are `SECURITY DEFINER`. Do not move them into `public`, broaden their grants, or create new definer functions as a shortcut. Any function exposed through an API schema requires an explicit authorization and EXECUTE-grant review.
 
+## Recovery artifact located (2026-12-29)
+
+The previously supplied schema-only dump `nka-wari-schema.sql` has now been located in the user's Library. Its integrity was rechecked: 161,807 bytes, 3,515 lines, SHA-256 `4380d5a3049613f632caae44b16c0308c94e83f09a0247b4034f20cd27db616`. It is the 2026-12-23 snapshot described in `supabase-live-dump-reconciliation.md`; it contains no application table data and is not the historical migration chain.
+
+The four migration deltas recorded after that snapshot on 2026-12-29 have matching SQL source files in `drizzle/`:
+- `20261229141015 create_personal_workspace_rpc` → `0002_create_personal_workspace_rpc.sql`
+- `20261229155313 create_internal_transfer_rpc` → `0005_create_internal_transfer_rpc.sql`
+- `20261229161432 internal_transfer_idempotent_replay_rls_fix` → `0006_internal_transfer_idempotent_replay.sql`
+- `20261229173516 transfer_receipt_reference_codes` → `0007_transfer_receipt_reference_codes.sql`
+
+The live catalog's current `create_internal_transfer` definition and reference-code column/index are consistent with the final `0007` source. This gives us a plausible disposable reconstruction path: restore the 2026-12-23 snapshot with Supabase-managed role/Auth stubs, replay the four later deltas, then apply the expense candidate. It still requires an actual PostgreSQL 17-compatible restore and catalog/functional parity run; that restore has not yet been performed. The dump remains in the private Library and is intentionally not committed to the repository.
+
 ## Migration reproducibility
 
 The hosted migration ledger currently contains 35 versions, from `20261203204036` through `20261229173516`, including four 2026-12-29 migrations for personal workspace creation, internal transfers, idempotent replay/RLS and transfer receipt reference codes. Their names describe identity/workspaces, permission engine, financial accounts, ledger, interspace transfers, FX, reversals and overdraft hardening.
