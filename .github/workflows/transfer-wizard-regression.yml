@@ -8,6 +8,12 @@ on:
       - "src/components/SpaceModals.tsx"
       - "src/components/TransferWizardModal.tsx"
       - "src/utils/transfer-intent-storage.ts"
+      - "src/utils/pdf-document.ts"
+      - "src/utils/__tests__/pdf-document.test.ts"
+      - "src/components/DetailDrawers.tsx"
+      - "src/components/BusinessViews.tsx"
+      - "src/components/business/BusinessQuotesSection.tsx"
+      - "drizzle/0007_transfer_receipt_reference_codes.sql"
       - "src/components/__tests__/ModalsAndDrawersLifecycle.test.tsx"
       - "src/components/__tests__/TransferWizardModal.test.tsx"
       - "package.json"
@@ -17,6 +23,7 @@ on:
     branches:
       - fix/transfer-modal-persist-after-confirm
       - fix/transfer-receipt-survives-remount
+      - fix/transfer-receipt-reference-codes
     paths:
       - "src/components/SpaceModals.tsx"
       - "src/components/TransferWizardModal.tsx"
@@ -43,6 +50,6 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps --no-audit --no-fund
       - name: Run transfer wizard regression tests
-        run: node --import tsx --test src/components/__tests__/ModalsAndDrawersLifecycle.test.tsx src/components/__tests__/TransferWizardModal.test.tsx
+        run: node --import tsx --test src/components/__tests__/ModalsAndDrawersLifecycle.test.tsx src/components/__tests__/TransferWizardModal.test.tsx src/utils/__tests__/pdf-document.test.ts
       - name: Type-check application
         run: npm run lint
