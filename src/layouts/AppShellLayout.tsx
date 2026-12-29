@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   BarChart3,
   Bell,
@@ -1292,6 +1292,8 @@ export const AppShellLayout: React.FC = () => {
                   : 'Chargement de votre espace Nka Wari...'}
               </p>
             </div>
+          ) : !user && !isDemoMode && !isLoginRoute ? (
+            <Navigate to={ROUTES.AUTH.LOGIN} replace />
           ) : (
             <Outlet />
           )}
