@@ -290,6 +290,86 @@ describe('Lot A1.2 — Cycle de vie des modales et drawers (Tests d’intégrati
     };
   }
 
+  it('T1c (SpaceModals): garde le transfert monté si la route réinitialise modal pendant la confirmation', async () => {
+    let resolveTransfer!: (value: {
+      transferGroupId: string;
+      entriesCount: number;
+      balancesSynced: boolean;
+      sourceBalanceAfter: number;
+      targetBalanceAfter: number;
+    }) => void;
+    const transferPromise = new Promise<{
+      transferGroupId: string;
+      entriesCount: number;
+      balancesSynced: boolean;
+      sourceBalanceAfter: number;
+      targetBalanceAfter: number;
+    }>((resolve) => {
+      resolveTransfer = resolve;
+    });
+
+    const makeProps = (modal: ModalKind) => ({
+      modal,
+      onClose: () => {},
+      spaceType: 'BUSINESS' as const,
+      activeBusinessId: 'biz-1',
+      activeActivityId: 'act-1',
+      activities: makeActivities(),
+      accounts: makeAccounts(),
+      onCreateBusiness: async () => {},
+      onCreateActivity: async () => {},
+      onCreateAccount: async () => {},
+      onCreateTransaction: async () => {},
+      onCreateTransfer: () => transferPromise,
+    });
+
+    const rerender = await mountElement(
+      React.createElement(SpaceModals, makeProps('new_transfer'))
+    );
+
+    await act(async () => {
+      findButtonByText(container, 'Continuer').click();
+    });
+    assert.match(container.textContent ?? '', /Étape 2\/4/);
+
+    const amountInput = container.querySelector('input[type="number"]') as HTMLInputElement;
+    const textInputs = Array.from(container.querySelectorAll('input')).filter(
+      (input) => input.type !== 'number'
+    );
+    const labelInput = textInputs[textInputs.length - 1] as HTMLInputElement;
+    await act(async () => {
+      setInputValue(amountInput, '25000');
+      setInputValue(labelInput, 'Transfert test pendant changement de route');
+      findButtonByText(container, 'Vérifier le transfert').click();
+    });
+    assert.match(container.textContent ?? '', /Étape 3\/4/);
+
+    await act(async () => {
+      findButtonByText(container, 'Confirmer le transfert').click();
+      await Promise.resolve();
+    });
+
+    // Simule l'effet AppShell qui remet modal à null après un changement de pathname.
+    await rerender(React.createElement(SpaceModals, makeProps(null)));
+    assert.match(container.textContent ?? '', /Étape 3\/4/);
+    assert.ok(container.querySelector('[role="dialog"]'));
+
+    await act(async () => {
+      resolveTransfer({
+        transferGroupId: '11223344-5566-4778-99aa-bbccddeeff00',
+        entriesCount: 2,
+        balancesSynced: true,
+        sourceBalanceAfter: 125000,
+        targetBalanceAfter: 305000,
+      });
+      await transferPromise;
+    });
+
+    assert.match(container.textContent ?? '', /Étape 4\/4/);
+    assert.match(container.textContent ?? '', /Transfert enregistré/);
+    assert.ok(container.textContent?.includes('11223344-5566-4778-99aa-bbccddeeff00'));
+  });
+
   it('T1a (SpaceModals): préserve les saisies lors de nouvelles références de accounts et activities', async () => {
     const noop = async () => {};
     const makeProps = (
