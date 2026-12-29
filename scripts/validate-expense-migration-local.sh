@@ -40,7 +40,7 @@ if [[ "$TARGET_DB" != "nka_wari_expense_validation" ]]; then
   echo "Refusing database '$TARGET_DB'. Create and use exactly: nka_wari_expense_validation" >&2
   exit 4
 fi
-SERVER_ADDR="$("${PSQL[@]}" -Atc "SELECT coalesce(inet_server_addr()::text, 'local-socket')")"
+SERVER_ADDR="$("${PSQL[@]}" -Atc "SELECT coalesce(host(inet_server_addr()), 'local-socket')")"
 case "$SERVER_ADDR" in
   127.0.0.1|::1|local-socket) ;;
   *)
