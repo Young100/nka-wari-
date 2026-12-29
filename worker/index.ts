@@ -392,6 +392,8 @@ const worker = {
     if (pathname === "/api" || pathname.startsWith("/api/")) {
       return json({
         error: "API_ENDPOINT_NOT_IMPLEMENTED",
+        method: request.method,
+        path: pathname,
         message: "Cette opération n’est pas encore disponible dans le backend de production.",
       }, 501);
     }
