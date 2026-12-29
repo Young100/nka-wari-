@@ -39,7 +39,7 @@ const VERIFIER_KEY = 'nka-wari.supabase.pkce_verifier';
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 function getSupabaseConfig() {
-  const url = import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\\/+$/, '');
+  const url = import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\/+$/, '');
   const key =
     import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ||
     import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
@@ -119,7 +119,7 @@ async function createPkcePair() {
   const verifier = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
   const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
-    .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   return { verifier, challenge };
 }
 
