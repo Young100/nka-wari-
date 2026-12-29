@@ -215,14 +215,14 @@ export function buildA5Pdf(document: A5PdfDocument): Uint8Array {
       const labelLines = wrap(row.label, 24);
       const valueLines = wrap(row.value, 25);
       const count = Math.max(labelLines.length, valueLines.length);
-      const rowHeight = Math.max(17, count * 9 + 7);
+      const rowHeight = Math.max(15, count * 8 + 5);
       ensure(rowHeight);
       if (index % 2 === 0) stream += fillRect(MARGIN, y - rowHeight + 4, CONTENT_WIDTH, rowHeight, 'F8FAFC');
       labelLines.forEach((value, i) => {
-        stream += text(MARGIN + 7, y - 9 - i * 10, value, 6.8, false, MUTED);
+        stream += text(MARGIN + 7, y - 7 - i * 8, value, 6.8, false, MUTED);
       });
       valueLines.forEach((value, i) => {
-        const baseline = y - 9 - i * 10;
+        const baseline = y - 7 - i * 8;
         if (valueLines.length === 1) stream += rightText(RIGHT - 7, baseline, value, 7.1, true, NAVY);
         else stream += text(MARGIN + 174, baseline, value, 6.8, i === 0, NAVY);
       });
