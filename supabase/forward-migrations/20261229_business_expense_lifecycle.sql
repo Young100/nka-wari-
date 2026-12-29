@@ -109,7 +109,9 @@ begin
     and (t.transaction_type in ('expense','withdrawal')
       or (t.transaction_type='transfer' and t.transfer_status in ('processing','completed')))),0)
   +
-  coalesce((select sum(e.amount)
+  coalesce((select sum(greatest(0,e.amount-coalesce((
+    select sum(p.amount) from public.business_expense_payments p where p.expense_id=e.id
+   ),0)))
    from public.business_expenses e
    where e.reservation_account_id=target_account_id and e.status='committed'),0)
  )::numeric(20,4) into result;
@@ -207,7 +209,7 @@ begin
  where te.financial_account_id=account_row.id and t.status='validated';
  reserved_amount:=app_private.get_account_reserved_outgoing(account_row.id);
  if expense_row.status='committed' and expense_row.reservation_account_id=account_row.id then
-  reserved_amount:=greatest(0,reserved_amount-expense_row.amount);
+  reserved_amount:=greatest(0,reserved_amount-(expense_row.amount-already_paid));
  end if;
  if not app_private.is_overdraft_allowed(account_row.workspace_id,account_row.activity_id)
   and posted_balance-reserved_amount<payment_amount then
@@ -235,14 +237,19 @@ begin
  select coalesce(sum(p.amount),0) into already_paid
  from public.business_expense_payments p where p.expense_id=expense_row.id;
  update public.business_expenses
- set status=case when already_paid>=expense_row.amount then 'paid' else 'payable' end,
+ set status=case
+   when already_paid>=expense_row.amount then 'paid'
+   when expense_row.status='committed' then 'committed'
+   else 'payable'
+  end,
   updated_at=now()
  where id=expense_row.id;
 
  return jsonb_build_object('expense_id',expense_row.id,'payment_id',payment_id,
   'transaction_id',transaction_id,'amount',payment_amount,'total_paid',already_paid,
   'remaining_amount',expense_row.amount-already_paid,'status',
-  case when already_paid>=expense_row.amount then 'paid' else 'payable' end,
+  case when already_paid>=expense_row.amount then 'paid'
+   when expense_row.status='committed' then 'committed' else 'payable' end,
   'idempotent_replay',false);
 end;
 $$;
