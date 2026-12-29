@@ -643,7 +643,7 @@ async function createLedgerAccount(request: Request, env: Env): Promise<Response
 async function createLedgerTransfer(request: Request, env: Env): Promise<Response> {
   const config = readConfig(env);
   if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
-  const match = /^Bearer\\s+(\\S+)$/i.exec(request.headers.get("Authorization") ?? "");
+  const match = /^Bearer\s+(\S+)$/i.exec(request.headers.get("Authorization") ?? "");
   if (!match || match[1].length > 16_384) return json({ error: "UNAUTHORIZED" }, 401);
 
   let body: unknown;
