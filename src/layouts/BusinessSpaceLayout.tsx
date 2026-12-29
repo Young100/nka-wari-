@@ -126,7 +126,6 @@ export const BusinessSpaceLayout: React.FC = () => {
     handleAddBusinessExpense,
     handlePayBusinessExpense,
     handleCancelBusinessExpense,
-    handlePaySupplierPartial,
     handleApproveReminder,
   } = useWorkspaceContext();
 
