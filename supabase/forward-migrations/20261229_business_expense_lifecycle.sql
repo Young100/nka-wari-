@@ -503,6 +503,34 @@ begin
 end;
 $guard_transfer_overdraft$;
 
+
+-- A reserved account cannot be archived or closed while an expense still
+-- depends on its reservation; otherwise the commitment becomes stranded.
+create or replace function app_private.guard_expense_reservation_account()
+returns trigger
+language plpgsql
+security definer
+set search_path to ''
+as $guard_expense_reservation_account$
+begin
+ if old.status is distinct from new.status
+  and new.status in ('archived','closed')
+  and exists (
+   select 1 from public.business_expenses e
+   where e.reservation_account_id=old.id and e.status='committed'
+  ) then
+  raise exception 'Account has committed business expense reservations'
+   using errcode='23514';
+ end if;
+ return new;
+end;
+$guard_expense_reservation_account$;
+
+drop trigger if exists financial_accounts_guard_expense_reservation on public.financial_accounts;
+create trigger financial_accounts_guard_expense_reservation
+before update of status on public.financial_accounts
+for each row execute function app_private.guard_expense_reservation_account();
+
 revoke all on function public.create_business_expense(uuid,uuid,text,text,text,text,numeric,text,text,uuid,date,uuid,uuid) from public, anon;
 revoke all on function public.pay_business_expense(uuid,uuid,numeric,uuid) from public, anon;
 revoke all on function public.cancel_business_expense(uuid) from public, anon;
