@@ -388,6 +388,9 @@ begin
  if not app_private.has_permission('transactions.create',expense_row.workspace_id,expense_row.activity_id) then
   raise exception 'Missing permission to cancel business expense' using errcode='42501';
  end if;
+ if expense_row.status='cancelled' then
+  return jsonb_build_object('expense_id',expense_row.id,'status','cancelled','idempotent_replay',true);
+ end if;
  if expense_row.status not in ('committed','payable') then
   raise exception 'Only unpaid expenses can be cancelled' using errcode='55000';
  end if;
