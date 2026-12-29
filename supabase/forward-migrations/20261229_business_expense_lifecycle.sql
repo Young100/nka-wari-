@@ -1,8 +1,8 @@
 -- Nka Wari — forward-only candidate migration.
 -- This is intentionally NOT in supabase/migrations: the hosted project's
 -- historical migration bodies have not yet been recovered. The candidate has
--- been exercised against an isolated PostgreSQL fixture and statically reconciled
--- with the 2026-12-23 schema dump; it has NOT been restored against the full schema.
+-- been exercised against an isolated PostgreSQL fixture and reconciled with a
+-- read-only 2026-12-29 hosted catalog inspection; it has NOT been applied to production.
 begin;
 
 -- One canonical supplier record per business workspace and normalized name.
