@@ -47,8 +47,7 @@ begin
  insert into public.interspace_transfers(source_account_id,source_amount,fee_amount,status,expires_at)
  values ('40000000-0000-0000-0000-000000000001',5000,0,'pending_acceptance',now()+interval '1 day');
 
- result:=public.pay_business_expense(expense_id,'40000000-0000-0000-0000-000000000001',20000,'60000000-0000-0000-0000-000000000001');
- -- expense_id currently points to the transfer transaction; recover the actual expense id.
+ -- Recover the expense id after reusing the local variable for transfer rows.
  select id into expense_id from public.business_expenses where id=(created->>'expense_id')::uuid;
  result:=public.pay_business_expense(expense_id,'40000000-0000-0000-0000-000000000001',20000,'60000000-0000-0000-0000-000000000001');
  if result->>'status'<>'committed' or (result->>'remaining_amount')::numeric<>50000 then
