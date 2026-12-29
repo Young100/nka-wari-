@@ -156,7 +156,13 @@ export async function readErrorFromResponse(
           diagnosticMessage ? `Détail : ${diagnosticMessage}.` : null,
         ].filter(Boolean).join(' ');
       } else if (typeof payload?.error === 'string' && payload.error.trim()) {
-        serverMessage = payload.error.trim();
+        const endpoint =
+          typeof payload.method === 'string' && typeof payload.path === 'string'
+            ? `${payload.method} ${payload.path}`
+            : null;
+        serverMessage = endpoint
+          ? `${payload.error.trim()} — ${endpoint}`
+          : payload.error.trim();
       } else if (typeof payload?.message === 'string' && payload.message.trim()) {
         serverMessage = payload.message.trim();
       }
