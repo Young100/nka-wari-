@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import type { AuthActionResult, PasswordResetRequestInput, ResetPasswordInput, SignInEmailInput, SignUpEmailInput } from '../types/auth-flow.ts';
 
 export interface AppAuthUser {
   uid: string;
@@ -12,6 +13,11 @@ export interface AuthContextValue {
   authReady: boolean;
   authError: string | null;
   signInWithGoogle: () => Promise<void>;
+  signInWithEmail: (input: SignInEmailInput) => Promise<AuthActionResult>;
+  signUpWithEmail: (input: SignUpEmailInput) => Promise<AuthActionResult>;
+  requestPasswordReset: (input: PasswordResetRequestInput) => Promise<AuthActionResult>;
+  resendVerificationEmail: (email: string) => Promise<AuthActionResult>;
+  updatePassword: (input: ResetPasswordInput) => Promise<AuthActionResult>;
   logout: () => Promise<void>;
   getIdToken: () => Promise<string | null>;
 }
@@ -122,7 +128,7 @@ function saveSession(session: SupabaseSession | null) {
 }
 
 async function requestToken(
-  grant: 'pkce' | 'refresh_token',
+  grant: 'pkce' | 'refresh_token' | 'password',
   body: Record<string, string>
 ): Promise<SupabaseSession> {
   const config = await getSupabaseConfig();
@@ -249,6 +255,100 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+
+  const signInWithEmail = useCallback(async (input: SignInEmailInput): Promise<AuthActionResult> => {
+    setAuthError(null);
+    try {
+      const next = await requestToken('password', { email: input.email.trim(), password: input.password });
+      applySession(next);
+      return { status: 'success', message: 'Connexion réussie.' };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Connexion impossible.';
+      setAuthError(message);
+      return { status: 'error', message };
+    }
+  }, [applySession]);
+
+  const signUpWithEmail = useCallback(async (input: SignUpEmailInput): Promise<AuthActionResult> => {
+    setAuthError(null);
+    try {
+      const config = await getSupabaseConfig();
+      if (!config) throw new Error('Configuration Supabase manquante.');
+      const redirectTo = new URL('/verify-email', window.location.origin).toString();
+      const response = await fetch(`${config.url}/auth/v1/signup?redirect_to=${encodeURIComponent(redirectTo)}`, {
+        method: 'POST',
+        headers: { apikey: config.key, 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ email: input.email.trim(), password: input.password, data: { full_name: input.fullName.trim(), name: input.fullName.trim() } }),
+        cache: 'no-store',
+      });
+      const payload = await response.json().catch(() => ({})) as SupabaseTokenResponse & { msg?: string; message?: string; error_description?: string };
+      if (!response.ok) throw new Error(payload.msg || payload.message || payload.error_description || 'Création du compte impossible.');
+      if (payload.access_token && payload.refresh_token) {
+        const user = mapUser(payload.user);
+        if (!user) throw new Error('Supabase n’a pas retourné une identité utilisateur valide.');
+        applySession({ access_token: payload.access_token, refresh_token: payload.refresh_token, expires_at: Date.now() + Math.max(0, payload.expires_in ?? 3600) * 1000, user });
+        return { status: 'success', message: 'Votre compte a été créé.', email: input.email.trim(), requiresEmailVerification: false };
+      }
+      if (!payload.user) throw new Error('Supabase n’a pas confirmé la création du compte.');
+      return { status: 'success', message: 'Votre compte a été créé. Consultez votre boîte e-mail pour confirmer votre adresse.', email: input.email.trim(), requiresEmailVerification: true };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Création du compte impossible.';
+      setAuthError(message);
+      return { status: 'error', message };
+    }
+  }, [applySession]);
+
+  const requestPasswordReset = useCallback(async (input: PasswordResetRequestInput): Promise<AuthActionResult> => {
+    try {
+      const config = await getSupabaseConfig();
+      if (!config) throw new Error('Configuration Supabase manquante.');
+      const redirectTo = new URL('/reset-password', window.location.origin).toString();
+      const response = await fetch(`${config.url}/auth/v1/recover?redirect_to=${encodeURIComponent(redirectTo)}`, {
+        method: 'POST', headers: { apikey: config.key, 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ email: input.email.trim() }), cache: 'no-store',
+      });
+      const payload = await response.json().catch(() => ({})) as { msg?: string; message?: string; error_description?: string };
+      if (!response.ok) throw new Error(payload.msg || payload.message || payload.error_description || 'Envoi du lien impossible.');
+      return { status: 'success', message: 'Si cette adresse correspond à un compte, un lien de récupération vient d’être envoyé.' };
+    } catch (error) {
+      return { status: 'error', message: error instanceof Error ? error.message : 'Envoi du lien impossible.' };
+    }
+  }, []);
+
+  const resendVerificationEmail = useCallback(async (email: string): Promise<AuthActionResult> => {
+    try {
+      const config = await getSupabaseConfig();
+      if (!config) throw new Error('Configuration Supabase manquante.');
+      const response = await fetch(`${config.url}/auth/v1/resend`, {
+        method: 'POST', headers: { apikey: config.key, 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ type: 'signup', email: email.trim() }), cache: 'no-store',
+      });
+      const payload = await response.json().catch(() => ({})) as { msg?: string; message?: string; error_description?: string };
+      if (!response.ok) throw new Error(payload.msg || payload.message || payload.error_description || 'Renvoi de l’e-mail impossible.');
+      return { status: 'success', message: 'Un nouvel e-mail de confirmation a été demandé.', retryAfterSeconds: 60 };
+    } catch (error) {
+      return { status: 'error', message: error instanceof Error ? error.message : 'Renvoi de l’e-mail impossible.' };
+    }
+  }, []);
+
+  const updatePassword = useCallback(async (input: ResetPasswordInput): Promise<AuthActionResult> => {
+    try {
+      const token = await getIdToken();
+      if (!token) throw new Error('Le lien de récupération est invalide ou expiré. Demandez un nouveau lien.');
+      const config = await getSupabaseConfig();
+      if (!config) throw new Error('Configuration Supabase manquante.');
+      const response = await fetch(`${config.url}/auth/v1/user`, {
+        method: 'PUT', headers: { apikey: config.key, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ password: input.newPassword }), cache: 'no-store',
+      });
+      const payload = await response.json().catch(() => ({})) as { msg?: string; message?: string; error_description?: string };
+      if (!response.ok) throw new Error(payload.msg || payload.message || payload.error_description || 'Mise à jour du mot de passe impossible.');
+      return { status: 'success', message: 'Votre mot de passe a été mis à jour. Vous pouvez maintenant vous connecter.' };
+    } catch (error) {
+      return { status: 'error', message: error instanceof Error ? error.message : 'Mise à jour du mot de passe impossible.' };
+    }
+  }, [getIdToken]);
+
   const logout = useCallback(async () => {
     const current = session;
     applySession(null);
@@ -284,6 +384,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       authReady,
       authError,
       signInWithGoogle,
+      signInWithEmail,
+      signUpWithEmail,
+      requestPasswordReset,
+      resendVerificationEmail,
+      updatePassword,
       logout,
       getIdToken,
     }}>
