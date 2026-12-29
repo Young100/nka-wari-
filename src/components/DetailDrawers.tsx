@@ -81,7 +81,17 @@ export const AccountDetailDrawer: React.FC<{
 
   if (!account) return null;
 
-  const accountTxs = transactions.filter((t) => t.accountId === account.id);
+  const accountTxs = transactions
+    .map((transaction, index) => ({ transaction, index }))
+    .filter(({ transaction }) => transaction.accountId === account.id)
+    .sort((a, b) => {
+      const aTime = Date.parse(a.transaction.occurredAt);
+      const bTime = Date.parse(b.transaction.occurredAt);
+      const safeATime = Number.isFinite(aTime) ? aTime : 0;
+      const safeBTime = Number.isFinite(bTime) ? bTime : 0;
+      return safeBTime - safeATime || b.index - a.index;
+    })
+    .map(({ transaction }) => transaction);
   const monthlyIn = accountTxs
     .filter((t) => t.direction === 'CREDIT' && t.entryKind !== 'OPENING_BALANCE')
     .reduce((sum, t) => sum + t.amount, 0);
