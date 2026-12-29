@@ -95,6 +95,6 @@ test('a complete transfer receipt keeps its total on the first A5 page', () => {
     footer: 'Document de suivi généré par Nka Wari. Conservez-le avec vos justificatifs.',
   }));
   assert.equal((pdf.match(/\/Type \/Page /g) ?? []).length, 1);
-  assert.match(pdf, /353030302046434641/); // 5 000 FCFA
-  assert.match(pdf, /1 0 0 1 [0-9.]+ ([0-9.]+) Tm <353030302046434641> Tj/);
+  assert.match(pdf, /35203030302046434641/); // 5 000 FCFA
+  assert.match(pdf, /1 0 0 1 [0-9.]+ ([0-9.]+) Tm <35203030302046434641> Tj/);
 });
