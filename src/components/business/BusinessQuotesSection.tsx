@@ -1,11 +1,12 @@
 import React from 'react';
-import { Loader2, Plus } from 'lucide-react';
-import type { QuoteItem } from '../../shared/types.ts';
+import { Download, Loader2, Plus } from 'lucide-react';
+import type { BusinessSpace, QuoteItem } from '../../shared/types.ts';
 import type {
   ModuleLoadMap,
   WorkspaceModuleKey,
 } from '../../hooks/useWorkspaceController.ts';
 import { formatMoney, formatShortDate, maskAmount } from '../../utils/format.ts';
+import { downloadA5Pdf } from '../../utils/pdf-document.ts';
 import {
   EmptyState,
   MetricCard,
@@ -15,6 +16,7 @@ import {
 } from '../ui/FinancialComponents.tsx';
 
 export interface BusinessQuotesSectionProps {
+  business?: BusinessSpace | null;
   scopedQuotes: QuoteItem[];
   pendingQuotesXof: number;
   hideBalances: boolean;
@@ -29,6 +31,7 @@ export interface BusinessQuotesSectionProps {
 }
 
 export const BusinessQuotesSection: React.FC<BusinessQuotesSectionProps> = ({
+  business,
   scopedQuotes,
   pendingQuotesXof,
   hideBalances,
@@ -157,21 +160,59 @@ export const BusinessQuotesSection: React.FC<BusinessQuotesSectionProps> = ({
                             {maskAmount(formatMoney(q.amount, q.currency), hideBalances, q.currency)}
                           </td>
                           <td className="py-3 px-5 text-right whitespace-nowrap">
-                            {q.status !== 'Converti' ? (
+                            <div className="inline-flex items-center justify-end gap-3">
                               <button
                                 type="button"
-                                disabled={isActionLoading}
-                                onClick={() => onConvertQuoteToInvoice(q)}
-                                className="inline-flex items-center gap-1 text-xs font-semibold text-[#176C89] dark:text-[#48A9C9] hover:underline disabled:opacity-60"
+                                onClick={() => downloadA5Pdf({
+                                  kind: 'DEVIS',
+                                  title: 'Devis commercial',
+                                  reference: q.reference ?? q.id,
+                                  date: formatShortDate(q.issuedAt),
+                                  status: q.status,
+                                  issuerName: business?.name ?? 'Émetteur',
+                                  issuerDetails: [
+                                    business?.legalForm,
+                                    business?.ifuNumber ? `IFU : ${business.ifuNumber}` : undefined,
+                                    business?.rccmNumber ? `RCCM : ${business.rccmNumber}` : undefined,
+                                    business?.countryCode,
+                                  ].filter((value): value is string => Boolean(value)),
+                                  recipientName: q.clientName,
+                                  rows: [
+                                    { label: 'Valable jusqu’au', value: formatShortDate(q.validUntil) },
+                                    ...(q.paymentConditions ? [{ label: 'Conditions de paiement', value: q.paymentConditions }] : []),
+                                  ],
+                                  items: (q.lines ?? []).map((item) => ({
+                                    description: item.description,
+                                    quantity: item.quantity,
+                                    unitPrice: item.unitPrice,
+                                    total: item.quantity * item.unitPrice,
+                                  })),
+                                  totalLabel: 'TOTAL DU DEVIS',
+                                  totalValue: formatMoney(q.amount, q.currency),
+                                  footer: 'Devis généré par Nka Wari. Sous réserve des conditions convenues entre les parties.',
+                                }, `devis-${q.reference ?? q.id}`)}
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-[#667085] hover:text-[#176C89] dark:text-[#AAB6C5] dark:hover:text-[#48A9C9]"
+                                aria-label={`Télécharger le devis ${q.reference ?? q.id} en PDF A5`}
                               >
-                                {busyActionId === `convert-quote-${q.id}` && (
-                                  <Loader2 className="w-3 h-3 animate-spin" />
-                                )}
-                                Convertir en facture
+                                <Download className="w-3.5 h-3.5" />
+                                PDF
                               </button>
-                            ) : (
-                              <span className="text-[11px] text-[#667085]">Facture émise</span>
-                            )}
+                              {q.status !== 'Converti' ? (
+                                <button
+                                  type="button"
+                                  disabled={isActionLoading}
+                                  onClick={() => onConvertQuoteToInvoice(q)}
+                                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#176C89] dark:text-[#48A9C9] hover:underline disabled:opacity-60"
+                                >
+                                  {busyActionId === `convert-quote-${q.id}` && (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  )}
+                                  Convertir en facture
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-[#667085]">Facture émise</span>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))}
