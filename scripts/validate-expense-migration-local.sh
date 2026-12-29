@@ -186,4 +186,11 @@ ORDER BY p.proname;
 SQL
 
 echo "Schema reconstruction and expense migration completed."
-echo "This is a structural replay only. It does not modify the hosted project or run synthetic financial transactions."
+
+LIVE_SCHEMA_TESTS="$ROOT/tests/supabase-expense-lifecycle/reconstructed-schema-assertions.sql"
+[[ -f "$LIVE_SCHEMA_TESTS" ]] || { echo "Missing reconstructed-schema tests: $LIVE_SCHEMA_TESTS" >&2; exit 5; }
+echo "Running synthetic expense lifecycle tests against the reconstructed hosted schema..."
+"${PSQL[@]}" -f "$LIVE_SCHEMA_TESTS"
+
+echo "Reconstructed hosted-schema expense lifecycle tests completed."
+echo "All synthetic rows are rolled back; the hosted project is never contacted or modified."
