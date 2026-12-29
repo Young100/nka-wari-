@@ -32,6 +32,15 @@ begin
  exception when check_violation then null;
  end;
 
+ begin
+  insert into public.transactions(workspace_id,workspace_type,activity_id,transaction_type,status,amount,currency,financial_account_id,created_by)
+  values ('20000000-0000-0000-0000-000000000001','business','30000000-0000-0000-0000-000000000001','expense','draft',40000,'XOF','40000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001')
+  returning id into v_expense_id;
+  perform app_private.validate_transaction(v_expense_id);
+  raise exception 'Expected a manual expense to preserve funds reserved for an engaged expense';
+ exception when check_violation then null;
+ end;
+
  insert into public.transactions(workspace_id,workspace_type,activity_id,transaction_type,status,amount,currency,financial_account_id,created_by)
  values ('20000000-0000-0000-0000-000000000001','business','30000000-0000-0000-0000-000000000001','transfer','draft',20000,'XOF','40000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001')
  returning id into v_expense_id;
