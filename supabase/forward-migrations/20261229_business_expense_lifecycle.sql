@@ -15,6 +15,7 @@ create table if not exists public.business_expenses (
   amount numeric(20,4) not null check (amount > 0),
   currency text not null check (currency ~ '^[A-Z]{3}$'),
   status text not null check (status in ('committed','payable','paid','cancelled')),
+  requested_status text not null check (requested_status in ('committed','payable','paid')),
   reservation_account_id uuid,
   due_date date,
   idempotency_key uuid not null,
@@ -139,8 +140,10 @@ begin
  if actor_id is null then raise exception 'Authentication required' using errcode='42501'; end if;
  if target_idempotency_key is null then raise exception 'Idempotency key is required' using errcode='22023'; end if;
 
- select * into existing_payment from public.business_expense_payments
- where idempotency_key=target_idempotency_key;
+ select p.* into existing_payment from public.business_expense_payments p
+ join public.business_expenses e on e.id=p.expense_id
+ where p.idempotency_key=target_idempotency_key
+  and app_private.has_permission('transactions.read',e.workspace_id,e.activity_id);
  if found then
   if existing_payment.expense_id<>target_expense_id
    or existing_payment.financial_account_id<>target_financial_account_id
@@ -153,6 +156,21 @@ begin
 
  select * into expense_row from public.business_expenses where id=target_expense_id for update;
  if not found then raise exception 'Business expense not found' using errcode='P0002'; end if;
+ -- Recheck after taking the expense lock: concurrent retries with the same key
+ -- must return the committed payment instead of attempting a second debit.
+ select p.* into existing_payment from public.business_expense_payments p
+ join public.business_expenses e on e.id=p.expense_id
+ where p.idempotency_key=target_idempotency_key
+  and app_private.has_permission('transactions.read',e.workspace_id,e.activity_id);
+ if found then
+  if existing_payment.expense_id<>target_expense_id
+   or existing_payment.financial_account_id<>target_financial_account_id
+   or (target_amount is not null and existing_payment.amount<>target_amount) then
+   raise exception 'Idempotency key conflict' using errcode='23505';
+  end if;
+  return jsonb_build_object('expense_id',existing_payment.expense_id,'payment_id',existing_payment.id,
+    'transaction_id',existing_payment.transaction_id,'amount',existing_payment.amount,'idempotent_replay',true);
+ end if;
  if not app_private.has_permission('transactions.create',expense_row.workspace_id,expense_row.activity_id)
   or not app_private.has_permission('transactions.validate',expense_row.workspace_id,expense_row.activity_id) then
   raise exception 'Missing permission to pay business expense' using errcode='42501';
@@ -177,7 +195,8 @@ begin
  select coalesce(sum(p.amount),0) into already_paid
  from public.business_expense_payments p where p.expense_id=expense_row.id;
  payment_amount:=coalesce(target_amount,expense_row.amount-already_paid);
- if payment_amount<=0 or payment_amount>expense_row.amount-already_paid then
+ if payment_amount<=0 or payment_amount>expense_row.amount-already_paid
+  or (expense_row.currency='XOF' and payment_amount<>trunc(payment_amount)) then
   raise exception 'Payment amount exceeds the outstanding expense amount' using errcode='22023';
  end if;
 
@@ -256,7 +275,8 @@ begin
  if actor_id is null then raise exception 'Authentication required' using errcode='42501'; end if;
  if target_idempotency_key is null then raise exception 'Idempotency key is required' using errcode='22023'; end if;
  if target_status not in ('committed','payable','paid') then raise exception 'Invalid expense status' using errcode='22023'; end if;
- if target_amount is null or target_amount<=0 or target_amount>9999999999999999.9999 then
+ if target_amount is null or target_amount<=0 or target_amount>9999999999999999.9999
+  or (target_currency='XOF' and target_amount<>trunc(target_amount)) then
   raise exception 'Invalid expense amount' using errcode='22023';
  end if;
  if target_currency not in ('XOF','EUR','USD') then raise exception 'Invalid expense currency' using errcode='22023'; end if;
@@ -279,7 +299,8 @@ begin
  select * into existing_row from public.business_expenses
  where workspace_id=target_workspace_id and idempotency_key=target_idempotency_key;
  if found then
-  if existing_row.activity_id<>target_activity_id or existing_row.label<>btrim(target_label)
+  if existing_row.activity_id<>target_activity_id or existing_row.requested_status<>target_status
+   or existing_row.due_date is distinct from target_due_date or existing_row.label<>btrim(target_label)
    or existing_row.supplier_name<>btrim(target_supplier_name) or existing_row.category<>btrim(target_category)
    or existing_row.amount<>target_amount or existing_row.currency<>target_currency
    or (existing_row.status='committed' and existing_row.reservation_account_id is distinct from target_reservation_account_id) then
@@ -313,11 +334,12 @@ begin
 
  insert into public.business_expenses(
   workspace_id,workspace_type,activity_id,label,supplier_name,category,amount,currency,
-  status,reservation_account_id,due_date,idempotency_key,created_by
+  status,requested_status,reservation_account_id,due_date,idempotency_key,created_by
  ) values (
   target_workspace_id,'business',target_activity_id,btrim(target_label),btrim(target_supplier_name),
   btrim(target_category),target_amount,target_currency,
   case when target_status='paid' then 'payable' else target_status end,
+  target_status,
   case when target_status='committed' then target_reservation_account_id else null end,
   target_due_date,target_idempotency_key,actor_id
  ) returning * into expense_row;
