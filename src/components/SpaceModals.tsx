@@ -227,7 +227,7 @@ export const SpaceModals: React.FC<SpaceModalsProps> = ({
     setTxAmount('');
     setTxLabel('');
     setTxChannel('MOBILE_MONEY_MANUAL');
-    setTxDate(new Date().toISOString().slice(0, 10));
+    setTxDate(toLocalDateTimeInput());
     setTxAttachment('');
 
     if (modal === 'new_income') {
