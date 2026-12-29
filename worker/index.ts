@@ -957,7 +957,7 @@ async function listBusinessExpenses(request: Request, env: Env): Promise<Respons
     let payments: JsonRecord[] = [];
     if (ids.length) {
       payments = await supabaseRequest<JsonRecord[]>(config, auth.token, "business_expense_payments", {
-        select: "id,expense_id,financial_account_id,transaction_id,amount,currency,idempotency_key,paid_at",
+        select: "expense_id,amount",
         expense_id: "in.(" + ids.join(",") + ")",
         order: "paid_at.asc",
       });
