@@ -13,7 +13,7 @@ create table if not exists public.business_suppliers (
   workspace_id uuid not null,
   workspace_type text not null default 'business' check (workspace_type = 'business'),
   name text not null check (char_length(btrim(name)) between 1 and 180),
-  normalized_name text not null check (normalized_name = lower(btrim(normalized_name))),
+  normalized_name text not null check (normalized_name = lower(btrim(name))),
   created_by uuid not null references auth.users(id) on delete restrict,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
