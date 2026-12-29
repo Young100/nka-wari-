@@ -39,6 +39,15 @@ export function formatShortDate(isoOrYmd: string): string {
   }).format(date);
 }
 
+export function formatShortDateTime(isoOrYmd: string): string {
+  const date = new Date(isoOrYmd);
+  if (Number.isNaN(date.getTime())) return isoOrYmd;
+  return new Intl.DateTimeFormat('fr-FR', {
+    day: '2-digit', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(date);
+}
+
 export function formatChannelLabel(channel: TransactionChannel | string): string {
   switch (channel) {
     case 'MOBILE_MONEY_MANUAL':
