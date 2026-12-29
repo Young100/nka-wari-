@@ -640,6 +640,119 @@ async function createLedgerAccount(request: Request, env: Env): Promise<Response
 }
 
 
+async function createLedgerTransfer(request: Request, env: Env): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const match = /^Bearer\\s+(\\S+)$/i.exec(request.headers.get("Authorization") ?? "");
+  if (!match || match[1].length > 16_384) return json({ error: "UNAUTHORIZED" }, 401);
+
+  let body: unknown;
+  try { body = await request.json(); } catch {
+    return json({ error: "INVALID_REQUEST", message: "Corps JSON invalide." }, 400);
+  }
+  if (!isRecord(body)) return json({ error: "INVALID_REQUEST" }, 400);
+
+  const sourceAccountId = typeof body.sourceAccountId === "string" ? body.sourceAccountId.trim() : "";
+  const targetAccountId = typeof body.targetAccountId === "string" ? body.targetAccountId.trim() : "";
+  const transferGroupId = typeof body.transferGroupId === "string" ? body.transferGroupId.trim().toLowerCase() : "";
+  const amountRaw = body.amount;
+  const amount = typeof amountRaw === "number" ? amountRaw
+    : typeof amountRaw === "string" && amountRaw.trim() ? Number(amountRaw.trim()) : NaN;
+  const label = typeof body.label === "string" ? body.label.trim() : "";
+  const rawDate = typeof body.occurredAt === "string" ? body.occurredAt.trim() : "";
+  const occurredAt = new Date(rawDate);
+  const feesRaw = body.fees;
+  const fees = feesRaw === undefined || feesRaw === null || feesRaw === "" ? 0 : Number(feesRaw);
+  const exchangeRate = body.exchangeRate === undefined || body.exchangeRate === null || body.exchangeRate === ""
+    ? 1 : Number(body.exchangeRate);
+
+  if (!UUID_PATTERN.test(sourceAccountId) || !UUID_PATTERN.test(targetAccountId)
+    || !UUID_PATTERN.test(transferGroupId) || transferGroupId === "00000000-0000-0000-0000-000000000000") {
+    return json({ error: "INVALID_TRANSFER_ACCOUNTS_OR_KEY", message: "Comptes ou clé d’idempotence invalides." }, 400);
+  }
+  if (sourceAccountId === targetAccountId) {
+    return json({ error: "INVALID_TRANSFER_ACCOUNTS", message: "Les comptes source et destination doivent être différents." }, 400);
+  }
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 9_999_999_999_999_999.99
+    || Math.abs(amount - Number(amount.toFixed(2))) > 1e-9) {
+    return json({ error: "INVALID_TRANSFER_AMOUNT", message: "Le montant doit être positif et limité à deux décimales." }, 400);
+  }
+  if (!label || label.length > 180) return json({ error: "INVALID_TRANSFER_LABEL" }, 400);
+  if (!rawDate || !rawDate.includes("T") || Number.isNaN(occurredAt.getTime())
+    || occurredAt.getUTCFullYear() < 2000 || occurredAt.getUTCFullYear() > 9999) {
+    return json({ error: "INVALID_TRANSFER_DATE" }, 400);
+  }
+  if (!Number.isFinite(fees) || fees !== 0 || !Number.isFinite(exchangeRate) || exchangeRate !== 1
+    || body.transferScope === "INTER_SPACE") {
+    return json({ error: "UNSUPPORTED_INTERNAL_TRANSFER_OPTIONS", message: "Un transfert interne exige zéro frais et aucune conversion de devise." }, 400);
+  }
+
+  const token = match[1];
+  try {
+    const identityResponse = await fetch(config.url + "/auth/v1/user", {
+      method: "GET", cache: "no-store", redirect: "manual",
+      signal: AbortSignal.timeout(8_000),
+      headers: { apikey: config.key, Authorization: "Bearer " + token, Accept: "application/json" },
+    });
+    if (identityResponse.status === 401 || identityResponse.status === 403) return json({ error: "UNAUTHORIZED" }, 401);
+    if (!identityResponse.ok) return json({ error: "AUTH_UNAVAILABLE" }, 503);
+    const identity: unknown = await identityResponse.json();
+    if (!isRecord(identity) || typeof identity.id !== "string" || !UUID_PATTERN.test(identity.id)) {
+      return json({ error: "UNAUTHORIZED" }, 401);
+    }
+
+    const rpc = await fetch(new URL("/rest/v1/rpc/create_internal_transfer", config.url), {
+      method: "POST", cache: "no-store", redirect: "manual",
+      signal: AbortSignal.timeout(15_000),
+      headers: {
+        apikey: config.key, Authorization: "Bearer " + token,
+        Accept: "application/json", "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        p_source_account_id: sourceAccountId,
+        p_target_account_id: targetAccountId,
+        p_amount: String(amountRaw),
+        p_label: label,
+        p_transfer_group_id: transferGroupId,
+        p_occurred_at: occurredAt.toISOString(),
+      }),
+    });
+    if (!rpc.ok) {
+      let code: string | null = null;
+      try {
+        const data: unknown = await rpc.json();
+        if (isRecord(data) && typeof data.code === "string") code = data.code;
+      } catch { /* Keep the public error response minimal. */ }
+      const status = code === "42501" ? 403
+        : code === "P0002" || code === "23503" ? 404
+        : code === "23505" || code === "55000" ? 409
+        : code === "22023" || code === "23514" ? 400 : 503;
+      return json({
+        error: "TRANSFER_CREATION_FAILED",
+        upstreamCode: code,
+        message: code === "42501" ? "Vous ne disposez pas des autorisations nécessaires."
+          : code === "P0002" || code === "23503" ? "Compte source ou destination introuvable ou inaccessible."
+          : code === "23505" ? "Cette clé d’idempotence est déjà utilisée pour une autre opération."
+          : code === "55000" ? "Le transfert existant n’est pas dans un état cohérent pour être repris."
+          : code === "22023" || code === "23514" ? "Les données du transfert sont invalides ou incompatibles avec les règles comptables."
+          : "Supabase n’a pas pu enregistrer le transfert.",
+      }, status);
+    }
+
+    const created: unknown = await rpc.json();
+    if (!isRecord(created) || created.transferGroupId !== transferGroupId || created.entriesCount !== 2) {
+      return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
+    }
+    return json(created, created.idempotentReplay === true ? 200 : 201);
+  } catch (error) {
+    return json({
+      error: "TRANSFER_CREATION_UNAVAILABLE",
+      diagnostic: error instanceof Error ? error.name : "UNKNOWN_ERROR",
+      message: "Le service de transfert est temporairement indisponible.",
+    }, 503);
+  }
+}
+
 async function createLedgerTransaction(request: Request, env: Env): Promise<Response> {
   const config = readConfig(env);
   if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
@@ -780,6 +893,10 @@ const worker = {
 
     if (pathname === "/api/ledger/transactions" && request.method === "POST") {
       return createLedgerTransaction(request, env);
+    }
+
+    if (pathname === "/api/ledger/transfers" && request.method === "POST") {
+      return createLedgerTransfer(request, env);
     }
 
     if (pathname === "/api/ledger/accounts" && request.method === "POST") {
