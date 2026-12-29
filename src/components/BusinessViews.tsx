@@ -277,7 +277,7 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
     const grouped = new Map<string, SupplierProfile>();
     for (const expense of scopedExpenses) {
       if (expense.stage !== 'Dette fournisseur') continue;
-      const identity = expense.supplierId || `legacy:${expense.businessSpaceId}:${expense.vendor.trim().toLocaleLowerCase()}`;
+      const identity = expense.supplierId || `legacy:${expense.businessSpaceId}:${expense.vendor.trim().toLowerCase()}`;
       const key = `${identity}:${expense.currency}`;
       const existing = grouped.get(key);
       const paid = expense.paidAmount ?? 0;
