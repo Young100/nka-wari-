@@ -271,6 +271,32 @@ export const BudgetModal: React.FC<{
             />
             <span>Reporter le solde restant à la fin de la période</span>
           </label>
+          {stage !== 'Dette fournisseur' && (
+            <div>
+              <label className="block text-xs font-medium text-[#667085] mb-1">
+                {stage === 'Engagée' ? 'Compte à réserver' : 'Compte ayant effectué le paiement'}
+              </label>
+              <select
+                required
+                value={accountId}
+                onChange={(e) => setAccountId(e.target.value)}
+                className={inputClass}
+                disabled={submitting}
+              >
+                <option value="">Sélectionner un compte financier</option>
+                {accounts
+                  .filter((account) => account.status !== 'ARCHIVÉ')
+                  .map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name} · {account.currency}
+                    </option>
+                  ))}
+              </select>
+              {accounts.filter((account) => account.status !== 'ARCHIVÉ').length === 0 && (
+                <p className="mt-1 text-[11px] text-[#B9314F]">Aucun compte actif disponible dans cette activité.</p>
+              )}
+            </div>
+          )}
           <div className="flex justify-end gap-2 pt-3 border-t border-[#E4E7EC] dark:border-[#29384A]">
             <button
               type="button"
@@ -1549,6 +1575,7 @@ export const BusinessPaymentModal: React.FC<{
 export const BusinessExpenseModal: React.FC<{
   open: boolean;
   onClose: () => void;
+  accounts: FinancialAccount[];
   onSave: (payload: {
     label: string;
     vendor: string;
@@ -1556,8 +1583,9 @@ export const BusinessExpenseModal: React.FC<{
     amount: number;
     stage: 'Payée' | 'Dette fournisseur' | 'Engagée';
     channel: TransactionChannel;
+    accountId?: string | null;
   }) => Promise<void> | void;
-}> = ({ open, onClose, onSave }) => {
+}> = ({ open, onClose, accounts, onSave }) => {
   const {
     loading: submitting,
     error,
@@ -1574,6 +1602,7 @@ export const BusinessExpenseModal: React.FC<{
   const [amount, setAmount] = useState('');
   const [stage, setStage] = useState<'Payée' | 'Dette fournisseur' | 'Engagée'>('Payée');
   const [channel, setChannel] = useState<TransactionChannel>('BANK_TRANSFER');
+  const [accountId, setAccountId] = useState('');
   const [fieldErrors, setFieldErrors] = useState<ValidationFieldErrors>({});
 
   const prevOpenRef = useRef(false);
@@ -1591,6 +1620,7 @@ export const BusinessExpenseModal: React.FC<{
     setAmount('');
     setStage('Payée');
     setChannel('BANK_TRANSFER');
+    setAccountId('');
   }, [open, clearError]);
 
   const handleSafeClose = () => {
@@ -1637,6 +1667,7 @@ export const BusinessExpenseModal: React.FC<{
         amount: validation.data.amount,
         stage: validation.data.stage,
         channel: validation.data.channel,
+        accountId: validation.data.stage === 'Dette fournisseur' ? null : accountId || null,
       });
     });
 
