@@ -280,7 +280,7 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
       const identity = expense.supplierId || `legacy:${expense.businessSpaceId}:${expense.vendor.trim().toLocaleLowerCase()}`;
       const key = `${identity}:${expense.currency}`;
       const existing = grouped.get(key);
-      const paid = expense.paidAmount ?? (expense.stage === 'Payée' ? expense.amount : 0);
+      const paid = expense.paidAmount ?? 0;
       if (existing) {
         existing.totalAmount += expense.amount;
         existing.paidAmount += paid;
