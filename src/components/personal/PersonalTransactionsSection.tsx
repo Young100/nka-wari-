@@ -8,6 +8,7 @@ import type {
 import {
   formatChannelLabel,
   formatMoney,
+  formatShortTime,
   maskAmount,
 } from '../../utils/format.ts';
 import type { ModalKind } from '../SpaceModals.tsx';
@@ -267,7 +268,7 @@ export const PersonalTransactionsSection: React.FC<PersonalTransactionsSectionPr
                                     {tx.referenceCode}
                                   </span>
                                 ) : null}
-                                {tx.accountName} · {tx.category} · {formatChannelLabel(tx.channel)}
+                                {formatShortTime(tx.occurredAt)} · {tx.accountName} · {tx.category} · {formatChannelLabel(tx.channel)}
                               </p>
                             </div>
                           </div>
