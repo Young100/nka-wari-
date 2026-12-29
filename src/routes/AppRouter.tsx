@@ -233,12 +233,8 @@ export const AppRouter: React.FC = () => {
         <Route path={ROUTES.AUTH.VERIFY_EMAIL} element={<VerifyEmailPage />} />
         <Route path={ROUTES.AUTH.RESET_PASSWORD} element={<ResetPasswordPage />} />
       </Route>
+      <Route path={ROUTES.ROOT} element={<Navigate to={hasCompletedIntro() ? ROUTES.PERSONAL.OVERVIEW : ROUTES.AUTH.INTRO} replace />} />
       <Route element={<AppShellLayout />}>
-        <Route
-          path={ROUTES.ROOT}
-          element={<Navigate to={hasCompletedIntro() ? ROUTES.PERSONAL.OVERVIEW : ROUTES.AUTH.INTRO} replace />}
-        />
-
         {/* Espace Personnel */}
         <Route path={ROUTES.PERSONAL.ROOT} element={<PersonalSpaceLayout />}>
           <Route
