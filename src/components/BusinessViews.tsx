@@ -294,7 +294,7 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
         }
       } else {
         grouped.set(key, {
-          id: identity,
+          id: key,
           businessSpaceId: expense.businessSpaceId,
           name: expense.vendor,
           category: expense.category,
