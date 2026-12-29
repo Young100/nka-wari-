@@ -31,8 +31,27 @@ ACTUAL_SHA="$(sha256sum "$SCHEMA_DUMP" | awk '{print $1}')"
 }
 
 PSQL=(psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1)
+
+# Defense in depth: only the explicitly named disposable database on a
+# loopback/local-socket PostgreSQL server is accepted. This prevents an
+# accidental DATABASE_URL from ever applying DDL to a hosted project.
+TARGET_DB="$("${PSQL[@]}" -Atc "SELECT current_database()")"
+if [[ "$TARGET_DB" != "nka_wari_expense_validation" ]]; then
+  echo "Refusing database '$TARGET_DB'. Create and use exactly: nka_wari_expense_validation" >&2
+  exit 4
+fi
+SERVER_ADDR="$("${PSQL[@]}" -Atc "SELECT coalesce(inet_server_addr()::text, 'local-socket')")"
+case "$SERVER_ADDR" in
+  127.0.0.1|::1|local-socket) ;;
+  *)
+    echo "Refusing non-local PostgreSQL server address: $SERVER_ADDR" >&2
+    echo "Use a local PostgreSQL instance only. Nothing was changed." >&2
+    exit 4
+    ;;
+esac
+
 SERVER_VERSION="$("${PSQL[@]}" -Atc "SHOW server_version_num")"
-echo "Target PostgreSQL server_version_num=$SERVER_VERSION"
+echo "Target database=$TARGET_DB server=$SERVER_ADDR PostgreSQL server_version_num=$SERVER_VERSION"
 
 # Refuse non-empty public/app_private schemas. Never drop or reset anything.
 EXISTING="$("${PSQL[@]}" -Atc "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('public','app_private') AND c.relkind IN ('r','p','v','m','S','f')")"
