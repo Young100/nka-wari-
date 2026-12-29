@@ -276,10 +276,41 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
     [expenses, business, selectedActivityId]
   );
 
-  const scopedSuppliers = useMemo(
-    () => filterScopedSuppliers(suppliers, business?.id),
-    [suppliers, business]
-  );
+  // Supplier cards are projections of the canonical supplier FK and its
+  // expense/payment ledger, never a separately mutable payable balance.
+  const scopedSuppliers = useMemo(() => {
+    const grouped = new Map<string, SupplierProfile>();
+    for (const expense of scopedExpenses) {
+      const identity = expense.supplierId || `legacy:${expense.businessSpaceId}:${expense.vendor.trim().toLocaleLowerCase()}`;
+      const key = `${identity}:${expense.currency}`;
+      const existing = grouped.get(key);
+      const paid = expense.paidAmount ?? (expense.stage === 'Payée' ? expense.amount : 0);
+      if (existing) {
+        existing.totalAmount += expense.amount;
+        existing.paidAmount += paid;
+        if (expense.dueDate && (!existing.dueDate || expense.dueDate < existing.dueDate)) {
+          existing.dueDate = expense.dueDate;
+        }
+      } else {
+        grouped.set(key, {
+          id: identity,
+          businessSpaceId: expense.businessSpaceId,
+          name: expense.vendor,
+          category: expense.category,
+          phone: '',
+          city: '',
+          invoiceRef: '',
+          totalAmount: expense.amount,
+          paidAmount: paid,
+          dueDate: expense.dueDate ?? '',
+          currency: expense.currency,
+        });
+      }
+    }
+    return [...grouped.values()].sort(
+      (left, right) => (right.totalAmount - right.paidAmount) - (left.totalAmount - left.paidAmount)
+    );
+  }, [scopedExpenses]);
 
   const scopedRecurring = useMemo(
     () => filterScopedRecurringExpenses(recurringExpenses, business?.id),
@@ -584,11 +615,6 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
           onOpenExpenseModal={() => setExpenseModalOpen(true)}
           onPayExpense={(expenseId, accountId, amount) => void runInlineAction(`pay-exp-${expenseId}`, () => onPayBusinessExpense(expenseId, accountId, amount))}
           onCancelExpense={(expenseId) => void runInlineAction(`cancel-exp-${expenseId}`, () => onCancelBusinessExpense(expenseId))}
-          onPaySupplierPartial={(supplierId, amount) =>
-            void runInlineAction(`pay-sup-${supplierId}`, () =>
-              onPaySupplierPartial(supplierId, amount)
-            )
-          }
         />
       )}
 
