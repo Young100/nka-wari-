@@ -146,7 +146,8 @@ begin
  select p.* into existing_payment from public.business_expense_payments p
  join public.business_expenses e on e.id=p.expense_id
  where p.idempotency_key=target_idempotency_key
-  and app_private.has_permission('transactions.read',e.workspace_id,e.activity_id);
+  and app_private.has_permission('transactions.create',e.workspace_id,e.activity_id)
+  and app_private.has_permission('transactions.validate',e.workspace_id,e.activity_id);
  if found then
   if existing_payment.expense_id<>target_expense_id
    or existing_payment.financial_account_id<>target_financial_account_id
@@ -164,7 +165,8 @@ begin
  select p.* into existing_payment from public.business_expense_payments p
  join public.business_expenses e on e.id=p.expense_id
  where p.idempotency_key=target_idempotency_key
-  and app_private.has_permission('transactions.read',e.workspace_id,e.activity_id);
+  and app_private.has_permission('transactions.create',e.workspace_id,e.activity_id)
+  and app_private.has_permission('transactions.validate',e.workspace_id,e.activity_id);
  if found then
   if existing_payment.expense_id<>target_expense_id
    or existing_payment.financial_account_id<>target_financial_account_id
