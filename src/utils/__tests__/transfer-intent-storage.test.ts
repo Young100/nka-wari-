@@ -211,6 +211,67 @@ describe('C.1-FIX-02 — Module sessionStorage transfer-intent-storage', () => {
     assert.equal(afterClean.status, 'EMPTY');
   });
 
+  it('3b. Autorise la reprise d’un conflit serveur uniquement avec la même empreinte canonique', () => {
+    const mem = createMemoryStorage();
+    const storage = createBrowserTransferIntentStorage(mem);
+    const accounts = makeAccounts();
+    const payload = makePayload();
+    const fingerprint = buildCanonicalTransferAttemptFingerprint(payload, payload);
+    const context = buildTransferIntentSpaceContext({
+      mode: 'AUTHENTICATED',
+      spaceKind: 'PERSONAL',
+      activeBusinessId: null,
+      personalSpaceId: 'pers-1',
+      accounts,
+      sourceAccountId: payload.sourceAccountId,
+      targetAccountId: payload.targetAccountId,
+    });
+
+    assert.equal(storage.saveInitiated({
+      mode: 'AUTHENTICATED',
+      ownerUid: 'user-1',
+      spaceContext: context,
+      payload,
+      fingerprint,
+    }).ok, true);
+
+    assert.equal(storage.markConflict({
+      mode: 'AUTHENTICATED',
+      ownerUid: 'user-1',
+      transferGroupId: payload.transferGroupId,
+      errorMessage: 'HTTP 409 unique index conflict',
+    }).ok, true);
+
+    const samePayloadRetry = storage.saveInitiated({
+      mode: 'AUTHENTICATED',
+      ownerUid: 'user-1',
+      spaceContext: context,
+      payload,
+      fingerprint,
+    });
+    assert.equal(samePayloadRetry.ok, true);
+    if (samePayloadRetry.ok) assert.equal(samePayloadRetry.intent.state, 'INITIATED');
+
+    storage.markConflict({
+      mode: 'AUTHENTICATED',
+      ownerUid: 'user-1',
+      transferGroupId: payload.transferGroupId,
+      errorMessage: 'Conflit à nouveau',
+    });
+
+    const changedPayload = makePayload({ amount: 76000 });
+    const changedFingerprint = buildCanonicalTransferAttemptFingerprint(changedPayload);
+    const changedRetry = storage.saveInitiated({
+      mode: 'AUTHENTICATED',
+      ownerUid: 'user-1',
+      spaceContext: context,
+      payload: changedPayload,
+      fingerprint: changedFingerprint,
+    });
+    assert.equal(changedRetry.ok, false);
+    if (!changedRetry.ok) assert.equal(changedRetry.status, 'CONFLICT');
+  });
+
   it('4. Classe correctement rejet définitif (400/403/404) vs erreur incertaine (réseau/timeout/5xx) vs conflit (409)', () => {
     assert.equal(
       classifyTransferFailure(

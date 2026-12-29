@@ -483,8 +483,10 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
     });
   };
 
+  // A persisted CONFLICT may be retried only with its exact restored
+  // payload. Controller/storage fingerprint checks keep changed requests blocked.
   const isHardBlockedByPersistence =
-    effectiveIntentState.status === 'CONFLICT' ||
+    (effectiveIntentState.status === 'CONFLICT' && !effectiveIntentState.intent) ||
     effectiveIntentState.status === 'EXPIRED' ||
     effectiveIntentState.status === 'CORRUPTED' ||
     effectiveIntentState.status === 'UNAVAILABLE' ||

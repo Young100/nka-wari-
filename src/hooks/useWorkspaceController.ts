@@ -542,14 +542,10 @@ export async function executeTransferWithSync(params: {
     if (loaded.status === 'EXPIRED') {
       throw new AppError(loaded.message, { code: 'CONFLICT', retryable: false });
     }
-    if (loaded.status === 'CONFLICT') {
-      throw new AppError(loaded.message, {
-        code: 'CONFLICT',
-        status: 409,
-        retryable: false,
-      });
-    }
-    if (loaded.status === 'RESTORED' && params.initiatedAttempts) {
+    if (
+      (loaded.status === 'RESTORED' || loaded.status === 'CONFLICT') &&
+      params.initiatedAttempts
+    ) {
       params.initiatedAttempts.set(loaded.intent.transferGroupId, {
         transferGroupId: loaded.intent.transferGroupId,
         fingerprint: loaded.intent.fingerprint,
