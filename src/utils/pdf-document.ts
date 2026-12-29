@@ -133,7 +133,7 @@ export function buildA5Pdf(document: A5PdfDocument): Uint8Array {
 
   const startPage = (continuation: boolean) => {
     stream = '';
-    stream += fillRect(0, 510, PAGE_WIDTH, 85.28, DEEP_NAVY);
+    stream += fillRect(0, 425, PAGE_WIDTH, PAGE_HEIGHT - 425, DEEP_NAVY);
     stream += text(MARGIN, 565, 'NKA WARI', 16, true, WHITE);
     stream += rightText(RIGHT, 565, 'DOCUMENT FINANCIER', 7, true, 'B9DCE8');
     stream += line(MARGIN, 548, RIGHT, 548, BURGUNDY, 2.2);
