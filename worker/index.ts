@@ -266,6 +266,9 @@ async function getSpacesOverview(request: Request, env: Env): Promise<Response> 
       error: "WORKSPACE_OVERVIEW_UNAVAILABLE",
       message: "Le Worker n’a pas pu joindre Supabase ou traiter sa réponse.",
       diagnostic: error instanceof Error ? error.name : "UNKNOWN_ERROR",
+      diagnosticMessage: error instanceof Error
+        ? error.message.slice(0, 240)
+        : String(error).slice(0, 240),
       stage: diagnosticStage,
     }, 503);
   }
