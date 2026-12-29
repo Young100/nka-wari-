@@ -212,18 +212,14 @@ export function filterOverdueInvoices(
   return scopedInvoices.filter((i) => i.status === 'EN_RETARD');
 }
 
-export function computeSupplierDebtsXof(
-  scopedExpenses: ExpenseItem[],
-  scopedSuppliers: SupplierProfile[]
-): number {
-  const expDebts = scopedExpenses
-    .filter((e) => e.currency === 'XOF' && e.stage === 'Dette fournisseur')
-    .reduce((sum, e) => sum + e.amount, 0);
-  const supRem = scopedSuppliers.reduce(
-    (sum, s) => sum + Math.max(0, s.totalAmount - s.paidAmount),
-    0
-  );
-  return Math.max(expDebts, supRem);
+export function computeSupplierDebtsXof(scopedExpenses: ExpenseItem[]): number {
+  return scopedExpenses
+    .filter((expense) => expense.currency === 'XOF' && expense.stage === 'Dette fournisseur')
+    .reduce((sum, expense) => {
+      const outstanding = expense.remainingAmount
+        ?? Math.max(0, expense.amount - (expense.paidAmount ?? 0));
+      return sum + outstanding;
+    }, 0);
 }
 
 export function computePendingQuotesXof(scopedQuotes: QuoteItem[]): number {
