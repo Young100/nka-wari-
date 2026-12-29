@@ -104,4 +104,31 @@ begin
  end if;
 end $expense_test$;
 
+do $expense_security$
+begin
+ if has_table_privilege('authenticated','public.business_expenses','INSERT')
+  or has_table_privilege('authenticated','public.business_expenses','UPDATE')
+  or has_table_privilege('authenticated','public.business_expenses','DELETE') then
+  raise exception 'Authenticated users must not write directly to expense tables';
+ end if;
+ if has_function_privilege('anon',
+  'public.create_business_expense(uuid,uuid,text,text,text,text,numeric,text,text,uuid,date,uuid,uuid)','EXECUTE')
+  or has_function_privilege('anon',
+  'public.pay_business_expense(uuid,uuid,numeric,uuid)','EXECUTE')
+  or has_function_privilege('anon',
+  'public.cancel_business_expense(uuid)','EXECUTE') then
+  raise exception 'Anonymous users must not execute expense RPCs';
+ end if;
+ if not has_function_privilege('authenticated',
+  'public.create_business_expense(uuid,uuid,text,text,text,text,numeric,text,text,uuid,date,uuid,uuid)','EXECUTE') then
+  raise exception 'Authenticated users must be able to execute the authorized expense RPC';
+ end if;
+end;
+$expense_security$;
+
+set role authenticated;
+select count(*) from public.business_expenses;
+select count(*) from public.business_expense_payments;
+reset role;
+
 select 'business expense lifecycle SQL integration tests passed' as result;
