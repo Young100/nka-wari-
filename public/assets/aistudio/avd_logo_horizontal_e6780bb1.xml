@@ -1,0 +1,259 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Animation du logo nka wari (horizontal) : environ 2,4 s, jouée une fois. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:drawable="@drawable/ic_logo_horizontal">
+  <target android:name="clip">
+    <aapt:attr name="android:animation">
+      <objectAnimator
+        android:propertyName="pathData"
+        android:valueFrom="M-4,0 h0 v118.62 h0 z"
+        android:valueTo="M-4,0 h176 v118.62 h-176 z"
+        android:valueType="pathType"
+        android:duration="1000"
+        android:startOffset="100">
+          <aapt:attr name="android:interpolator">
+            <pathInterpolator android:controlX1="0.65" android:controlY1="0" android:controlX2="0.25" android:controlY2="1"/>
+          </aapt:attr>
+      </objectAnimator>
+    </aapt:attr>
+  </target>
+  <target android:name="mark">
+    <aapt:attr name="android:animation">
+      <objectAnimator
+        android:propertyName="fillAlpha"
+        android:valueFrom="0"
+        android:valueTo="1"
+        android:duration="900"
+        android:startOffset="100">
+          <aapt:attr name="android:interpolator">
+            <pathInterpolator android:controlX1="0.22" android:controlY1="0.7" android:controlX2="0.2" android:controlY2="1"/>
+          </aapt:attr>
+      </objectAnimator>
+    </aapt:attr>
+  </target>
+  <target android:name="mark_pos">
+    <aapt:attr name="android:animation">
+      <objectAnimator
+        android:propertyName="translateY"
+        android:valueFrom="5"
+        android:valueTo="0"
+        android:duration="900"
+        android:startOffset="100">
+          <aapt:attr name="android:interpolator">
+            <pathInterpolator android:controlX1="0.22" android:controlY1="0.7" android:controlX2="0.2" android:controlY2="1"/>
+          </aapt:attr>
+      </objectAnimator>
+    </aapt:attr>
+  </target>
+  <target android:name="l0">
+    <aapt:attr name="android:animation">
+      <objectAnimator
+        android:propertyName="fillAlpha"
+        android:valueFrom="0"
+        android:valueTo="1"
+        android:duration="550"
+        android:startOffset="950">
+          <aapt:attr name="android:interpolator">
+            <pathInterpolator android:controlX1="0.2" android:controlY1="0.7" android:controlX2="0.2" android:controlY2="1"/>
+          </aapt:attr>
+      </objectAnimator>
+    </aapt:attr>
+  </target>
+  <target android:name="l0_g">
+    <aapt:attr name="android:animation">
+      <objectAnimator
+        android:propertyName="translateY"
+        android:valueFrom="7"
+        android:valueTo="0"
+        android:duration="550"
+        android:startOffset="950">
+          <aapt:attr name="android:interpolator">
+            <pathInterpolator android:controlX1="0.2" android:controlY1="0.7" android:controlX2="0.2" android:controlY2="1"/>
+          </aapt:attr>
+      </objectAnimator>
+    </aapt:attr>
+  </target>
+  <target android:name="l1">
+    <aapt:attr name="android:animation">
+      <objectAnimator
+        android:propertyName="fillAlpha"
+        android:valueFrom="0"
+        android:valueTo="1"
+        android:duration="550"
+        android:startOffset="1020">
+          <aapt:attr name="android:interpolator">
+            <pathInterpolator android:controlX1="0.2" android:controlY1="0.7" android:controlX2="0.2" android:controlY2="1"/>
+          </aapt:attr>
+      </objectAnimator>
+    </aapt:attr>
+  </target>
+  <target android:name="l1_g">
+    <aapt:attr name="android:animation">
+      <objectAnimator
+        android:propertyName="translateY"
+        android:valueFrom="7"
+        android:valueTo="0"
+        android:duration="550"
+        android:startOffset="1020">
+          <aapt:attr name="android:interpolator">
+            <pathInterpolator android:controlX1="0.2" android:controlY1="0.7" android:controlX2="0.2" android:controlY2="1"/>
+          </aapt:attr>
+      </objectAnimator>
+    </aapt:attr>
+  </target>
+  <target android:name="l2">
+    <aapt:attr name="android:animation">
+      <objectAnimator
+        android:propertyName="fillAlpha"
+        android:valueFrom="0"
+        android:valueTo="1"
+        android:duration="550"
+        android:startOffset="1090">
+          <aapt:attr name="android:interpolator">
+            <pathInterpolator android:controlX1="0.2" android:controlY1="0.7" android:controlX2="0.2" android:controlY2="1"/>
+          </aapt:attr>
+      </objectAnimator>
+    </aapt:attr>
+  </target>
+  <target android:name="l2_g">
+    <aapt:attr name="android:animation">
+      <objectAnimator
+        android:propertyName="translateY"
+        android:valueFrom="7"
+        android:valueTo="0"
+        android:duration="550"
+        android:startOffset="1090">
+          <aapt:attr name="android:interpolator">
+            <pathInterpolator android:controlX1="0.2" android:controlY1="0.7" android:controlX2="0.2" android:controlY2="1"/>
+          </aapt:attr>
+      </objectAnimator>
+    </aapt:attr>
+  </target>
+  <target android:name="l3">
+    <aapt:attr name="android:animation">
+      <objectAnimator
+        android:propertyName="fillAlpha"
+        android:valueFrom="0"
+        android:valueTo="1"
+        android:duration="550"
+        android:startOffset="1160">
+          <aapt:attr name="android:interpolator">
+            <pathInterpolator android:controlX1="0.2" android:controlY1="0.7" android:controlX2="0.2" android:controlY2="1"/>
+          </aapt:attr>
+      </objectAnimator>
+    </aapt:attr>
+  </target>
+  <target android:name="l3_g">
+    <aapt:attr name="android:animation">
+      <objectAnimator
+        android:propertyName="translateY"
+        android:valueFrom="7"
+        android:valueTo="0"
+        android:duration="550"
+        android:startOffset="1160">
+          <aapt:attr name="android:interpolator">
+            <pathInterpolator android:controlX1="0.2" android:controlY1="0.7" android:controlX2="0.2" android:controlY2="1"/>
+          </aapt:attr>
+      </objectAnimator>
+    </aapt:attr>
+  </target>
+  <target android:name="l4">
+    <aapt:attr name="android:animation">
+      <objectAnimator
+        android:propertyName="fillAlpha"
+        android:valueFrom="0"
+        android:valueTo="1"
+        android:duration="550"
+        android:startOffset="1230">
+          <aapt:attr name="android:interpolator">
+            <pathInterpolator android:controlX1="0.2" android:controlY1="0.7" android:controlX2="0.2" android:controlY2="1"/>
+          </aapt:attr>
+      </objectAnimator>
+    </aapt:attr>
+  </target>
+  <target android:name="l4_g">
+    <aapt:attr name="android:animation">
+      <objectAnimator
+        android:propertyName="translateY"
+        android:valueFrom="7"
+        android:valueTo="0"
+        android:duration="550"
+        android:startOffset="1230">
+          <aapt:attr name="android:interpolator">
+            <pathInterpolator android:controlX1="0.2" android:controlY1="0.7" android:controlX2="0.2" android:controlY2="1"/>
+          </aapt:attr>
+      </objectAnimator>
+    </aapt:attr>
+  </target>
+  <target android:name="l5">
+    <aapt:attr name="android:animation">
+      <objectAnimator
+        android:propertyName="fillAlpha"
+        android:valueFrom="0"
+        android:valueTo="1"
+        android:duration="550"
+        android:startOffset="1300">
+          <aapt:attr name="android:interpolator">
+            <pathInterpolator android:controlX1="0.2" android:controlY1="0.7" android:controlX2="0.2" android:controlY2="1"/>
+          </aapt:attr>
+      </objectAnimator>
+    </aapt:attr>
+  </target>
+  <target android:name="l5_g">
+    <aapt:attr name="android:animation">
+      <objectAnimator
+        android:propertyName="translateY"
+        android:valueFrom="7"
+        android:valueTo="0"
+        android:duration="550"
+        android:startOffset="1300">
+          <aapt:attr name="android:interpolator">
+            <pathInterpolator android:controlX1="0.2" android:controlY1="0.7" android:controlX2="0.2" android:controlY2="1"/>
+          </aapt:attr>
+      </objectAnimator>
+    </aapt:attr>
+  </target>
+  <target android:name="l6">
+    <aapt:attr name="android:animation">
+      <objectAnimator
+        android:propertyName="fillAlpha"
+        android:valueFrom="0"
+        android:valueTo="1"
+        android:duration="550"
+        android:startOffset="1370">
+          <aapt:attr name="android:interpolator">
+            <pathInterpolator android:controlX1="0.2" android:controlY1="0.7" android:controlX2="0.2" android:controlY2="1"/>
+          </aapt:attr>
+      </objectAnimator>
+    </aapt:attr>
+  </target>
+  <target android:name="l6_g">
+    <aapt:attr name="android:animation">
+      <objectAnimator
+        android:propertyName="translateY"
+        android:valueFrom="7"
+        android:valueTo="0"
+        android:duration="550"
+        android:startOffset="1370">
+          <aapt:attr name="android:interpolator">
+            <pathInterpolator android:controlX1="0.2" android:controlY1="0.7" android:controlX2="0.2" android:controlY2="1"/>
+          </aapt:attr>
+      </objectAnimator>
+    </aapt:attr>
+  </target>
+  <target android:name="tag">
+    <aapt:attr name="android:animation">
+      <objectAnimator
+        android:propertyName="fillAlpha"
+        android:valueFrom="0"
+        android:valueTo="1"
+        android:duration="600"
+        android:startOffset="1750">
+          <aapt:attr name="android:interpolator">
+            <pathInterpolator android:controlX1="0" android:controlY1="0" android:controlX2="0.2" android:controlY2="1"/>
+          </aapt:attr>
+      </objectAnimator>
+    </aapt:attr>
+  </target>
+</animated-vector>

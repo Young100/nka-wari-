@@ -71,7 +71,13 @@ export const ROUTES = {
   STUDIO: '/studio',
   ONBOARDING: '/onboarding',
   AUTH: {
+    INTRO: '/intro',
+    WELCOME: '/welcome',
     LOGIN: '/login',
+    REGISTER: '/register',
+    FORGOT_PASSWORD: '/forgot-password',
+    VERIFY_EMAIL: '/verify-email',
+    RESET_PASSWORD: '/reset-password',
     DEMO: '/demo',
   },
   NOT_FOUND: '*',
