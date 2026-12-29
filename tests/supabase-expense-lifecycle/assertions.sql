@@ -75,8 +75,9 @@ begin
  end if;
  if not exists(select 1 from public.transactions
   where id=(result->>'transaction_id')::uuid
-   and description='Dépense professionnelle — Achat test') then
-  raise exception 'Ledger transaction did not preserve its expense reference';
+   and description='Dépense professionnelle — Achat test'
+   and category='Achats' and channel='BANK_TRANSFER') then
+  raise exception 'Ledger transaction did not preserve expense reference and metadata';
  end if;
  result:=public.pay_business_expense(v_expense_id,'40000000-0000-0000-0000-000000000001',50000,'60000000-0000-0000-0000-000000000002');
  if result->>'status'<>'paid' or (result->>'remaining_amount')::numeric<>0 then
@@ -134,8 +135,9 @@ begin
  if not exists(select 1 from public.business_expense_payments p
   join public.transactions t on t.id=p.transaction_id
   where p.expense_id=v_expense_id
-   and t.description='Dépense professionnelle — Paiement immédiat') then
-  raise exception 'Immediate payment did not create the expected ledger transaction';
+   and t.description='Dépense professionnelle — Paiement immédiat'
+   and t.category='Services' and t.channel='CASH') then
+  raise exception 'Immediate payment did not preserve metadata in the ledger transaction';
  end if;
 end $expense_test$;
 
