@@ -223,8 +223,9 @@ export function buildA5Pdf(document: A5PdfDocument): Uint8Array {
       });
       valueLines.forEach((value, i) => {
         const baseline = y - 7 - i * 8;
-        if (valueLines.length === 1) stream += rightText(RIGHT - 7, baseline, value, 7.1, true, NAVY);
-        else stream += text(MARGIN + 174, baseline, value, 6.8, i === 0, NAVY);
+        // Keep every value line on the same right edge, including wrapped UUIDs
+        // and long references. A fixed left origin makes multi-line values ragged.
+        stream += rightText(RIGHT - 7, baseline, value, 7.1, true, NAVY);
       });
       y -= rowHeight;
     });
