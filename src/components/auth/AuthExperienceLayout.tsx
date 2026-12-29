@@ -146,7 +146,7 @@ export const AuthExperienceLayout: React.FC = () => {
                 className="lg:hidden inline-flex items-center"
                 aria-label="Nka Wari"
               >
-                <BrandMark variant="horizontal" className="w-[152px] -ml-2 -my-2" />
+                <BrandMark />
               </Link>
             ) : (
               <Link
@@ -180,7 +180,7 @@ export const AuthExperienceLayout: React.FC = () => {
             {/* Logo mobile compact au-dessus de la carte */}
             {!isIntro && (
               <div className="lg:hidden mb-5 flex justify-center">
-                <BrandMark variant="full" className="w-[224px] -my-2" />
+                <BrandMark />
               </div>
             )}
 
