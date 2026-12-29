@@ -413,7 +413,7 @@ returns trigger
 language plpgsql
 security definer
 set search_path to ''
-as $
+as $guard_transfer_overdraft$
 declare
  account_row public.financial_accounts%rowtype;
  posted_balance numeric(20,4);
@@ -501,7 +501,7 @@ begin
  end if;
  return new;
 end;
-$;
+$guard_transfer_overdraft$;
 
 revoke all on function public.create_business_expense(uuid,uuid,text,text,text,text,numeric,text,text,uuid,date,uuid,uuid) from public, anon;
 revoke all on function public.pay_business_expense(uuid,uuid,numeric,uuid) from public, anon;
