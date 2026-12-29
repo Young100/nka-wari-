@@ -78,6 +78,12 @@ begin
   'Engagement annulable','Fournisseur test','Services','CASH',1000,'XOF','committed',
   '40000000-0000-0000-0000-000000000001',null,'50000000-0000-0000-0000-000000000003',null);
  expense_id:=(created->>'expense_id')::uuid;
+ begin
+  update public.financial_accounts set status='archived'
+  where id='40000000-0000-0000-0000-000000000001';
+  raise exception 'Expected an account with a committed reservation to remain active';
+ exception when check_violation then null;
+ end;
  perform public.cancel_business_expense(expense_id);
  select reserved_outgoing into available from public.account_available_balances
  where financial_account_id='40000000-0000-0000-0000-000000000001';
