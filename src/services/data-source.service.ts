@@ -6,12 +6,14 @@ import {
   AuthenticatedLedgerRepository,
   DemoLedgerRepository,
 } from '../repositories/ledger.repository.ts';
+import { AuthenticatedBusinessExpensesRepository, DemoBusinessExpensesRepository } from '../repositories/business-expenses.repository.ts';
 import {
   AuthenticatedSpacesRepository,
   DemoSpacesRepository,
 } from '../repositories/spaces.repository.ts';
 import {
   DEMO_ACCOUNTS,
+  DEMO_EXPENSES,
   DEMO_BUSINESS_SPACES,
   DEMO_INVOICES,
   DEMO_PAYMENTS,
@@ -36,6 +38,7 @@ function cloneDemoBaseline(): Pick<
   | 'businessSpaces'
   | 'accounts'
   | 'transactions'
+  | 'expenses'
   | 'referenceCounters'
 > {
   const referenceCounters = createReferenceCounterRegistry();
@@ -78,6 +81,7 @@ function cloneDemoBaseline(): Pick<
     businessSpaces,
     accounts,
     transactions,
+    expenses: DEMO_EXPENSES.map((expense) => ({ ...expense })),
     referenceCounters,
   };
 }
@@ -89,6 +93,7 @@ export function createDemoWorkspaceStore(): DemoWorkspaceStore {
     businessSpaces: initial.businessSpaces,
     accounts: initial.accounts,
     transactions: initial.transactions,
+    expenses: initial.expenses,
     referenceCounters: initial.referenceCounters,
     reset() {
       const fresh = cloneDemoBaseline();
@@ -96,6 +101,7 @@ export function createDemoWorkspaceStore(): DemoWorkspaceStore {
       store.businessSpaces = fresh.businessSpaces;
       store.accounts = fresh.accounts;
       store.transactions = fresh.transactions;
+      store.expenses = fresh.expenses;
       store.referenceCounters = fresh.referenceCounters;
     },
   };
@@ -132,6 +138,7 @@ export function createWorkspaceRepositories(
       spaces: new DemoSpacesRepository(store),
       accounts: new DemoAccountsRepository(store),
       ledger: new DemoLedgerRepository(store),
+      expenses: new DemoBusinessExpensesRepository(store),
     };
   }
 
@@ -141,5 +148,6 @@ export function createWorkspaceRepositories(
     spaces: new AuthenticatedSpacesRepository(api),
     accounts: new AuthenticatedAccountsRepository(api),
     ledger: new AuthenticatedLedgerRepository(api),
+    expenses: new AuthenticatedBusinessExpensesRepository(api),
   };
 }
