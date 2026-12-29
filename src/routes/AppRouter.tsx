@@ -10,9 +10,17 @@ import {
 import { Check, ChevronRight } from 'lucide-react';
 import { AssistantPanel } from '../components/AssistantPanel.tsx';
 import { AuthExperienceLayout } from '../components/auth/AuthExperienceLayout.tsx';
-import { ForgotPasswordPage, IntroPage, LoginPage, RegisterPage, ResetPasswordPage, VerifyEmailPage, WelcomePage } from '../components/auth/AuthScreens.tsx';
-import { hasCompletedIntro } from '../services/auth-flow.adapter.ts';
-import { BrandMark } from '../components/BrandMark.tsx';
+import {
+  ForgotPasswordPage,
+  IntroPage,
+  LoginPage,
+  RegisterPage,
+  ResetPasswordPage,
+  VerifyEmailPage,
+  WelcomePage,
+} from '../components/auth/AuthScreens.tsx';
+import { InitialSpaceSetupPage } from '../components/auth/InitialSpaceSetupPage.tsx';
+import { WorkspaceRouteGuard } from '../components/auth/WorkspaceRouteGuard.tsx';
 import {
   ONBOARDING_STEPS,
   SettingsAndOnboardingView,
@@ -26,7 +34,11 @@ import {
   BusinessSpaceLayout,
 } from '../layouts/BusinessSpaceLayout.tsx';
 import { PersonalSpaceLayout } from '../layouts/PersonalSpaceLayout.tsx';
-import { getBusinessModulePath, ROUTES } from './routes.config.ts';
+import {
+  getBusinessModulePath,
+  ROUTES,
+} from './routes.config.ts';
+import { resolveAuthenticatedHomePath } from '../utils/space-routing.ts';
 
 const BusinessWorkspaceIndexRedirect: React.FC = () => {
   const { workspaceId } = useParams<{ workspaceId: string }>();
@@ -90,6 +102,19 @@ const AssistantRoutePage: React.FC = () => {
   return <AssistantPanel contextSummary={contextSummary} />;
 };
 
+const RootEntryRedirect: React.FC = () => {
+  const { user, personalSpace, businessSpaces } = useWorkspaceContext();
+  if (!user) {
+    return <Navigate to={ROUTES.PERSONAL.OVERVIEW} replace />;
+  }
+  return (
+    <Navigate
+      to={resolveAuthenticatedHomePath({ personalSpace, businessSpaces })}
+      replace
+    />
+  );
+};
+
 const SettingsRoutePage: React.FC = () => {
   const {
     darkMode,
@@ -99,6 +124,8 @@ const SettingsRoutePage: React.FC = () => {
     personalSpace,
     businessSpaces,
     setModal,
+    handleCreatePersonalSpace,
+    creatingPersonalSpace,
   } = useWorkspaceContext();
 
   return (
@@ -110,6 +137,10 @@ const SettingsRoutePage: React.FC = () => {
       personalLabel={personalSpace?.label ?? null}
       businessCount={businessSpaces.length}
       onOpenNewBusiness={() => setModal('new_business')}
+      onCreatePersonalSpace={async () => {
+        await handleCreatePersonalSpace();
+      }}
+      creatingPersonalSpace={creatingPersonalSpace}
     />
   );
 };
@@ -224,17 +255,31 @@ const NotFoundRoutePage: React.FC = () => {
 export const AppRouter: React.FC = () => {
   return (
     <Routes>
+      {/* Parcours d'accueil et d'authentification plein écran */}
       <Route element={<AuthExperienceLayout />}>
         <Route path={ROUTES.AUTH.INTRO} element={<IntroPage />} />
         <Route path={ROUTES.AUTH.WELCOME} element={<WelcomePage />} />
         <Route path={ROUTES.AUTH.LOGIN} element={<LoginPage />} />
         <Route path={ROUTES.AUTH.REGISTER} element={<RegisterPage />} />
-        <Route path={ROUTES.AUTH.FORGOT_PASSWORD} element={<ForgotPasswordPage />} />
+        <Route
+          path={ROUTES.AUTH.FORGOT_PASSWORD}
+          element={<ForgotPasswordPage />}
+        />
         <Route path={ROUTES.AUTH.VERIFY_EMAIL} element={<VerifyEmailPage />} />
-        <Route path={ROUTES.AUTH.RESET_PASSWORD} element={<ResetPasswordPage />} />
+        <Route
+          path={ROUTES.AUTH.RESET_PASSWORD}
+          element={<ResetPasswordPage />}
+        />
       </Route>
-      <Route path={ROUTES.ROOT} element={<Navigate to={hasCompletedIntro() ? ROUTES.PERSONAL.OVERVIEW : ROUTES.AUTH.INTRO} replace />} />
-      <Route element={<AppShellLayout />}>
+
+      {/* Configuration initiale authentifiée (choix unique Personnel OU Professionnel) */}
+      <Route path={ROUTES.SETUP_SPACE} element={<InitialSpaceSetupPage />} />
+
+      {/* Shell applicatif existant protégé par la garde de session et d'espaces */}
+      <Route element={<WorkspaceRouteGuard />}>
+        <Route element={<AppShellLayout />}>
+          <Route path={ROUTES.ROOT} element={<RootEntryRedirect />} />
+
         {/* Espace Personnel */}
         <Route path={ROUTES.PERSONAL.ROOT} element={<PersonalSpaceLayout />}>
           <Route
@@ -287,6 +332,7 @@ export const AppRouter: React.FC = () => {
 
         {/* Fallback */}
         <Route path={ROUTES.NOT_FOUND} element={<NotFoundRoutePage />} />
+        </Route>
       </Route>
     </Routes>
   );
