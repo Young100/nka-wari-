@@ -1478,6 +1478,7 @@ export const AppShellLayout: React.FC = () => {
       {/* Modales de saisie */}
       <SpaceModals
         modal={modal}
+        ownerUid={user?.uid ?? 'demo'}
         onClose={() => setModal(null)}
         spaceType={isBusinessRoute ? 'BUSINESS' : 'PERSONAL'}
         activeBusinessId={

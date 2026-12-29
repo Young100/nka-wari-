@@ -982,3 +982,70 @@ export function createBrowserTransferIntentStorage(
     },
   };
 }
+
+/**
+ * Ephemeral UI state for a confirmed transfer. It intentionally lives only in
+ * this JS runtime (not localStorage/sessionStorage): it survives React tree
+ * remounts without leaving financial receipt data behind after a tab reload.
+ */
+export interface TransferReceiptUiData {
+  reference: string;
+  transferReference: string | null;
+  debitReferenceCode: string | null;
+  creditReferenceCode: string | null;
+  date: string;
+  sourceName: string;
+  targetName: string;
+  sourceAmount: number;
+  targetAmount: number;
+  sourceCurrency: string;
+  targetCurrency: string;
+  exchangeRate: number;
+  fees: number;
+  isInterSpace: boolean;
+  sourceAfter: number | null;
+  targetAfter: number | null;
+  balancesSynced: boolean;
+  label: string;
+}
+
+interface TransferUiSnapshot {
+  ownerUid: string;
+  pinned: boolean;
+  receipt: TransferReceiptUiData | null;
+}
+
+const EMPTY_TRANSFER_UI: TransferUiSnapshot = { ownerUid: '', pinned: false, receipt: null };
+let transferUiSnapshot: TransferUiSnapshot = EMPTY_TRANSFER_UI;
+const transferUiListeners = new Set<() => void>();
+
+function notifyTransferUiListeners(): void {
+  transferUiListeners.forEach((listener) => listener());
+}
+
+export function getTransferUiSnapshot(ownerUid = 'anonymous'): TransferUiSnapshot {
+  return transferUiSnapshot.ownerUid === ownerUid ? transferUiSnapshot : EMPTY_TRANSFER_UI;
+}
+
+export function subscribeTransferUi(listener: () => void): () => void {
+  transferUiListeners.add(listener);
+  return () => transferUiListeners.delete(listener);
+}
+
+export function pinTransferUi(ownerUid = 'anonymous'): void {
+  if (transferUiSnapshot.ownerUid === ownerUid && transferUiSnapshot.pinned) return;
+  transferUiSnapshot = { ownerUid, pinned: true, receipt: null };
+  notifyTransferUiListeners();
+}
+
+export function saveTransferReceiptUi(receipt: TransferReceiptUiData, ownerUid = 'anonymous'): void {
+  transferUiSnapshot = { ownerUid, pinned: true, receipt };
+  notifyTransferUiListeners();
+}
+
+export function clearTransferUi(ownerUid?: string): void {
+  if (ownerUid !== undefined && transferUiSnapshot.ownerUid !== ownerUid) return;
+  if (!transferUiSnapshot.pinned && transferUiSnapshot.receipt === null) return;
+  transferUiSnapshot = EMPTY_TRANSFER_UI;
+  notifyTransferUiListeners();
+}

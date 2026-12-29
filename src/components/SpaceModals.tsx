@@ -23,6 +23,7 @@ import { useAsyncAction } from '../hooks/useAsyncAction.ts';
 import { useModalDialogBehavior } from '../hooks/useModalDialogBehavior.ts';
 import type { TransferIntentUiState } from '../hooks/useWorkspaceController.ts';
 import { TransferWizardModal } from './TransferWizardModal.tsx';
+import { clearTransferUi, getTransferUiSnapshot, pinTransferUi, subscribeTransferUi } from '../utils/transfer-intent-storage.ts';
 
 const toLocalDateTimeInput = (date = new Date()): string => {
   const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
@@ -42,6 +43,7 @@ export type ModalKind =
 interface SpaceModalsProps {
   modal: ModalKind;
   onClose: () => void;
+  ownerUid?: string;
   spaceType: SpaceKind;
   activeBusinessId: string | null;
   activeActivityId: string | null;
@@ -103,6 +105,7 @@ const INCOME_CATEGORIES = [
 export const SpaceModals: React.FC<SpaceModalsProps> = ({
   modal,
   onClose,
+  ownerUid = 'anonymous',
   spaceType,
   activities,
   activeActivityId,
@@ -128,19 +131,26 @@ export const SpaceModals: React.FC<SpaceModalsProps> = ({
   const [fieldErrors, setFieldErrors] = useState<ValidationFieldErrors>({});
 
   // Keep the transfer wizard mounted if a route refresh clears the global modal state mid-request.
-  const [transferModalPinned, setTransferModalPinned] = useState(false);
+  const [transferModalPinned, setTransferModalPinned] = useState(() => getTransferUiSnapshot(ownerUid).pinned);
+
+  useEffect(() => subscribeTransferUi(() => {
+    setTransferModalPinned(getTransferUiSnapshot(ownerUid).pinned);
+  }), [ownerUid]);
 
   const handleCreateTransfer = async (payload: CreateTransferDto) => {
+    pinTransferUi(ownerUid);
     setTransferModalPinned(true);
     try {
       return await onCreateTransfer(payload);
     } catch (error) {
+      clearTransferUi(ownerUid);
       setTransferModalPinned(false);
       throw error;
     }
   };
 
   const handleTransferModalClose = () => {
+    clearTransferUi(ownerUid);
     setTransferModalPinned(false);
     onClose();
   };
@@ -304,6 +314,7 @@ export const SpaceModals: React.FC<SpaceModalsProps> = ({
     return (
       <TransferWizardModal
         open={true}
+        ownerUid={ownerUid}
         onClose={handleTransferModalClose}
         accounts={accounts}
         onCreateTransfer={handleCreateTransfer}

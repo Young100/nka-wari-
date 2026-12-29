@@ -7,6 +7,7 @@ on:
     paths:
       - "src/components/SpaceModals.tsx"
       - "src/components/TransferWizardModal.tsx"
+      - "src/utils/transfer-intent-storage.ts"
       - "src/components/__tests__/ModalsAndDrawersLifecycle.test.tsx"
       - "src/components/__tests__/TransferWizardModal.test.tsx"
       - "package.json"
@@ -15,6 +16,7 @@ on:
   push:
     branches:
       - fix/transfer-modal-persist-after-confirm
+      - fix/transfer-receipt-survives-remount
     paths:
       - "src/components/SpaceModals.tsx"
       - "src/components/TransferWizardModal.tsx"
