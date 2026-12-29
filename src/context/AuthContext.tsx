@@ -57,7 +57,7 @@ async function getSupabaseConfig(): Promise<{ url: string; key: string } | null>
             publishableKey?: unknown;
           };
           if (typeof payload.supabaseUrl === 'string' && typeof payload.publishableKey === 'string') {
-            const runtimeUrl = payload.supabaseUrl.trim().replace(/\\/+$/, '');
+            const runtimeUrl = payload.supabaseUrl.trim().replace(/\/+$/, '');
             const runtimeKey = payload.publishableKey.trim();
             const parsed = new URL(runtimeUrl);
             if (parsed.protocol === 'https:' && runtimeKey) {
@@ -69,7 +69,7 @@ async function getSupabaseConfig(): Promise<{ url: string; key: string } | null>
         // Continue to the build-time fallback below.
       }
 
-      const url = import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\\/+$/, '');
+      const url = import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\/+$/, '');
       const key =
         import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ||
         import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
@@ -254,7 +254,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     applySession(null);
     setAuthError(null);
     if (!current) return;
-    const config = getSupabaseConfig();
+    const config = await getSupabaseConfig();
     if (!config) return;
     const response = await fetch(`${config.url}/auth/v1/logout`, {
       method: 'POST',
