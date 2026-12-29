@@ -362,6 +362,7 @@ export const TransactionDetailDrawer: React.FC<{
                 ],
                 totalLabel: transaction.direction === 'CREDIT' ? 'MONTANT ENTRÉ' : 'MONTANT SORTI',
                 totalValue: formatMoney(transaction.amount, transaction.currency),
+                totalColor: transaction.direction === 'CREDIT' ? 'income' : 'expense',
                 footer: 'Justificatif généré par Nka Wari. Conservez-le avec vos pièces comptables.',
               }, `recu-operation-${transaction.referenceCode ?? transaction.id}`)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E7EC] dark:border-[#29384A] px-2.5 py-1.5 text-[11px] font-semibold text-[#176C89] dark:text-[#48A9C9]"
