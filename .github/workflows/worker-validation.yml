@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - release/mvp-preview
+      - fix/business-expense-lifecycle-supabase
       - feature/auth-flow-integration
     paths:
       - "worker/**"
