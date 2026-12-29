@@ -59,7 +59,8 @@ export const createTransactionSchema = z.object({
   channel: transactionChannelSchema,
   occurredAt: optionalDateInputSchema.transform((val) => {
     if (!val) return undefined;
-    return val.includes('T') ? val : `${val}T12:00:00Z`;
+    // datetime-local values use the user's local timezone; persist a UTC timestamp.
+    return val.includes('T') ? new Date(val).toISOString() : `${val}T12:00:00Z`;
   }),
   attachmentName: optionalTrimmedString(255),
   idempotencyKey: z.string().trim().min(8).max(200).optional(),

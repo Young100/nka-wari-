@@ -26,6 +26,7 @@ import {
   formatChannelLabel,
   formatMoney,
   formatShortDate,
+  formatShortDateTime,
   getInitials,
   maskAmount,
 } from '../utils/format.ts';
@@ -81,7 +82,17 @@ export const AccountDetailDrawer: React.FC<{
 
   if (!account) return null;
 
-  const accountTxs = transactions.filter((t) => t.accountId === account.id);
+  const accountTxs = transactions
+    .map((transaction, index) => ({ transaction, index }))
+    .filter(({ transaction }) => transaction.accountId === account.id)
+    .sort((a, b) => {
+      const aTime = Date.parse(a.transaction.occurredAt);
+      const bTime = Date.parse(b.transaction.occurredAt);
+      const safeATime = Number.isFinite(aTime) ? aTime : 0;
+      const safeBTime = Number.isFinite(bTime) ? bTime : 0;
+      return safeBTime - safeATime || b.index - a.index;
+    })
+    .map(({ transaction }) => transaction);
   const monthlyIn = accountTxs
     .filter((t) => t.direction === 'CREDIT' && t.entryKind !== 'OPENING_BALANCE')
     .reduce((sum, t) => sum + t.amount, 0);
@@ -236,7 +247,7 @@ export const AccountDetailDrawer: React.FC<{
                             {tx.referenceCode}
                           </span>
                         ) : null}
-                        {formatShortDate(tx.occurredAt)} ·{' '}
+                        {formatShortDateTime(tx.occurredAt)} ·{' '}
                         {tx.entryKind === 'OPENING_BALANCE'
                           ? 'Solde initial'
                           : tx.category}
@@ -360,7 +371,7 @@ export const TransactionDetailDrawer: React.FC<{
             <div className="px-4 py-3 flex justify-between">
               <span className="text-[#667085] dark:text-[#AAB6C5]">Date</span>
               <span className="font-medium tabular-nums">
-                {formatShortDate(transaction.occurredAt)}
+                {formatShortDateTime(transaction.occurredAt)}
               </span>
             </div>
             <div className="px-4 py-3 flex justify-between">
