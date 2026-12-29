@@ -1009,8 +1009,42 @@ export const ForgotPasswordPage: React.FC = () => {
 
 export const VerifyEmailPage: React.FC = () => {
   const location = useLocation();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { adapter, capabilities } = useAuthFlow();
+  const {
+    adapter,
+    capabilities,
+    user,
+    authReady,
+    authLoading,
+    workspaceReady,
+    moduleStates,
+    personalSpace,
+    businessSpaces,
+  } = useAuthFlow();
+
+  const spacesStatus = moduleStates.spaces.status;
+  const spacesResolved =
+    workspaceReady && (spacesStatus === 'ready' || spacesStatus === 'error');
+  const postAuthTarget =
+    spacesStatus === 'error'
+      ? ROUTES.ROOT
+      : resolveAuthenticatedHomePath({ personalSpace, businessSpaces });
+
+  if (authReady && !authLoading && user) {
+    return (
+      <AuthTransitionScreen
+        ready={spacesResolved}
+        title="Adresse e-mail confirmée"
+        subtitle={
+          spacesResolved
+            ? 'Ouverture de votre espace Nka Wari…'
+            : 'Vérification de vos espaces existants…'
+        }
+        onComplete={() => navigate(postAuthTarget, { replace: true })}
+      />
+    );
+  }
 
   const emailFromState = (location.state as { email?: string } | null)?.email ?? '';
   const targetEmail = (searchParams.get('email') ?? emailFromState).trim();
