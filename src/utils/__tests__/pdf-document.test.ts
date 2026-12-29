@@ -24,6 +24,7 @@ test('buildA5Pdf emits a valid PDF with A5 portrait dimensions and safe margins'
   assert.match(pdf, /xref\n/);
   assert.match(pdf, /%%EOF$/);
   assert.match(pdf, /3235203030302046434641/); // "25 000 FCFA", with a normal space
+  assert.match(pdf, /1 0 0 1 [0-9.]+ ([0-9.]+) Tm <3235203030302046434641> Tj/); // amount is actually drawn
   assert.doesNotMatch(pdf, /32353F303030/); // never encode the thousands separator as '?'
 });
 
@@ -58,4 +59,5 @@ test('long item lists paginate dynamically without leaving the A5 page', () => {
   assert.ok((pdf.match(/\/Type \/Page /g) ?? []).length > 1);
   assert.match(pdf, /\/MediaBox \[0 0 419\.53 595\.28\]/);
   assert.match(pdf, /A5/);
+  assert.match(pdf, /353030203030302046434641/); // total remains present after pagination
 });
