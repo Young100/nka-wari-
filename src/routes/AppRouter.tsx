@@ -245,13 +245,15 @@ const LoginRoutePage: React.FC = () => {
             {authActionPending ? 'Connexion en cours...' : 'Connexion Google'}
           </button>
 
-          <button
-            type="button"
-            onClick={() => navigate(ROUTES.PERSONAL.OVERVIEW)}
-            className="w-full rounded-lg border border-[#E4E7EC] dark:border-[#29384A] px-4 py-2.5 text-xs font-semibold text-[#172A3A] dark:text-[#F8FAFC] hover:bg-slate-50 dark:hover:bg-[#1C2B3D] transition-colors"
-          >
-            Continuer en mode démonstration
-          </button>
+          {import.meta.env.DEV && (
+            <button
+              type="button"
+              onClick={() => navigate(ROUTES.PERSONAL.OVERVIEW)}
+              className="w-full rounded-lg border border-[#E4E7EC] dark:border-[#29384A] px-4 py-2.5 text-xs font-semibold text-[#172A3A] dark:text-[#F8FAFC] hover:bg-slate-50 dark:hover:bg-[#1C2B3D] transition-colors"
+            >
+              Continuer en mode démonstration
+            </button>
+          )}
         </div>
       </div>
     </div>
