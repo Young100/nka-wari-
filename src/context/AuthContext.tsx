@@ -39,7 +39,7 @@ const VERIFIER_KEY = 'nka-wari.supabase.pkce_verifier';
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 function getSupabaseConfig() {
-  const url = import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\/+$/, '');
+  const url = import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\\/+$/, '');
   const key =
     import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ||
     import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
@@ -93,7 +93,7 @@ async function requestToken(
   body: Record<string, string>
 ): Promise<SupabaseSession> {
   const config = getSupabaseConfig();
-  if (!config) throw new Error('Configuration Supabase manquante : renseignez VITE_SUPABASE_URL et VITE_SUPABASE_ANON_KEY.');
+  if (!config) throw new Error('Configuration Supabase manquante : renseignez VITE_SUPABASE_URL et VITE_SUPABASE_PUBLISHABLE_KEY (ou VITE_SUPABASE_ANON_KEY en compatibilité).');
   const response = await fetch(`${config.url}/auth/v1/token?grant_type=${grant}`, {
     method: 'POST',
     headers: { apikey: config.key, 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -119,7 +119,7 @@ async function createPkcePair() {
   const verifier = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
   const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
-    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
   return { verifier, challenge };
 }
 
@@ -199,7 +199,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAuthError(null);
     const config = getSupabaseConfig();
     if (!config) {
-      setAuthError('Connexion Google indisponible : configurez VITE_SUPABASE_URL et VITE_SUPABASE_ANON_KEY.');
+      setAuthError('Connexion Google indisponible : configurez VITE_SUPABASE_URL et VITE_SUPABASE_PUBLISHABLE_KEY (ou VITE_SUPABASE_ANON_KEY en compatibilité).');
       return;
     }
     try {
