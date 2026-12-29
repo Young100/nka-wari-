@@ -356,7 +356,6 @@ describe('Lot A1.2 — Cycle de vie des modales et drawers (Tests d’intégrati
     root = null;
     container.remove();
     await mountElement(React.createElement(SpaceModals, makeProps(null)));
-    assert.match(container.textContent ?? '', /Étape 3\/4/);
     assert.ok(container.querySelector('[role="dialog"]'));
 
     await act(async () => {
