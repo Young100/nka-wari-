@@ -44,6 +44,7 @@ const SESSION_KEY = 'nka-wari.supabase.session';
 const SIGNUP_VERIFIER_KEY = 'nka-wari.supabase.pkce_verifier.signup';
 const OAUTH_VERIFIER_KEY = 'nka-wari.supabase.pkce_verifier.oauth';
 const PASSWORD_RECOVERY_VERIFIER_KEY = 'nka-wari.supabase.pkce_verifier.recovery';
+const LEGACY_VERIFIER_KEY = 'nka-wari.supabase.pkce_verifier';
 
 function verifierKeyForCallback(pathname: string): string {
   if (pathname === '/verify-email') return SIGNUP_VERIFIER_KEY;
@@ -200,7 +201,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
         if (code) {
           const callbackVerifierKey = verifierKeyForCallback(window.location.pathname);
-          const verifier = window.localStorage.getItem(callbackVerifierKey);
+          const verifier = window.localStorage.getItem(callbackVerifierKey)
+            ?? window.localStorage.getItem(LEGACY_VERIFIER_KEY);
           if (!verifier) {
             const flowLabel = window.location.pathname === '/verify-email'
               ? 'confirmation de l’adresse e-mail'
@@ -212,6 +214,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const isPasswordRecovery = window.location.pathname === '/reset-password';
           const next = await requestToken('pkce', { auth_code: code, code_verifier: verifier });
           window.localStorage.removeItem(callbackVerifierKey);
+          window.localStorage.removeItem(LEGACY_VERIFIER_KEY);
           if (isPasswordRecovery) window.localStorage.setItem(PASSWORD_RECOVERY_KEY, '1');
           window.history.replaceState({}, document.title, window.location.pathname);
           if (active) applySession(next);
