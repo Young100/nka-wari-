@@ -271,7 +271,7 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
       userEditedDraftRef.current = false;
       clearError();
       setFieldErrors({});
-      const savedReceipt = getTransferUiSnapshot().receipt;
+      const savedReceipt = getTransferUiSnapshot(ownerUid).receipt;
       if (savedReceipt) {
         setReceiptData(savedReceipt);
         setStep(4);
