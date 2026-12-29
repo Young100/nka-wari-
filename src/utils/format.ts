@@ -48,6 +48,14 @@ export function formatShortDateTime(isoOrYmd: string): string {
   }).format(date);
 }
 
+export function formatShortTime(isoOrYmd: string): string {
+  const date = new Date(isoOrYmd);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('fr-FR', {
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(date);
+}
+
 export function formatChannelLabel(channel: TransactionChannel | string): string {
   switch (channel) {
     case 'MOBILE_MONEY_MANUAL':
