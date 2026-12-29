@@ -67,7 +67,7 @@ import {
   validateTransferWithAccounts,
 } from '../schemas/transactions.schema.ts';
 import { AppError, normalizeAppError } from '../utils/errors.ts';
-import { buildMonthlyEvolutionFromTransactions } from '../utils/format.ts';
+import { buildMonthlyEvolutionFromTransactions, formatMoney } from '../utils/format.ts';
 import { createTechnicalId } from '../utils/ids.ts';
 import { isValidBusinessReference } from '../utils/references.ts';
 import {
