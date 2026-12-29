@@ -982,3 +982,67 @@ export function createBrowserTransferIntentStorage(
     },
   };
 }
+
+/**
+ * Ephemeral UI state for a confirmed transfer. It intentionally lives only in
+ * this JS runtime (not localStorage/sessionStorage): it survives React tree
+ * remounts without leaving financial receipt data behind after a tab reload.
+ */
+export interface TransferReceiptUiData {
+  reference: string;
+  transferReference: string | null;
+  debitReferenceCode: string | null;
+  creditReferenceCode: string | null;
+  date: string;
+  sourceName: string;
+  targetName: string;
+  sourceAmount: number;
+  targetAmount: number;
+  sourceCurrency: string;
+  targetCurrency: string;
+  exchangeRate: number;
+  fees: number;
+  isInterSpace: boolean;
+  sourceAfter: number | null;
+  targetAfter: number | null;
+  balancesSynced: boolean;
+  label: string;
+}
+
+interface TransferUiSnapshot {
+  pinned: boolean;
+  receipt: TransferReceiptUiData | null;
+}
+
+let transferUiSnapshot: TransferUiSnapshot = { pinned: false, receipt: null };
+const transferUiListeners = new Set<() => void>();
+
+function notifyTransferUiListeners(): void {
+  transferUiListeners.forEach((listener) => listener());
+}
+
+export function getTransferUiSnapshot(): TransferUiSnapshot {
+  return transferUiSnapshot;
+}
+
+export function subscribeTransferUi(listener: () => void): () => void {
+  transferUiListeners.add(listener);
+  return () => transferUiListeners.delete(listener);
+}
+
+export function pinTransferUi(): void {
+  if (transferUiSnapshot.pinned) return;
+  transferUiSnapshot = { ...transferUiSnapshot, pinned: true };
+  notifyTransferUiListeners();
+}
+
+export function saveTransferReceiptUi(receipt: TransferReceiptUiData): void {
+  transferUiSnapshot = { pinned: true, receipt };
+  notifyTransferUiListeners();
+}
+
+export function clearTransferUi(): void {
+  if (!transferUiSnapshot.pinned && transferUiSnapshot.receipt === null) return;
+  transferUiSnapshot = { pinned: false, receipt: null };
+  notifyTransferUiListeners();
+}
