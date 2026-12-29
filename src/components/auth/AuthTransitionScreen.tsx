@@ -9,6 +9,7 @@ interface AuthTransitionScreenProps {
   subtitle?: string;
   onComplete: () => void;
   delayMs?: number;
+  ready?: boolean;
 }
 
 export const AuthTransitionScreen: React.FC<AuthTransitionScreenProps> = ({
@@ -16,17 +17,19 @@ export const AuthTransitionScreen: React.FC<AuthTransitionScreenProps> = ({
   subtitle = 'Ouverture de votre espace Nka Wari…',
   onComplete,
   delayMs = 900,
+  ready = true,
 }) => {
   const { darkMode } = useWorkspaceContext();
   const prefersReducedMotion = useReducedMotion();
 
   useEffect(() => {
+    if (!ready) return;
     const timer = window.setTimeout(
       onComplete,
       prefersReducedMotion ? 250 : delayMs
     );
     return () => window.clearTimeout(timer);
-  }, [onComplete, delayMs, prefersReducedMotion]);
+  }, [onComplete, delayMs, prefersReducedMotion, ready]);
 
   return (
     <motion.div

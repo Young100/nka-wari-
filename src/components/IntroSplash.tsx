@@ -24,6 +24,7 @@ const BYPASS_PATHS = new Set<string>([
   ROUTES.AUTH.VERIFY_EMAIL,
   ROUTES.AUTH.RESET_PASSWORD,
   ROUTES.AUTH.DEMO,
+  ROUTES.SETUP_SPACE,
 ]);
 
 export const IntroSplash: React.FC = () => {

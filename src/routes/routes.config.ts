@@ -70,6 +70,7 @@ export const ROUTES = {
   ASSISTANT: '/assistant',
   STUDIO: '/studio',
   ONBOARDING: '/onboarding',
+  SETUP_SPACE: '/setup',
   AUTH: {
     INTRO: '/intro',
     WELCOME: '/welcome',

@@ -36,9 +36,14 @@ export function useAuthFlow() {
 
   return {
     user: workspace.user,
+    authReady: workspace.authReady,
     authLoading: workspace.authLoading,
     authActionPending: workspace.authActionPending,
     authError: workspace.authError,
+    workspaceReady: workspace.workspaceReady,
+    moduleStates: workspace.moduleStates,
+    personalSpace: workspace.personalSpace,
+    businessSpaces: workspace.businessSpaces,
     darkMode: workspace.darkMode,
     handleSignInWithGoogle: workspace.handleSignInWithGoogle,
     adapter,

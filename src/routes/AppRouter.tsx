@@ -19,6 +19,8 @@ import {
   VerifyEmailPage,
   WelcomePage,
 } from '../components/auth/AuthScreens.tsx';
+import { InitialSpaceSetupPage } from '../components/auth/InitialSpaceSetupPage.tsx';
+import { WorkspaceRouteGuard } from '../components/auth/WorkspaceRouteGuard.tsx';
 import {
   ONBOARDING_STEPS,
   SettingsAndOnboardingView,
@@ -32,7 +34,11 @@ import {
   BusinessSpaceLayout,
 } from '../layouts/BusinessSpaceLayout.tsx';
 import { PersonalSpaceLayout } from '../layouts/PersonalSpaceLayout.tsx';
-import { getBusinessModulePath, ROUTES } from './routes.config.ts';
+import {
+  getBusinessModulePath,
+  ROUTES,
+} from './routes.config.ts';
+import { resolveAuthenticatedHomePath } from '../utils/space-routing.ts';
 
 const BusinessWorkspaceIndexRedirect: React.FC = () => {
   const { workspaceId } = useParams<{ workspaceId: string }>();
@@ -96,6 +102,19 @@ const AssistantRoutePage: React.FC = () => {
   return <AssistantPanel contextSummary={contextSummary} />;
 };
 
+const RootEntryRedirect: React.FC = () => {
+  const { user, personalSpace, businessSpaces } = useWorkspaceContext();
+  if (!user) {
+    return <Navigate to={ROUTES.PERSONAL.OVERVIEW} replace />;
+  }
+  return (
+    <Navigate
+      to={resolveAuthenticatedHomePath({ personalSpace, businessSpaces })}
+      replace
+    />
+  );
+};
+
 const SettingsRoutePage: React.FC = () => {
   const {
     darkMode,
@@ -105,6 +124,8 @@ const SettingsRoutePage: React.FC = () => {
     personalSpace,
     businessSpaces,
     setModal,
+    handleCreatePersonalSpace,
+    creatingPersonalSpace,
   } = useWorkspaceContext();
 
   return (
@@ -116,6 +137,10 @@ const SettingsRoutePage: React.FC = () => {
       personalLabel={personalSpace?.label ?? null}
       businessCount={businessSpaces.length}
       onOpenNewBusiness={() => setModal('new_business')}
+      onCreatePersonalSpace={async () => {
+        await handleCreatePersonalSpace();
+      }}
+      creatingPersonalSpace={creatingPersonalSpace}
     />
   );
 };
@@ -247,12 +272,13 @@ export const AppRouter: React.FC = () => {
         />
       </Route>
 
-      {/* Shell applicatif existant préservé à l'identique */}
-      <Route element={<AppShellLayout />}>
-        <Route
-          path={ROUTES.ROOT}
-          element={<Navigate to={ROUTES.PERSONAL.OVERVIEW} replace />}
-        />
+      {/* Configuration initiale authentifiée (choix unique Personnel OU Professionnel) */}
+      <Route path={ROUTES.SETUP_SPACE} element={<InitialSpaceSetupPage />} />
+
+      {/* Shell applicatif existant protégé par la garde de session et d'espaces */}
+      <Route element={<WorkspaceRouteGuard />}>
+        <Route element={<AppShellLayout />}>
+          <Route path={ROUTES.ROOT} element={<RootEntryRedirect />} />
 
         {/* Espace Personnel */}
         <Route path={ROUTES.PERSONAL.ROOT} element={<PersonalSpaceLayout />}>
@@ -306,6 +332,7 @@ export const AppRouter: React.FC = () => {
 
         {/* Fallback */}
         <Route path={ROUTES.NOT_FOUND} element={<NotFoundRoutePage />} />
+        </Route>
       </Route>
     </Routes>
   );

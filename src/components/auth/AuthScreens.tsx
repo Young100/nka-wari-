@@ -42,6 +42,10 @@ import {
   PasswordStrengthMeter,
 } from './AuthFormPrimitives.tsx';
 import { AuthTransitionScreen } from './AuthTransitionScreen.tsx';
+import {
+  resolveAuthenticatedHomePath,
+  resolvePostAuthDestination,
+} from '../../utils/space-routing.ts';
 
 const INTRO_SLIDES = [
   {
@@ -84,14 +88,6 @@ const MOBILE_WELCOME_BENEFITS = [
   },
 ] as const;
 
-function resolvePostAuthDestination(locationState: unknown): string {
-  const from = (locationState as { from?: string } | null)?.from;
-  if (typeof from === 'string' && from.startsWith('/') && !from.startsWith('//')) {
-    return from;
-  }
-  return ROUTES.PERSONAL.OVERVIEW;
-}
-
 function alertToneForStatus(status: AuthActionResult['status']): AuthAlertTone {
   if (status === 'success') return 'success';
   if (status === 'not_configured') return 'warning';
@@ -104,7 +100,14 @@ function alertToneForStatus(status: AuthActionResult['status']): AuthAlertTone {
 
 export const IntroPage: React.FC = () => {
   const navigate = useNavigate();
-  const { darkMode, user } = useAuthFlow();
+  const {
+    darkMode,
+    user,
+    workspaceReady,
+    moduleStates,
+    personalSpace,
+    businessSpaces,
+  } = useAuthFlow();
   const prefersReducedMotion = useReducedMotion();
   const [stage, setStage] = useState<'logo' | 'value'>(() =>
     prefersReducedMotion ? 'value' : 'logo'
@@ -123,9 +126,15 @@ export const IntroPage: React.FC = () => {
 
   const finishIntro = () => {
     markIntroCompleted();
-    navigate(user ? ROUTES.PERSONAL.OVERVIEW : ROUTES.AUTH.WELCOME, {
-      replace: true,
-    });
+    if (!user) {
+      navigate(ROUTES.AUTH.WELCOME, { replace: true });
+      return;
+    }
+    const target =
+      workspaceReady && moduleStates.spaces.status === 'ready'
+        ? resolveAuthenticatedHomePath({ personalSpace, businessSpaces })
+        : ROUTES.ROOT;
+    navigate(target, { replace: true });
   };
 
   const currentSlide = INTRO_SLIDES[slideIndex] ?? INTRO_SLIDES[0];
@@ -265,33 +274,50 @@ export const WelcomePage: React.FC = () => {
   const location = useLocation();
   const {
     user,
+    authReady,
     authLoading,
     authActionPending,
     authError,
+    workspaceReady,
+    moduleStates,
+    personalSpace,
+    businessSpaces,
     capabilities,
     handleSignInWithGoogle,
   } = useAuthFlow();
   const justAuthenticatedRef = useRef(false);
   const initialUserRef = useRef<boolean | null>(null);
 
-  if (!authLoading && initialUserRef.current === null) {
+  if (authReady && !authLoading && initialUserRef.current === null) {
     initialUserRef.current = Boolean(user);
   }
   if (initialUserRef.current === false && user) {
     justAuthenticatedRef.current = true;
   }
 
-  if (!authLoading && user) {
-    if (justAuthenticatedRef.current) {
+  const spacesStatus = moduleStates.spaces.status;
+  const spacesResolved =
+    workspaceReady && (spacesStatus === 'ready' || spacesStatus === 'error');
+  const postAuthTarget =
+    spacesStatus === 'error'
+      ? ROUTES.ROOT
+      : resolvePostAuthDestination(location.state, { personalSpace, businessSpaces });
+
+  if (authReady && !authLoading && user) {
+    if (justAuthenticatedRef.current || !spacesResolved) {
       return (
         <AuthTransitionScreen
-          onComplete={() =>
-            navigate(resolvePostAuthDestination(location.state), { replace: true })
+          ready={spacesResolved}
+          subtitle={
+            spacesResolved
+              ? 'Ouverture de votre espace Nka Wari…'
+              : 'Vérification de vos espaces existants…'
           }
+          onComplete={() => navigate(postAuthTarget, { replace: true })}
         />
       );
     }
-    return <Navigate to={resolvePostAuthDestination(location.state)} replace />;
+    return <Navigate to={postAuthTarget} replace />;
   }
 
   return (
@@ -374,9 +400,14 @@ export const LoginPage: React.FC = () => {
   const location = useLocation();
   const {
     user,
+    authReady,
     authLoading,
     authActionPending,
     authError,
+    workspaceReady,
+    moduleStates,
+    personalSpace,
+    businessSpaces,
     adapter,
     capabilities,
     handleSignInWithGoogle,
@@ -391,22 +422,33 @@ export const LoginPage: React.FC = () => {
   const [showSuccessTransition, setShowSuccessTransition] = useState(false);
 
   const initialUserRef = useRef<boolean | null>(null);
-  if (!authLoading && initialUserRef.current === null) {
+  if (authReady && !authLoading && initialUserRef.current === null) {
     initialUserRef.current = Boolean(user);
   }
   const justSignedIn = initialUserRef.current === false && Boolean(user);
+  const spacesStatus = moduleStates.spaces.status;
+  const spacesResolved =
+    workspaceReady && (spacesStatus === 'ready' || spacesStatus === 'error');
+  const postAuthTarget =
+    spacesStatus === 'error'
+      ? ROUTES.ROOT
+      : resolvePostAuthDestination(location.state, { personalSpace, businessSpaces });
 
-  if (!authLoading && user) {
-    if (justSignedIn || showSuccessTransition) {
+  if (authReady && !authLoading && user) {
+    if (justSignedIn || showSuccessTransition || !spacesResolved) {
       return (
         <AuthTransitionScreen
-          onComplete={() =>
-            navigate(resolvePostAuthDestination(location.state), { replace: true })
+          ready={spacesResolved}
+          subtitle={
+            spacesResolved
+              ? 'Ouverture de votre espace Nka Wari…'
+              : 'Vérification de vos espaces existants…'
           }
+          onComplete={() => navigate(postAuthTarget, { replace: true })}
         />
       );
     }
-    return <Navigate to={resolvePostAuthDestination(location.state)} replace />;
+    return <Navigate to={postAuthTarget} replace />;
   }
 
   const handleSubmit = async (event: React.FormEvent) => {
@@ -568,9 +610,14 @@ export const RegisterPage: React.FC = () => {
   const location = useLocation();
   const {
     user,
+    authReady,
     authLoading,
     authActionPending,
     authError,
+    workspaceReady,
+    moduleStates,
+    personalSpace,
+    businessSpaces,
     adapter,
     capabilities,
     handleSignInWithGoogle,
@@ -589,26 +636,36 @@ export const RegisterPage: React.FC = () => {
   const [feedback, setFeedback] = useState<AuthActionResult | null>(null);
 
   const initialUserRef = useRef<boolean | null>(null);
-  if (!authLoading && initialUserRef.current === null) {
+  if (authReady && !authLoading && initialUserRef.current === null) {
     initialUserRef.current = Boolean(user);
   }
   const justSignedIn = initialUserRef.current === false && Boolean(user);
+  const spacesStatus = moduleStates.spaces.status;
+  const spacesResolved =
+    workspaceReady && (spacesStatus === 'ready' || spacesStatus === 'error');
+  const postAuthTarget =
+    spacesStatus === 'error'
+      ? ROUTES.ROOT
+      : resolvePostAuthDestination(location.state, { personalSpace, businessSpaces });
 
   const strength = useMemo(() => evaluatePasswordStrength(password), [password]);
 
-  if (!authLoading && user) {
-    if (justSignedIn) {
+  if (authReady && !authLoading && user) {
+    if (justSignedIn || !spacesResolved) {
       return (
         <AuthTransitionScreen
+          ready={spacesResolved}
           title="Compte connecté"
-          subtitle="Préparation de votre espace Nka Wari…"
-          onComplete={() =>
-            navigate(resolvePostAuthDestination(location.state), { replace: true })
+          subtitle={
+            spacesResolved
+              ? 'Préparation de votre espace Nka Wari…'
+              : 'Vérification de vos espaces existants…'
           }
+          onComplete={() => navigate(postAuthTarget, { replace: true })}
         />
       );
     }
-    return <Navigate to={resolvePostAuthDestination(location.state)} replace />;
+    return <Navigate to={postAuthTarget} replace />;
   }
 
   const handleSubmit = async (event: React.FormEvent) => {
