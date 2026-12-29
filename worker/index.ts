@@ -944,14 +944,15 @@ async function listBusinessExpenses(request: Request, env: Env): Promise<Respons
   const auth = readExpenseAuth(request);
   if (auth instanceof Response) return auth;
   const workspaceId = new URL(request.url).searchParams.get("workspaceId")?.trim() ?? "";
-  if (!UUID_PATTERN.test(workspaceId)) return json({ error: "INVALID_WORKSPACE" }, 400);
+  if (workspaceId && !UUID_PATTERN.test(workspaceId)) return json({ error: "INVALID_WORKSPACE" }, 400);
   try {
-    const expenses = await supabaseRequest<JsonRecord[]>(config, auth.token, "business_expenses", {
-      select: "id,workspace_id,activity_id,label,supplier_name,category,amount,currency,status,reservation_account_id,due_date,created_at,updated_at",
-      workspace_id: "eq." + workspaceId,
+    const expenseQuery: Record<string, string> = {
+      select: "id,workspace_id,activity_id,label,supplier_name,category,channel,amount,currency,status,reservation_account_id,due_date,created_at,updated_at",
       order: "created_at.desc",
       limit: "500",
-    });
+    };
+    if (workspaceId) expenseQuery.workspace_id = "eq." + workspaceId;
+    const expenses = await supabaseRequest<JsonRecord[]>(config, auth.token, "business_expenses", expenseQuery);
     const ids = expenses.map((row) => row.id).filter((id): id is string => typeof id === "string" && UUID_PATTERN.test(id));
     let payments: JsonRecord[] = [];
     if (ids.length) {
@@ -1007,6 +1008,7 @@ async function createBusinessExpense(request: Request, env: Env): Promise<Respon
   if (!label || label.length > 180 || !supplierName || supplierName.length > 180
     || !category || category.length > 100) return json({ error: "INVALID_EXPENSE_TEXT" }, 400);
   if (!["XOF", "EUR", "USD"].includes(currency) || amount === null) return json({ error: "INVALID_EXPENSE_AMOUNT_OR_CURRENCY" }, 400);
+  if (body.channel !== undefined && !["CASH", "BANK_TRANSFER", "MOBILE_MONEY_MANUAL", "CARD", "MANUAL"].includes(String(body.channel))) return json({ error: "INVALID_EXPENSE_CHANNEL" }, 400);
   if (!status || !validUuid(idempotencyKey)) return json({ error: "INVALID_EXPENSE_STAGE_OR_KEY" }, 400);
   if (status === "committed" && !validUuid(reservationAccountId)) return json({ error: "RESERVATION_ACCOUNT_REQUIRED" }, 400);
   if (status !== "committed" && reservationAccountId !== null) return json({ error: "UNEXPECTED_RESERVATION_ACCOUNT" }, 400);
@@ -1021,6 +1023,7 @@ async function createBusinessExpense(request: Request, env: Env): Promise<Respon
       target_label: label,
       target_supplier_name: supplierName,
       target_category: category,
+      target_channel: typeof body.channel === "string" ? body.channel : "MANUAL",
       target_amount: String(amount),
       target_currency: currency,
       target_status: status,
