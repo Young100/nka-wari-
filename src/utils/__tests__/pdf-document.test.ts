@@ -97,4 +97,22 @@ test('a complete transfer receipt keeps its total on the first A5 page', () => {
   assert.equal((pdf.match(/\/Type \/Page /g) ?? []).length, 1);
   assert.match(pdf, /35203030302046434641/); // 5 000 FCFA
   assert.match(pdf, /1 0 0 1 [0-9.]+ ([0-9.]+) Tm <35203030302046434641> Tj/);
+
+  // Every line of wrapped transaction values shares the same right edge.
+  const valueCommands = [...pdf.matchAll(/1 0 0 1 ([0-9.]+) ([0-9.]+) Tm <([0-9A-F]+)> Tj/g)];
+  const expectedRight = 419.53 - 32 - 7;
+  const transactionValueHex = new Set([
+    '64313930666266662D303235382D343061612D616538322D386631333961393133376238',
+    '64313930666266662D303235382D34306161',
+    '653238322D386631333961393133376238',
+    '4F72616E6765204D6F6E6579',
+    '4D6F6F76204D6F6E6579',
+  ]);
+  const matchedValues = valueCommands.filter(([, , , hex]) => transactionValueHex.has(hex));
+  assert.equal(matchedValues.length, 5);
+  for (const [, x, , hex] of matchedValues) {
+    const characterCount = hex.length / 2;
+    const rightEdge = Number(x) + characterCount * 7.1 * 0.56;
+    assert.ok(Math.abs(rightEdge - expectedRight) < 0.02, `value ${hex} ends at ${rightEdge}, expected ${expectedRight}`);
+  }
 });
