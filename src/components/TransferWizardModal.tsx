@@ -853,6 +853,7 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
         ],
         totalLabel: 'Montant transféré',
         totalValue: formatMoney(receiptData.sourceAmount, receiptData.sourceCurrency),
+        totalColor: 'expense',
         footer: 'Document de suivi généré par Nka Wari. Conservez-le avec vos justificatifs.',
       },
       `recu-transfert-${reference}`
