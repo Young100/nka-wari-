@@ -120,8 +120,32 @@ export async function readErrorFromResponse(
   try {
     const contentType = response.headers.get('content-type') ?? '';
     if (contentType.includes('application/json')) {
-      const payload = (await response.json()) as { error?: unknown; message?: unknown };
-      if (typeof payload?.error === 'string' && payload.error.trim()) {
+      const payload = (await response.json()) as {
+        error?: unknown;
+        message?: unknown;
+        resource?: unknown;
+        upstreamStatus?: unknown;
+        upstreamCode?: unknown;
+        diagnostic?: unknown;
+      };
+      if (payload?.error === 'WORKSPACE_OVERVIEW_QUERY_FAILED') {
+        const resource =
+          typeof payload.resource === 'string' ? payload.resource : 'inconnue';
+        const upstreamStatus =
+          typeof payload.upstreamStatus === 'number' ? payload.upstreamStatus : null;
+        const upstreamCode =
+          typeof payload.upstreamCode === 'string' ? payload.upstreamCode : null;
+        serverMessage = [
+          'Échec de lecture des espaces dans Supabase.',
+          `Ressource : ${resource}.`,
+          upstreamStatus !== null ? `HTTP Supabase : ${upstreamStatus}.` : null,
+          upstreamCode ? `Code Supabase : ${upstreamCode}.` : null,
+        ].filter(Boolean).join(' ');
+      } else if (payload?.error === 'WORKSPACE_OVERVIEW_UNAVAILABLE') {
+        const diagnostic =
+          typeof payload.diagnostic === 'string' ? payload.diagnostic : 'UNKNOWN_ERROR';
+        serverMessage = `Le Worker n’a pas pu traiter la requête des espaces. Diagnostic : ${diagnostic}.`;
+      } else if (typeof payload?.error === 'string' && payload.error.trim()) {
         serverMessage = payload.error.trim();
       } else if (typeof payload?.message === 'string' && payload.message.trim()) {
         serverMessage = payload.message.trim();
