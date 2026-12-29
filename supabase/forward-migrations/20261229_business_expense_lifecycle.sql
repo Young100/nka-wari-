@@ -532,6 +532,10 @@ create trigger financial_accounts_guard_expense_reservation
 before update of status on public.financial_accounts
 for each row execute function app_private.guard_expense_reservation_account();
 
+
+revoke all on function app_private.guard_transfer_overdraft() from public, anon, authenticated;
+revoke all on function app_private.guard_expense_reservation_account() from public, anon, authenticated;
+
 revoke all on function public.create_business_expense(uuid,uuid,text,text,text,text,numeric,text,text,uuid,date,uuid,uuid) from public, anon;
 revoke all on function public.pay_business_expense(uuid,uuid,numeric,uuid) from public, anon;
 revoke all on function public.cancel_business_expense(uuid) from public, anon;
