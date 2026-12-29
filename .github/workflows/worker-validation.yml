@@ -42,6 +42,9 @@ jobs:
       - name: Type-check application
         run: npm run lint
 
+      - name: Test business expense lifecycle
+        run: npm run test:expenses
+
       - name: Build frontend
         env:
           VITE_SUPABASE_URL: https://mpsbzyiewkfanjmisogt.supabase.co
