@@ -11,7 +11,8 @@
     "preview:worker": "npx wrangler dev",
     "deploy": "npx wrangler deploy",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test:pdf": "bun test src/utils/__tests__/pdf-document.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",
