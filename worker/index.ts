@@ -230,11 +230,24 @@ async function getSpacesOverview(request: Request, env: Env): Promise<Response> 
   }
 }
 
+function getPublicConfig(env: Env): Response {
+  const config = readConfig(env);
+  if (!config) {
+    return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  }
+  // Publishable/anon keys are designed for browser use; RLS and user JWTs
+  // remain the authorization boundary. Never return a service-role key here.
+  return json({
+    supabaseUrl: config.url,
+    publishableKey: config.key,
+  });
+}
+
 const worker = {
   async fetch(request: Request, env: Env): Promise<Response> {
     const { pathname } = new URL(request.url);
 
-    if (pathname === "/api/spaces/overview" && request.method === "GET") {
+    if (pathname === "/api/public-config" && request.method === "GET") {\n      return getPublicConfig(env);\n    }\n\n    if (pathname === "/api/spaces/overview" && request.method === "GET") {
       return getSpacesOverview(request, env);
     }
 
