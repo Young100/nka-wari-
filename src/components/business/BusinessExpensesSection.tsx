@@ -220,7 +220,7 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
                               <div className="space-y-2">
                                 <select
                                   aria-label={`Compte de règlement pour ${e.label}`}
-                                  value={paymentAccountIds[e.id] ?? activeAccounts.find((account) => account.currency === e.currency)?.id ?? ''}
+                                  value={paymentAccountIds[e.id] ?? activeAccounts.find((account) => account.id === e.reservationAccountId && account.currency === e.currency)?.id ?? activeAccounts.find((account) => account.currency === e.currency)?.id ?? ''}
                                   onChange={(event) => setPaymentAccountIds((prev) => ({ ...prev, [e.id]: event.target.value }))}
                                   className="w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] bg-white dark:bg-[#101C2B] px-2 py-1.5 text-[11px]"
                                   disabled={isActionLoading}
@@ -243,9 +243,9 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
                                 />
                                 <button
                                   type="button"
-                                  disabled={isActionLoading || !activeAccounts.some((account) => account.id === (paymentAccountIds[e.id] ?? activeAccounts.find((account) => account.currency === e.currency)?.id) && account.currency === e.currency) || !Number.isFinite(Number(paymentAmounts[e.id] ?? e.remainingAmount ?? e.amount - (e.paidAmount ?? 0))) || Number(paymentAmounts[e.id] ?? e.remainingAmount ?? e.amount - (e.paidAmount ?? 0)) <= 0 || Number(paymentAmounts[e.id] ?? e.remainingAmount ?? e.amount - (e.paidAmount ?? 0)) > (e.remainingAmount ?? e.amount - (e.paidAmount ?? 0))}
+                                  disabled={isActionLoading || !activeAccounts.some((account) => account.id === (paymentAccountIds[e.id] ?? activeAccounts.find((account) => account.id === e.reservationAccountId && account.currency === e.currency)?.id ?? activeAccounts.find((account) => account.currency === e.currency)?.id) && account.currency === e.currency) || !Number.isFinite(Number(paymentAmounts[e.id] ?? e.remainingAmount ?? e.amount - (e.paidAmount ?? 0))) || Number(paymentAmounts[e.id] ?? e.remainingAmount ?? e.amount - (e.paidAmount ?? 0)) <= 0 || Number(paymentAmounts[e.id] ?? e.remainingAmount ?? e.amount - (e.paidAmount ?? 0)) > (e.remainingAmount ?? e.amount - (e.paidAmount ?? 0))}
                                   onClick={() => {
-                                    const selectedAccountId = paymentAccountIds[e.id] ?? activeAccounts.find((account) => account.currency === e.currency)?.id ?? '';
+                                    const selectedAccountId = paymentAccountIds[e.id] ?? activeAccounts.find((account) => account.id === e.reservationAccountId && account.currency === e.currency)?.id ?? activeAccounts.find((account) => account.currency === e.currency)?.id ?? '';
                                     const amountToPay = Number(paymentAmounts[e.id] ?? e.remainingAmount ?? e.amount - (e.paidAmount ?? 0));
                                     onPayExpense(e.id, selectedAccountId, amountToPay);
                                   }}
