@@ -19,6 +19,12 @@ begin
   'Achat test','Fournisseur test','Achats','BANK_TRANSFER',70000,'XOF','committed',
   '40000000-0000-0000-0000-000000000001',null,'50000000-0000-0000-0000-000000000001',null);
  v_expense_id:=(created->>'expense_id')::uuid;
+ if not exists(select 1 from public.business_expenses e
+  join public.business_suppliers s on s.id=e.supplier_id and s.workspace_id=e.workspace_id
+  where e.id=v_expense_id and s.name='Fournisseur test'
+   and s.normalized_name='fournisseur test') then
+  raise exception 'Expense must reference its canonical workspace supplier';
+ end if;
  select available_balance into available from public.account_available_balances
  where financial_account_id='40000000-0000-0000-0000-000000000001';
  if available<>30000 then raise exception 'Expected 30000 available after reservation, got %',available; end if;
@@ -83,6 +89,16 @@ begin
   'Dette test','Fournisseur test','Achats','CASH',1000,'XOF','payable',
   null,'2027-01-15','50000000-0000-0000-0000-000000000002',null);
  v_expense_id:=(created->>'expense_id')::uuid;
+ if (select count(*) from public.business_suppliers
+  where workspace_id='20000000-0000-0000-0000-000000000001'
+   and normalized_name='fournisseur test')<>1 then
+  raise exception 'The same supplier must be reused within a business workspace';
+ end if;
+ if (select supplier_id from public.business_expenses
+  where id=v_expense_id)<>(select supplier_id from public.business_expenses
+   where id=(created->>'expense_id')::uuid) then
+  raise exception 'Supplier relation must remain stable';
+ end if;
  perform public.cancel_business_expense(v_expense_id);
  result:=public.cancel_business_expense(v_expense_id);
  if result->>'idempotent_replay'<>'true' then raise exception 'Cancellation retry was not idempotent'; end if;
@@ -129,6 +145,12 @@ begin
   or has_table_privilege('authenticated','public.business_expenses','UPDATE')
   or has_table_privilege('authenticated','public.business_expenses','DELETE') then
   raise exception 'Authenticated users must not write directly to expense tables';
+ end if;
+ if has_table_privilege('authenticated','public.business_suppliers','SELECT')
+  or has_table_privilege('authenticated','public.business_suppliers','INSERT')
+  or has_table_privilege('authenticated','public.business_suppliers','UPDATE')
+  or has_table_privilege('authenticated','public.business_suppliers','DELETE') then
+  raise exception 'Supplier records must be accessed only through authorized expense workflows';
  end if;
  if has_function_privilege('anon',
   'public.create_business_expense(uuid,uuid,text,text,text,text,numeric,text,text,uuid,date,uuid,uuid)','EXECUTE')
