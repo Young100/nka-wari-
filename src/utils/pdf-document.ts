@@ -41,9 +41,7 @@ const ACCENT = '208AAE';
 const BURGUNDY = 'B9314F';
 const INCOME = '16803C';
 const EXPENSE = 'B9314F';
-const PALE = 'F4F7FA';
 const BORDER = 'E4E7EC';
-const WHITE = 'FFFFFF';
 
 const WIN_ANSI: Record<string, number> = {
   '€': 0x80, '‚': 0x82, 'ƒ': 0x83, '„': 0x84, '…': 0x85, '†': 0x86,
@@ -115,11 +113,6 @@ function rightText(right: number, y: number, value: string, size = 8, bold = fal
 function line(x1: number, y1: number, x2: number, y2: number, color = BORDER, width = 0.7): string {
   const [r, g, b] = colorParts(color);
   return `${width} w ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} RG ${x1.toFixed(2)} ${y1.toFixed(2)} m ${x2.toFixed(2)} ${y2.toFixed(2)} l S\n`;
-}
-
-function fillRect(x: number, y: number, width: number, height: number, color: string): string {
-  const [r, g, b] = colorParts(color);
-  return `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${x.toFixed(2)} ${y.toFixed(2)} ${width.toFixed(2)} ${height.toFixed(2)} re f\n`;
 }
 
 function money(value: number): string {
