@@ -42,7 +42,6 @@ export interface BusinessExpensesSectionProps {
   onOpenExpenseModal: () => void;
   onPayExpense: (expenseId: string, accountId: string, amount: number) => void;
   onCancelExpense: (expenseId: string) => void;
-  onPaySupplierPartial: (supplierId: string, amount: number) => void;
 }
 
 export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = ({
@@ -61,7 +60,6 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
   onOpenExpenseModal,
   onPayExpense,
   onCancelExpense,
-  onPaySupplierPartial,
 }) => {
   const activeAccounts = scopedAccounts.filter((account) => account.status !== 'ARCHIVÉ');
   const [paymentAccountIds, setPaymentAccountIds] = useState<Record<string, string>>({});
@@ -305,17 +303,9 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
                         </span>
                       </div>
                       {rem > 0 && (
-                        <button
-                          type="button"
-                          disabled={isActionLoading}
-                          onClick={() => onPaySupplierPartial(sup.id, Math.min(rem, 100000))}
-                          className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-[#E4E7EC] dark:border-[#29384A] py-2 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-[#1C2B3D] disabled:opacity-60"
-                        >
-                          {busyActionId === `pay-sup-${sup.id}` && (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          )}
-                          Enregistrer un versement ({formatMoney(Math.min(rem, 100000), sup.currency)})
-                        </button>
+                        <p className="text-[11px] text-[#667085] dark:text-[#AAB6C5]">
+                          Pour enregistrer un règlement, ouvrez la dépense concernée : chaque versement doit produire son écriture comptable.
+                        </p>
                       )}
                     </div>
                   );
