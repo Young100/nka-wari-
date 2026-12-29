@@ -653,10 +653,14 @@ export const RegisterPage: React.FC = () => {
     setSubmitting(false);
 
     if (result.status === 'success') {
-      navigate(
-        `${ROUTES.AUTH.VERIFY_EMAIL}?email=${encodeURIComponent(result.email ?? email.trim())}`,
-        { state: { email: result.email ?? email.trim() }, replace: true }
-      );
+      if (result.requiresEmailVerification === false) {
+        navigate(ROUTES.PERSONAL.OVERVIEW, { replace: true });
+      } else {
+        navigate(
+          `${ROUTES.AUTH.VERIFY_EMAIL}?email=${encodeURIComponent(result.email ?? email.trim())}`,
+          { state: { email: result.email ?? email.trim() }, replace: true }
+        );
+      }
       return;
     }
     setFeedback(result);
