@@ -215,7 +215,7 @@ export function buildA5Pdf(document: A5PdfDocument): Uint8Array {
       const labelLines = wrap(row.label, 24);
       const valueLines = wrap(row.value, 25);
       const count = Math.max(labelLines.length, valueLines.length);
-      const rowHeight = Math.max(20, count * 10 + 8);
+      const rowHeight = Math.max(17, count * 9 + 7);
       ensure(rowHeight);
       if (index % 2 === 0) stream += fillRect(MARGIN, y - rowHeight + 4, CONTENT_WIDTH, rowHeight, 'F8FAFC');
       labelLines.forEach((value, i) => {
