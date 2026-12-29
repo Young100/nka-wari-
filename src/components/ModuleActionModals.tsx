@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Plus, Trash2, X } from 'lucide-react';
 import type {
   BudgetItem,
+  CurrencyCode,
   ClientProspect,
   ContactKind,
   FinancialAccount,
@@ -1283,6 +1284,7 @@ export const BusinessPaymentModal: React.FC<{
   onClose: () => void;
   invoices: InvoiceItem[];
   accounts: FinancialAccount[];
+  currency: CurrencyCode;
   onSave: (payload: {
     invoiceRef: string;
     amount: number;
@@ -1466,7 +1468,7 @@ export const BusinessPaymentModal: React.FC<{
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#667085] mb-1">Montant (FCFA)</label>
+              <label className="block text-xs font-medium text-[#667085] mb-1">Montant ({currency})</label>
               <input required type="number" min="1" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className={inputClass} />
               {fieldErrors.amount && (
                 <p className="mt-1 text-[11px] text-[#B9314F] dark:text-[#F07891]">{fieldErrors.amount}</p>
@@ -1560,7 +1562,7 @@ export const BusinessExpenseModal: React.FC<{
     accountId?: string | null;
     idempotencyKey: string;
   }) => Promise<void> | void;
-}> = ({ open, onClose, accounts, onSave }) => {
+}> = ({ open, onClose, accounts, currency, onSave }) => {
   const {
     loading: submitting,
     error,
@@ -1764,14 +1766,14 @@ export const BusinessExpenseModal: React.FC<{
               >
                 <option value="">Sélectionner un compte financier</option>
                 {accounts
-                  .filter((account) => account.status !== 'ARCHIVÉ')
+                  .filter((account) => account.status !== 'ARCHIVÉ' && account.currency === currency)
                   .map((account) => (
                     <option key={account.id} value={account.id}>
                       {account.name} · {account.currency}
                     </option>
                   ))}
               </select>
-              {accounts.filter((account) => account.status !== 'ARCHIVÉ').length === 0 && (
+              {accounts.filter((account) => account.status !== 'ARCHIVÉ' && account.currency === currency).length === 0 && (
                 <p className="mt-1 text-[11px] text-[#B9314F]">Aucun compte actif disponible dans cette activité.</p>
               )}
             </div>
