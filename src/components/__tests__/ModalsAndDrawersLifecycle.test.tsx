@@ -23,6 +23,7 @@ import {
 } from '../ModuleActionModals.tsx';
 import { ContactDetailDrawer } from '../DetailDrawers.tsx';
 import { GoalDetailDrawer } from '../personal/GoalDetailDrawer.tsx';
+import { clearTransferUi } from '../../utils/transfer-intent-storage.ts';
 
 function makeAccounts(): FinancialAccount[] {
   return [
@@ -252,6 +253,7 @@ describe('Lot A1.2 — Cycle de vie des modales et drawers (Tests d’intégrati
   });
 
   afterEach(async () => {
+    clearTransferUi();
     if (root) {
       await act(async () => {
         root?.unmount();
