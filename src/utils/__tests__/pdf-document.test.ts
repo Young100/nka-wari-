@@ -20,10 +20,12 @@ test('buildA5Pdf emits a valid PDF with A5 portrait dimensions and safe margins'
   }));
   assert.ok(pdf.startsWith('%PDF-1.4'));
   assert.match(pdf, /\/MediaBox \[0 0 419\.53 595\.28\]/);
+  assert.match(pdf, /0\.051 0\.129 0\.286 rg 0\.00 425\.00 419\.53 170\.28 re f/); // brand header covers title, reference, date and status
   assert.match(pdf, /\/Type \/Catalog/);
   assert.match(pdf, /xref\n/);
   assert.match(pdf, /%%EOF$/);
   assert.match(pdf, /3235203030302046434641/); // "25 000 FCFA", with a normal space
+  assert.match(pdf, /1 0 0 1 [0-9.]+ ([0-9.]+) Tm <3235203030302046434641> Tj/); // amount is actually drawn
   assert.doesNotMatch(pdf, /32353F303030/); // never encode the thousands separator as '?'
 });
 
@@ -58,4 +60,41 @@ test('long item lists paginate dynamically without leaving the A5 page', () => {
   assert.ok((pdf.match(/\/Type \/Page /g) ?? []).length > 1);
   assert.match(pdf, /\/MediaBox \[0 0 419\.53 595\.28\]/);
   assert.match(pdf, /A5/);
+  assert.match(pdf, /353030203030302046434641/); // total remains present after pagination
+});
+
+
+test('a complete transfer receipt keeps its total on the first A5 page', () => {
+  const pdf = asPdf(buildA5Pdf({
+    kind: 'REÇU',
+    title: 'Reçu de transfert interne',
+    reference: 'TRF-D190FBFF025840AAAE828F139A9137B8',
+    date: '29 déc. 2026, 17:54',
+    status: 'Validée',
+    issuerName: 'Nka Wari',
+    issuerDetails: ['Votre argent. Votre maîtrise.'],
+    recipientName: 'Titulaire des comptes',
+    rows: [
+      { label: 'Identifiant de l’opération', value: 'd190fbff-0258-40aa-ae82-8f139a9137b8' },
+      { label: 'Référence transfert', value: 'TRF-D190FBFF025840AAAE828F139A9137B8' },
+      { label: 'Écriture débit', value: 'ECR-8273114C34B245A8B30962F9C8F61172' },
+      { label: 'Écriture crédit', value: 'ECR-32A4D601ED9445D8BF2088AF3F026E28' },
+      { label: 'Compte débité', value: 'Orange Money' },
+      { label: 'Compte crédité', value: 'Moov Money' },
+      { label: 'Montant débité', value: '5 000 FCFA' },
+      { label: 'Taux de change', value: '1 XOF = 1 XOF' },
+      { label: 'Montant crédité', value: '5 000 FCFA' },
+      { label: 'Frais', value: '0 FCFA' },
+      { label: 'Motif', value: 'Transfert interne' },
+      { label: 'Solde source après opération', value: '15 000 FCFA' },
+      { label: 'Solde destination après opération', value: '25 000 FCFA' },
+    ],
+    totalLabel: 'Montant transféré',
+    totalValue: '5 000 FCFA',
+    totalColor: 'expense',
+    footer: 'Document de suivi généré par Nka Wari. Conservez-le avec vos justificatifs.',
+  }));
+  assert.equal((pdf.match(/\/Type \/Page /g) ?? []).length, 1);
+  assert.match(pdf, /35203030302046434641/); // 5 000 FCFA
+  assert.match(pdf, /1 0 0 1 [0-9.]+ ([0-9.]+) Tm <35203030302046434641> Tj/);
 });
