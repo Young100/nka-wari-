@@ -6,7 +6,7 @@
 
 ## Executive summary
 
-The hosted database currently exposes 11 application tables in `public`, all with RLS enabled, plus two balance views. The observed application tables returned zero rows at audit time. There are 35 migration versions recorded by the hosted migration ledger, but the canonical SQL files for those versions are not present in the repository's Supabase migration directory. A clean local rebuild therefore cannot yet be proven.
+The hosted database currently exposes 11 application tables in `public`, all with RLS enabled, plus two balance views. At the 2026-12-29 inspection, the catalog reported 2 workspaces, 2 financial accounts, 15 transactions and 15 transaction entries; the other seven application tables reported zero rows. There are 35 migration versions recorded by the hosted migration ledger, but the canonical SQL files for those versions are not present in the repository's Supabase migration directory. A clean local rebuild therefore cannot yet be proven.
 
 The schema is designed around Supabase Auth UUIDs, explicit workspace membership and an append-only transaction ledger. It is not a drop-in replacement for the legacy Firebase/Drizzle model. Keep legacy routes and repositories active until route-level parity, tenant isolation and rollback are proven.
 
@@ -93,7 +93,7 @@ Several `app_private` functions are `SECURITY DEFINER`. Do not move them into `p
 
 ## Migration reproducibility
 
-The hosted migration ledger currently contains 31 versions, from `20261203204036` through `20261229173516`, including four additional 2026-12-29 migrations for personal workspace creation, internal transfers, idempotent replay/RLS and transfer receipt reference codes. Their names describe identity/workspaces, permission engine, financial accounts, ledger, interspace transfers, FX, reversals and overdraft hardening.
+The hosted migration ledger currently contains 35 versions, from `20261203204036` through `20261229173516`, including four 2026-12-29 migrations for personal workspace creation, internal transfers, idempotent replay/RLS and transfer receipt reference codes. Their names describe identity/workspaces, permission engine, financial accounts, ledger, interspace transfers, FX, reversals and overdraft hardening.
 
 The repository does not yet contain the complete canonical SQL source for all 35 applied versions. Legacy SQL files under `src/db/sql` are not a substitute for the exact migration sequence that produced the hosted schema. Consequently:
 
