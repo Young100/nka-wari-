@@ -114,6 +114,7 @@ async function getSpacesOverview(request: Request, env: Env): Promise<Response> 
     return json({ error: "UNAUTHORIZED", message: "Authentification requise." }, 401);
   }
   const token = match[1];
+  let diagnosticStage = "supabase_auth_request";
 
   try {
     const identityResponse = await fetch(`${config.url}/auth/v1/user`, {
@@ -129,6 +130,7 @@ async function getSpacesOverview(request: Request, env: Env): Promise<Response> 
     if (!identityResponse.ok) {
       return json({ error: "AUTH_UNAVAILABLE", message: "Vérification Supabase temporairement indisponible." }, 503);
     }
+    diagnosticStage = "supabase_auth_response";
     const identity: unknown = await identityResponse.json();
     if (!isRecord(identity) || typeof identity.id !== "string" || !UUID_PATTERN.test(identity.id)) {
       return json({ error: "UNAUTHORIZED", message: "Identité Supabase invalide." }, 401);
@@ -137,6 +139,7 @@ async function getSpacesOverview(request: Request, env: Env): Promise<Response> 
 
     // Every Data API request carries the verified end-user JWT: PostgreSQL RLS
     // remains the authorization boundary; no service-role key is used.
+    diagnosticStage = "workspace_members";
     const memberships = await supabaseRequest<JsonRecord[]>(config, token, "workspace_members", {
       select: "workspace_id,user_id,role,status",
       user_id: `eq.${userId}`,
@@ -147,6 +150,7 @@ async function getSpacesOverview(request: Request, env: Env): Promise<Response> 
       .filter((id): id is string => typeof id === "string" && UUID_PATTERN.test(id)))];
 
     if (workspaceIds.length === 0) {
+      diagnosticStage = "user_profiles_without_membership";
       const profiles = await supabaseRequest<JsonRecord[]>(config, token, "user_profiles", {
         select: "id,display_name",
         id: `eq.${userId}`,
@@ -161,6 +165,7 @@ async function getSpacesOverview(request: Request, env: Env): Promise<Response> 
     }
 
     const ids = `in.(${workspaceIds.join(",")})`;
+    diagnosticStage = "workspace_data_queries";
     const [workspaces, activities, accounts, balances, profiles] = await Promise.all([
       supabaseRequest<JsonRecord[]>(config, token, "workspaces", {
         select: "id,type,owner_user_id,name,status,created_at,updated_at",
@@ -185,6 +190,7 @@ async function getSpacesOverview(request: Request, env: Env): Promise<Response> 
       }),
     ]);
 
+    diagnosticStage = "map_workspace_data";
     const balanceByAccount = new Map<string, number>();
     for (const row of balances) {
       if (typeof row.financial_account_id !== "string") continue;
@@ -229,6 +235,7 @@ async function getSpacesOverview(request: Request, env: Env): Promise<Response> 
       status: account.status === "closed" ? "ARCHIVÉ" : "ACTIF",
     }));
 
+    diagnosticStage = "build_overview_response";
     return json({
       user: {
         id: userId,
@@ -259,6 +266,7 @@ async function getSpacesOverview(request: Request, env: Env): Promise<Response> 
       error: "WORKSPACE_OVERVIEW_UNAVAILABLE",
       message: "Le Worker n’a pas pu joindre Supabase ou traiter sa réponse.",
       diagnostic: error instanceof Error ? error.name : "UNKNOWN_ERROR",
+      stage: diagnosticStage,
     }, 503);
   }
 }
