@@ -20,6 +20,7 @@ test('buildA5Pdf emits a valid PDF with A5 portrait dimensions and safe margins'
   }));
   assert.ok(pdf.startsWith('%PDF-1.4'));
   assert.match(pdf, /\/MediaBox \[0 0 419\.53 595\.28\]/);
+  assert.match(pdf, /0\.051 0\.129 0\.286 rg 0\.00 425\.00 419\.53 170\.28 re f/); // brand header covers title, reference, date and status
   assert.match(pdf, /\/Type \/Catalog/);
   assert.match(pdf, /xref\n/);
   assert.match(pdf, /%%EOF$/);
