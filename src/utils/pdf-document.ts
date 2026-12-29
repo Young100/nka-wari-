@@ -133,28 +133,26 @@ export function buildA5Pdf(document: A5PdfDocument): Uint8Array {
 
   const startPage = (continuation: boolean) => {
     stream = '';
-    stream += fillRect(0, 425, PAGE_WIDTH, PAGE_HEIGHT - 425, DEEP_NAVY);
-    stream += text(MARGIN, 565, 'NKA WARI', 16, true, WHITE);
-    stream += rightText(RIGHT, 565, 'DOCUMENT FINANCIER', 7, true, 'B9DCE8');
-    stream += line(MARGIN, 548, RIGHT, 548, BURGUNDY, 2.2);
+    // Print-first header: white paper, colored typography and a restrained rule.
+    stream += text(MARGIN, 565, 'NKA WARI', 16, true, DEEP_NAVY);
+    stream += rightText(RIGHT, 565, 'DOCUMENT FINANCIER', 7, true, MUTED);
+    stream += line(MARGIN, 548, RIGHT, 548, BURGUNDY, 1.6);
 
     if (continuation) {
-      stream += text(MARGIN, 523, 'SUITE DU DOCUMENT', 10, true, WHITE);
+      stream += text(MARGIN, 523, 'SUITE DU DOCUMENT', 10, true, NAVY);
       y = 486;
     } else {
       const titleLines = wrap(document.title.toUpperCase(), 42).slice(0, 2);
-      stream += text(MARGIN, 525, titleLines[0] ?? document.kind, 14, true, WHITE);
-      if (titleLines[1]) stream += text(MARGIN, 508, titleLines[1], 11, true, WHITE);
+      stream += text(MARGIN, 525, titleLines[0] ?? document.kind, 14, true, NAVY);
+      if (titleLines[1]) stream += text(MARGIN, 508, titleLines[1], 11, true, NAVY);
       const metaY = titleLines[1] ? 491 : 504;
-      stream += text(MARGIN, metaY, `${document.kind}  ·  ${document.reference}`, 7.5, true, 'B9DCE8');
-      stream += rightText(RIGHT, metaY, document.date, 7.5, false, WHITE);
+      stream += text(MARGIN, metaY, `${document.kind}  ·  ${document.reference}`, 7.5, true, ACCENT);
+      stream += rightText(RIGHT, metaY, document.date, 7.5, false, MUTED);
       y = metaY - 22;
       if (document.status) {
         const status = normalizePdfText(document.status).toUpperCase();
-        const statusWidth = Math.min(110, Math.max(42, estimatedWidth(status, 6.5, true) + 14));
-        stream += fillRect(MARGIN, y - 4, statusWidth, 15, '263F52');
-        stream += text(MARGIN + 7, y + 1, status, 6.5, true, WHITE);
-        y -= 22;
+        stream += text(MARGIN, y + 1, `STATUT · ${status}`, 6.5, true, BURGUNDY);
+        y -= 18;
       }
     }
   };
@@ -197,12 +195,13 @@ export function buildA5Pdf(document: A5PdfDocument): Uint8Array {
     const count = Math.max(leftLines.length, rightLines.length);
     const cardHeight = Math.max(34, count * 11 + 20);
     ensure(cardHeight + 8);
-    stream += fillRect(MARGIN, y - cardHeight + 5, CONTENT_WIDTH, cardHeight, PALE);
-    stream += text(leftX + 9, y - 10, 'ÉMETTEUR', 6.2, true, MUTED);
-    stream += text(rightX + 5, y - 10, 'DESTINATAIRE', 6.2, true, MUTED);
+    stream += text(leftX, y - 10, 'ÉMETTEUR', 6.2, true, ACCENT);
+    stream += text(rightX + 5, y - 10, 'DESTINATAIRE', 6.2, true, ACCENT);
+    stream += line(MARGIN, y - cardHeight + 5, RIGHT, y - cardHeight + 5, BORDER, 0.6);
+    stream += line(MARGIN + colWidth + colGap / 2, y - 14, MARGIN + colWidth + colGap / 2, y - cardHeight + 10, BORDER, 0.6);
     for (let i = 0; i < count; i++) {
       const baseline = y - 23 - i * 11;
-      if (leftLines[i]) stream += text(leftX + 9, baseline, leftLines[i], i === 0 ? 7.6 : 6.7, i === 0, i === 0 ? NAVY : MUTED);
+      if (leftLines[i]) stream += text(leftX, baseline, leftLines[i], i === 0 ? 7.6 : 6.7, i === 0, i === 0 ? NAVY : MUTED);
       if (rightLines[i]) stream += text(rightX + 5, baseline, rightLines[i], i === 0 ? 7.6 : 6.7, i === 0, i === 0 ? NAVY : MUTED);
     }
     y -= cardHeight + 12;
@@ -217,7 +216,6 @@ export function buildA5Pdf(document: A5PdfDocument): Uint8Array {
       const count = Math.max(labelLines.length, valueLines.length);
       const rowHeight = Math.max(15, count * 8 + 5);
       ensure(rowHeight);
-      if (index % 2 === 0) stream += fillRect(MARGIN, y - rowHeight + 4, CONTENT_WIDTH, rowHeight, 'F8FAFC');
       labelLines.forEach((value, i) => {
         stream += text(MARGIN + 7, y - 7 - i * 8, value, 6.8, false, MUTED);
       });
@@ -227,6 +225,7 @@ export function buildA5Pdf(document: A5PdfDocument): Uint8Array {
         // and long references. A fixed left origin makes multi-line values ragged.
         stream += rightText(RIGHT - 7, baseline, value, 7.1, true, NAVY);
       });
+      stream += line(MARGIN, y - rowHeight + 2, RIGHT, y - rowHeight + 2, BORDER, 0.35);
       y -= rowHeight;
     });
     y -= 7;
@@ -240,11 +239,11 @@ export function buildA5Pdf(document: A5PdfDocument): Uint8Array {
     const unitRight = MARGIN + 302;
     const totalRight = RIGHT - 7;
     ensure(25);
-    stream += fillRect(MARGIN, y - 13, CONTENT_WIDTH, 18, 'EAF1F5');
-    stream += text(descX, y - 7, 'DÉSIGNATION', 6, true, MUTED);
+    stream += text(descX, y - 7, 'DÉSIGNATION', 6, true, ACCENT);
     stream += rightText(qtyRight, y - 7, 'QTÉ', 6, true, MUTED);
     stream += rightText(unitRight, y - 7, 'PRIX UNIT.', 6, true, MUTED);
-    stream += rightText(totalRight, y - 7, 'TOTAL', 6, true, MUTED);
+    stream += rightText(totalRight, y - 7, 'TOTAL', 6, true, ACCENT);
+    stream += line(MARGIN, y - 13, RIGHT, y - 13, BORDER, 0.6);
     y -= 23;
     for (const item of items) {
       const desc = wrap(item.description, 29);
@@ -268,12 +267,14 @@ export function buildA5Pdf(document: A5PdfDocument): Uint8Array {
     ensure(66);
     const totalColor = document.totalColor === 'income' ? INCOME : document.totalColor === 'expense' ? EXPENSE : NAVY;
     const panelY = y - 56;
-    stream += fillRect(MARGIN, panelY, CONTENT_WIDTH, 52, 'F1F5F8');
-    stream += fillRect(MARGIN, panelY, 4, 52, totalColor);
-    stream += text(MARGIN + 14, y - 22, (document.totalLabel ?? 'TOTAL').toUpperCase(), 7.2, true, MUTED);
+    // No tinted panel: the total remains prominent through scale, weight and
+    // semantic text color, including on a monochrome printer.
+    stream += line(MARGIN, y - 8, RIGHT, y - 8, totalColor, 1.1);
+    stream += text(MARGIN, y - 25, (document.totalLabel ?? 'TOTAL').toUpperCase(), 7.2, true, MUTED);
     // Important: append the amount command to the page stream. Omitting this
     // append silently removes the amount from the generated PDF.
-    stream += rightText(RIGHT - 10, y - 38, document.totalValue, 14, true, totalColor);
+    stream += rightText(RIGHT, y - 47, document.totalValue, 14, true, totalColor);
+    stream += line(MARGIN, panelY, RIGHT, panelY, BORDER, 0.6);
     y = panelY - 13;
   }
 
