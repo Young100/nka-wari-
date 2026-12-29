@@ -2523,6 +2523,25 @@ export function useWorkspaceController(
     [businessSpaces, repositories]
   );
 
+  const handlePayBusinessExpense = useCallback(
+    async (expenseId: string, accountId: string, amount: number) => {
+      const updated = await repositories.expenses.payBusinessExpense(expenseId, accountId, amount);
+      setExpenses((prev) => prev.map((expense) => expense.id === updated.id ? updated : expense));
+      setFeedback({ kind: 'success', message: `Règlement de ${formatMoney(amount, updated.currency)} enregistré pour « ${updated.label} ».` });
+    },
+    [repositories]
+  );
+
+  const handleCancelBusinessExpense = useCallback(
+    async (expenseId: string) => {
+      await repositories.expenses.cancelBusinessExpense(expenseId);
+      const refreshed = await repositories.expenses.loadBusinessExpenses();
+      setExpenses(refreshed);
+      setFeedback({ kind: 'success', message: 'La dépense a été annulée et sa réservation éventuelle a été libérée.' });
+    },
+    [repositories]
+  );
+
   const handlePaySupplierPartial = useCallback(
     async (supplierId: string, amount: number) => {
       const target = suppliers.find((s) => s.id === supplierId);
@@ -2721,6 +2740,8 @@ export function useWorkspaceController(
     handleCreateCreditNote,
     handleAddBusinessPayment,
     handleAddBusinessExpense,
+    handlePayBusinessExpense,
+    handleCancelBusinessExpense,
     handlePaySupplierPartial,
     handleApproveReminder,
   };
