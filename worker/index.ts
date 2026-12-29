@@ -59,7 +59,7 @@ async function supabaseRequest<T>(
   const response = await fetch(url, {
     method: "GET",
     cache: "no-store",
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(8_000),
     headers: {
       apikey: config.key,
@@ -120,7 +120,7 @@ async function getSpacesOverview(request: Request, env: Env): Promise<Response> 
     const identityResponse = await fetch(`${config.url}/auth/v1/user`, {
       method: "GET",
       cache: "no-store",
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(8_000),
       headers: { apikey: config.key, Authorization: `Bearer ${token}`, Accept: "application/json" },
     });
