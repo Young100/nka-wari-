@@ -99,6 +99,7 @@ const rawExpense = {
   activity_id: 'activity-1',
   label: 'Achat de fournitures',
   supplier_name: 'Fournisseur test',
+  supplier_id: 'supplier-1',
   category: 'Achats de marchandises',
   channel: 'BANK_TRANSFER' as const,
   amount: 100000,
