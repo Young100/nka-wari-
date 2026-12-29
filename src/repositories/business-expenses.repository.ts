@@ -16,6 +16,7 @@ export interface CreateBusinessExpenseInput {
   channel: TransactionChannel;
   accountId?: string | null;
   dueDate?: string | null;
+  idempotencyKey?: string;
 }
 
 export interface BusinessExpensesRepository {
@@ -142,7 +143,7 @@ export class AuthenticatedBusinessExpensesRepository implements BusinessExpenses
         reservationAccountId: input.stage === 'Engagée' ? input.accountId : null,
         paymentAccountId: input.stage === 'Payée' ? input.accountId : null,
         dueDate: input.dueDate ?? null,
-        idempotencyKey: crypto.randomUUID(),
+        idempotencyKey: input.idempotencyKey ?? crypto.randomUUID(),
       },
       'Impossible d’enregistrer la dépense professionnelle.'
     );
