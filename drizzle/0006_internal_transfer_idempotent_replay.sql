@@ -95,15 +95,15 @@ BEGIN
     RAISE EXCEPTION 'XOF amounts must be whole francs' USING ERRCODE = '22023';
   END IF;
 
-  -- Safe idempotent replay: the idempotency key identifies the original request.
-  -- Compare immutable business fields and both ledger entries, but deliberately
-  -- do not compare transaction_date: a retry may reconstruct its timestamp with
-  -- different precision/serialization. The original timestamp remains unchanged.
+  -- Safe idempotent replay: return only if the original transfer and both ledger
+  -- entries exactly match this request and are fully validated.
+  -- Do not use FOR UPDATE here: validated transactions are immutable and the
+  -- UPDATE RLS policy intentionally hides them from row-locking queries.
+  -- The advisory transaction lock above already serializes all uses of this key.
   SELECT * INTO existing_tx
   FROM public.transactions AS t
   WHERE t.workspace_id = source_account.workspace_id
-    AND t.idempotency_key = p_transfer_group_id::text
-  FOR UPDATE;
+    AND t.idempotency_key = p_transfer_group_id::text;
 
   IF FOUND THEN
     IF existing_tx.transaction_type <> 'transfer'
@@ -112,6 +112,7 @@ BEGIN
        OR existing_tx.financial_account_id <> source_account.id
        OR existing_tx.destination_account_id <> target_account.id
        OR existing_tx.description IS DISTINCT FROM clean_label
+       OR existing_tx.transaction_date <> p_occurred_at
        OR existing_tx.transfer_mode <> 'manual'
        OR existing_tx.transfer_status <> 'completed'
        OR existing_tx.amount_received <> p_amount
