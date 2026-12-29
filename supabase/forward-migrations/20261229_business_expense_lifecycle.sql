@@ -236,7 +236,7 @@ begin
  from public.business_expense_payments p where p.expense_id=expense_row.id;
  update public.business_expenses
  set status=case when already_paid>=expense_row.amount then 'paid' else 'payable' end,
-  reservation_account_id=null,updated_at=now()
+  updated_at=now()
  where id=expense_row.id;
 
  return jsonb_build_object('expense_id',expense_row.id,'payment_id',payment_id,
@@ -307,7 +307,12 @@ begin
    or existing_row.supplier_name<>btrim(target_supplier_name) or existing_row.category<>btrim(target_category)
    or existing_row.channel<>target_channel
    or existing_row.amount<>target_amount or existing_row.currency<>target_currency
-   or (existing_row.status='committed' and existing_row.reservation_account_id is distinct from target_reservation_account_id) then
+   or existing_row.reservation_account_id is distinct from target_reservation_account_id
+   or (target_status='paid' and not exists (
+    select 1 from public.business_expense_payments p
+    where p.expense_id=existing_row.id and p.financial_account_id=target_payment_account_id
+     and p.amount=target_amount and p.idempotency_key=target_idempotency_key
+   )) then
    raise exception 'Idempotency key conflict' using errcode='23505';
   end if;
   return jsonb_build_object('expense_id',existing_row.id,'status',existing_row.status,'idempotent_replay',true);
@@ -379,7 +384,7 @@ begin
  if exists(select 1 from public.business_expense_payments where expense_id=expense_row.id) then
   raise exception 'An expense with payments cannot be cancelled' using errcode='23514';
  end if;
- update public.business_expenses set status='cancelled',reservation_account_id=null,updated_at=now()
+ update public.business_expenses set status='cancelled',updated_at=now()
  where id=expense_row.id;
  return jsonb_build_object('expense_id',expense_row.id,'status','cancelled');
 end;
