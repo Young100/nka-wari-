@@ -197,6 +197,7 @@ export const BusinessPaymentsSection: React.FC<BusinessPaymentsSectionProps> = (
                                 ],
                                 totalLabel: 'MONTANT ENCAISSÉ',
                                 totalValue: formatMoney(p.amount, p.currency),
+                                totalColor: 'income',
                                 footer: p.status === 'Confirmé'
                                   ? 'Reçu généré par Nka Wari. Conservez-le avec la facture correspondante.'
                                   : 'Avis provisoire : ce paiement est encore en attente et ne constitue pas un encaissement confirmé.',
