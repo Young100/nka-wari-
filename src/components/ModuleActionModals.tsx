@@ -271,32 +271,6 @@ export const BudgetModal: React.FC<{
             />
             <span>Reporter le solde restant à la fin de la période</span>
           </label>
-          {stage !== 'Dette fournisseur' && (
-            <div>
-              <label className="block text-xs font-medium text-[#667085] mb-1">
-                {stage === 'Engagée' ? 'Compte à réserver' : 'Compte ayant effectué le paiement'}
-              </label>
-              <select
-                required
-                value={accountId}
-                onChange={(e) => setAccountId(e.target.value)}
-                className={inputClass}
-                disabled={submitting}
-              >
-                <option value="">Sélectionner un compte financier</option>
-                {accounts
-                  .filter((account) => account.status !== 'ARCHIVÉ')
-                  .map((account) => (
-                    <option key={account.id} value={account.id}>
-                      {account.name} · {account.currency}
-                    </option>
-                  ))}
-              </select>
-              {accounts.filter((account) => account.status !== 'ARCHIVÉ').length === 0 && (
-                <p className="mt-1 text-[11px] text-[#B9314F]">Aucun compte actif disponible dans cette activité.</p>
-              )}
-            </div>
-          )}
           <div className="flex justify-end gap-2 pt-3 border-t border-[#E4E7EC] dark:border-[#29384A]">
             <button
               type="button"
@@ -329,9 +303,9 @@ export const BudgetModal: React.FC<{
 export const SavingsGoalModal: React.FC<{
   open: boolean;
   onClose: () => void;
-  accounts: FinancialAccount[];
+  accounts?: FinancialAccount[];
   onSave: (goal: Omit<SavingsGoal, 'id' | 'currentAmount' | 'contributions'>) => Promise<void> | void;
-}> = ({ open, onClose, accounts, onSave }) => {
+}> = ({ open, onClose, accounts = [], onSave }) => {
   const {
     loading: submitting,
     error,
@@ -1675,6 +1649,7 @@ export const BusinessExpenseModal: React.FC<{
         stage: validation.data.stage,
         channel: validation.data.channel,
         accountId: validation.data.stage === 'Dette fournisseur' ? null : accountId || null,
+        idempotencyKey: idempotencyAttemptRef.current.key,
       });
     });
 
@@ -1775,6 +1750,32 @@ export const BusinessExpenseModal: React.FC<{
               </select>
             </div>
           </div>
+          {stage !== 'Dette fournisseur' && (
+            <div>
+              <label className="block text-xs font-medium text-[#667085] mb-1">
+                {stage === 'Engagée' ? 'Compte à réserver' : 'Compte ayant effectué le paiement'}
+              </label>
+              <select
+                required
+                value={accountId}
+                onChange={(e) => setAccountId(e.target.value)}
+                className={inputClass}
+                disabled={submitting}
+              >
+                <option value="">Sélectionner un compte financier</option>
+                {accounts
+                  .filter((account) => account.status !== 'ARCHIVÉ')
+                  .map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name} · {account.currency}
+                    </option>
+                  ))}
+              </select>
+              {accounts.filter((account) => account.status !== 'ARCHIVÉ').length === 0 && (
+                <p className="mt-1 text-[11px] text-[#B9314F]">Aucun compte actif disponible dans cette activité.</p>
+              )}
+            </div>
+          )}
           <div className="flex justify-end gap-2 pt-3 border-t border-[#E4E7EC] dark:border-[#29384A]">
             <button
               type="button"
