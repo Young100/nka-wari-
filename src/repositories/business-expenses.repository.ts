@@ -11,6 +11,7 @@ export interface CreateBusinessExpenseInput {
   vendor: string;
   category: string;
   amount: number;
+  currency: ExpenseItem['currency'];
   stage: 'Payée' | 'Dette fournisseur' | 'Engagée';
   channel: TransactionChannel;
   accountId?: string | null;
@@ -87,7 +88,7 @@ export class DemoBusinessExpensesRepository implements BusinessExpensesRepositor
       vendor: input.vendor.trim() || 'Fournisseur divers',
       category: input.category,
       amount: input.amount,
-      currency: this.store.businessSpaces.find((space) => space.id === input.workspaceId)?.primaryCurrency ?? 'XOF',
+      currency: input.currency,
       stage: input.stage,
       channel: input.channel,
       date: new Date().toISOString().slice(0, 10),
@@ -135,7 +136,7 @@ export class AuthenticatedBusinessExpensesRepository implements BusinessExpenses
         supplierName: input.vendor || 'Fournisseur divers',
         category: input.category,
         amount: input.amount,
-        currency: 'XOF',
+        currency: input.currency,
         stage: input.stage,
         channel: input.channel,
         reservationAccountId: input.stage === 'Engagée' ? input.accountId : null,
