@@ -2,11 +2,11 @@
 
 **Audit date:** 2026-12-29 (refreshed from hosted catalog)  
 **Project:** `mpsbzyiewkfanjmisogt` (`eu-central-1`)  
-**Scope:** read-only inspection of the hosted PostgreSQL catalog, Supabase migration history, RLS policies, triggers, views and function ACLs. This document records observed state; it is not a migration or a claim that the schema is reproducible locally.
+**Scope:** read-only inspection of the hosted PostgreSQL catalog, Supabase migration history, RLS policies, triggers, views and function ACLs. This document records observed state; it is not a migration or a claim that the schema is reproducible locally. The 2026-12-29 refresh used the connected Supabase project catalog directly; no DDL or data writes were performed.
 
 ## Executive summary
 
-The hosted database currently exposes 11 application tables in `public`, all with RLS enabled, plus two balance views. The observed application tables returned zero rows at audit time. There are 31 migration versions recorded by the hosted migration ledger, but the canonical SQL files for those versions are not present in the repository's Supabase migration directory. A clean local rebuild therefore cannot yet be proven.
+The hosted database currently exposes 11 application tables in `public`, all with RLS enabled, plus two balance views. The observed application tables returned zero rows at audit time. There are 35 migration versions recorded by the hosted migration ledger, but the canonical SQL files for those versions are not present in the repository's Supabase migration directory. A clean local rebuild therefore cannot yet be proven.
 
 The schema is designed around Supabase Auth UUIDs, explicit workspace membership and an append-only transaction ledger. It is not a drop-in replacement for the legacy Firebase/Drizzle model. Keep legacy routes and repositories active until route-level parity, tenant isolation and rollback are proven.
 
@@ -30,7 +30,7 @@ All following tables were observed with row-level security enabled:
 | `interspace_transfers` | Transfers between workspaces/accounts, with FX, approval and reversal data |
 | `financial_overdraft_settings` | Workspace/activity overdraft policy |
 
-The hosted catalog reported zero rows for each of these tables during this inspection. This is an observation at audit time, not a guarantee that the tables will remain empty.
+The hosted catalog did not report an empty database: at inspection time it reported 2 workspaces, 2 financial accounts, 15 transactions and 15 transaction entries; the other seven application tables reported zero rows. These are catalog-provided row estimates/counts at audit time, not a guarantee that data will remain unchanged.
 
 ### Views
 
