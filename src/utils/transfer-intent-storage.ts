@@ -699,13 +699,19 @@ export function createBrowserTransferIntentStorage(
       );
 
       if (existing) {
-        if (existing.state === 'CONFLICT') {
+        // A prior HTTP 409 may have been caused by a server-side unique-index
+        // race, not by a changed request. Permit retry only when the immutable
+        // canonical fingerprint is identical; changed payloads remain blocked.
+        if (
+          existing.state === 'CONFLICT' &&
+          existing.fingerprint !== params.fingerprint
+        ) {
           return {
             ok: false,
             status: 'CONFLICT',
             message:
               existing.lastErrorMessage ||
-              'Conflit d’idempotence bloquant : cette clé est déjà marquée en conflit.',
+              'Conflit d’idempotence bloquant : cette clé est déjà associée à une autre opération.',
           };
         }
         if (existing.fingerprint !== params.fingerprint) {
