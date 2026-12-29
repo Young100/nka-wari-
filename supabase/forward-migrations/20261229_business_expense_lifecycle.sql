@@ -459,12 +459,11 @@ begin
 
  if tg_table_name='transactions' and tg_op='UPDATE'
   and new.status='validated' and old.status is distinct from new.status
-  and new.transaction_type in ('transfer','interspace_transfer_out') then
+  and new.transaction_type in ('transfer','interspace_transfer_out','expense','withdrawal') then
   select * into account_row from public.financial_accounts
   where id=new.financial_account_id for update;
   if not found then raise exception 'Source account not found' using errcode='23503'; end if;
-  if not app_private.is_overdraft_allowed(account_row.workspace_id,account_row.activity_id) then
-   select coalesce(sum(te.amount),0)::numeric(20,4) into posted_balance
+  select coalesce(sum(te.amount),0)::numeric(20,4) into posted_balance
    from public.transaction_entries te
    join public.transactions t on t.id=te.transaction_id
    where te.financial_account_id=account_row.id and t.status='validated';
@@ -487,19 +486,31 @@ begin
      from public.business_expenses e
      where e.reservation_account_id=account_row.id and e.status='committed'),0)
    )::numeric(20,4) into reserved_amount;
-   if new.transaction_type='interspace_transfer_out' then
-    -- The pending request already reserves its source amount and fee.
-    if posted_balance<reserved_amount then
-     raise exception 'Available balance no longer covers all reserved transfers and expenses' using errcode='23514';
+   if new.transaction_type in ('expense','withdrawal') then
+    -- Pending outgoing rows already include the current transaction in the
+    -- reservation total; remove it before checking the protected remainder.
+    if old.status='pending' then
+     reserved_amount:=greatest(0,reserved_amount-new.amount);
     end if;
-   else
-    required_amount:=new.amount+coalesce(new.fee_amount,0);
-    if posted_balance-reserved_amount<required_amount then
-     raise exception 'Insufficient available balance for this transfer' using errcode='23514';
+    -- Preserve the existing manual-expense overdraft policy when no other
+    -- outgoing reservation exists, but never consume funds reserved elsewhere.
+    if reserved_amount>0 and posted_balance-reserved_amount<new.amount then
+     raise exception 'Insufficient unreserved balance for this expense' using errcode='23514';
+    end if;
+   elsif not app_private.is_overdraft_allowed(account_row.workspace_id,account_row.activity_id) then
+    if new.transaction_type='interspace_transfer_out' then
+     -- The pending request already reserves its source amount and fee.
+     if posted_balance<reserved_amount then
+      raise exception 'Available balance no longer covers all reserved transfers and expenses' using errcode='23514';
+     end if;
+    else
+     required_amount:=new.amount+coalesce(new.fee_amount,0);
+     if posted_balance-reserved_amount<required_amount then
+      raise exception 'Insufficient available balance for this transfer' using errcode='23514';
+     end if;
     end if;
    end if;
   end if;
- end if;
  return new;
 end;
 $guard_transfer_overdraft$;
