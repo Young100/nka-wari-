@@ -150,7 +150,7 @@ export const SpaceModals: React.FC<SpaceModalsProps> = ({
   };
 
   const handleTransferModalClose = () => {
-    clearTransferUi();
+    clearTransferUi(ownerUid);
     setTransferModalPinned(false);
     onClose();
   };
