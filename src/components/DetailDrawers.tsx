@@ -338,14 +338,47 @@ export const TransactionDetailDrawer: React.FC<{
               Détail de l’opération
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-[#667085] hover:text-[#172A3A]"
-            aria-label="Fermer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => downloadA5Pdf({
+                kind: 'REÇU',
+                title: 'Justificatif d’opération',
+                reference: transaction.referenceCode ?? transaction.id,
+                date: formatShortDateTime(transaction.occurredAt),
+                status: 'Validée',
+                issuerName: 'Nka Wari',
+                issuerDetails: ['Votre argent. Votre maîtrise.'],
+                recipientName: transaction.accountName,
+                rows: [
+                  { label: 'Identifiant de l’écriture', value: transaction.id },
+                  { label: 'Compte', value: transaction.accountName },
+                  { label: 'Nature', value: transaction.entryKind },
+                  { label: 'Sens', value: transaction.direction === 'CREDIT' ? 'Entrée' : 'Sortie' },
+                  { label: 'Montant', value: formatMoney(transaction.amount, transaction.currency) },
+                  { label: 'Catégorie', value: transaction.category },
+                  { label: 'Canal', value: transaction.origin || formatChannelLabel(transaction.channel) },
+                  ...(transaction.attachmentName ? [{ label: 'Pièce jointe', value: transaction.attachmentName }] : []),
+                ],
+                totalLabel: transaction.direction === 'CREDIT' ? 'MONTANT ENTRÉ' : 'MONTANT SORTI',
+                totalValue: formatMoney(transaction.amount, transaction.currency),
+                footer: 'Justificatif généré par Nka Wari. Conservez-le avec vos pièces comptables.',
+              }, `recu-operation-${transaction.referenceCode ?? transaction.id}`)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E7EC] dark:border-[#29384A] px-2.5 py-1.5 text-[11px] font-semibold text-[#176C89] dark:text-[#48A9C9]"
+              aria-label="Télécharger le reçu en PDF A5"
+            >
+              <Download className="w-3.5 h-3.5" />
+              PDF A5
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-[#667085] hover:text-[#172A3A]"
+              aria-label="Fermer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div className="p-6 space-y-5 flex-1 overflow-y-auto">
