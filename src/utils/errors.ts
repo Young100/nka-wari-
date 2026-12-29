@@ -129,6 +129,8 @@ export async function readErrorFromResponse(
         diagnostic?: unknown;
         diagnosticMessage?: unknown;
         stage?: unknown;
+        method?: unknown;
+        path?: unknown;
       };
       if (payload?.error === 'WORKSPACE_OVERVIEW_QUERY_FAILED') {
         const resource =
