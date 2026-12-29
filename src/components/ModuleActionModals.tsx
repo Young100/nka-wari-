@@ -1550,8 +1550,8 @@ export const BusinessPaymentModal: React.FC<{
 export const BusinessExpenseModal: React.FC<{
   open: boolean;
   onClose: () => void;
-  accounts: FinancialAccount[];
-  currency: CurrencyCode;
+  accounts?: FinancialAccount[];
+  currency?: CurrencyCode;
   onSave: (payload: {
     label: string;
     vendor: string;
@@ -1562,7 +1562,7 @@ export const BusinessExpenseModal: React.FC<{
     accountId?: string | null;
     idempotencyKey: string;
   }) => Promise<void> | void;
-}> = ({ open, onClose, accounts, currency, onSave }) => {
+}> = ({ open, onClose, accounts = [], currency = 'XOF', onSave }) => {
   const {
     loading: submitting,
     error,
