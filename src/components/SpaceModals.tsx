@@ -24,6 +24,11 @@ import { useModalDialogBehavior } from '../hooks/useModalDialogBehavior.ts';
 import type { TransferIntentUiState } from '../hooks/useWorkspaceController.ts';
 import { TransferWizardModal } from './TransferWizardModal.tsx';
 
+const toLocalDateTimeInput = (date = new Date()): string => {
+  const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return localDate.toISOString().slice(0, 16);
+};
+
 export type ModalKind =
   | null
   | 'new_business'
@@ -146,7 +151,7 @@ export const SpaceModals: React.FC<SpaceModalsProps> = ({
   const [txCategory, setTxCategory] = useState('Alimentation');
   const [txLabel, setTxLabel] = useState('');
   const [txChannel, setTxChannel] = useState<TransactionChannel>('MOBILE_MONEY_MANUAL');
-  const [txDate, setTxDate] = useState(new Date().toISOString().slice(0, 10));
+  const [txDate, setTxDate] = useState(toLocalDateTimeInput);
   const [txAttachment, setTxAttachment] = useState('');
 
   const clearFieldError = (field: string) => {
@@ -820,9 +825,9 @@ export const SpaceModals: React.FC<SpaceModalsProps> = ({
                   {fieldErrors.amount && <p className={fieldErrClass}>{fieldErrors.amount}</p>}
                 </div>
                 <div>
-                  <label className={labelClass}>Date de l’opération</label>
+                  <label className={labelClass}>Date et heure de l’opération</label>
                   <input
-                    type="date"
+                    type="datetime-local"
                     value={txDate}
                     onChange={(e) => {
                       setTxDate(e.target.value);
