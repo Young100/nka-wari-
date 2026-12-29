@@ -1,7 +1,8 @@
 import React from 'react';
-import { CreditCard, Loader2, Plus } from 'lucide-react';
+import { CreditCard, Download, Loader2, Plus } from 'lucide-react';
 import type {
   BusinessPayment,
+  BusinessSpace,
   InvoiceItem,
   ReminderLogEntry,
 } from '../../shared/types.ts';
@@ -10,6 +11,7 @@ import type {
   WorkspaceModuleKey,
 } from '../../hooks/useWorkspaceController.ts';
 import { formatMoney, formatShortDate, maskAmount } from '../../utils/format.ts';
+import { downloadA5Pdf } from '../../utils/pdf-document.ts';
 import {
   EmptyState,
   ModuleErrorState,
@@ -20,6 +22,7 @@ import {
 export type BusinessPaymentSubTab = 'payments' | 'methods' | 'receivables';
 
 export interface BusinessPaymentsSectionProps {
+  business?: BusinessSpace | null;
   scopedPayments: BusinessPayment[];
   overdueInvoices: InvoiceItem[];
   reminderLogs: ReminderLogEntry[];
@@ -35,6 +38,7 @@ export interface BusinessPaymentsSectionProps {
 }
 
 export const BusinessPaymentsSection: React.FC<BusinessPaymentsSectionProps> = ({
+  business,
   scopedPayments,
   overdueInvoices,
   reminderLogs,
@@ -122,6 +126,7 @@ export const BusinessPaymentsSection: React.FC<BusinessPaymentsSectionProps> = (
                         <th className="py-3 px-4">Moyen & compte de destination</th>
                         <th className="py-3 px-4">Confirmation</th>
                         <th className="py-3 px-5 text-right">Montant (frais séparés)</th>
+                        <th className="py-3 px-4 text-right">Document</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E4E7EC] dark:divide-[#29384A]">
@@ -165,6 +170,43 @@ export const BusinessPaymentsSection: React.FC<BusinessPaymentsSectionProps> = (
                                 Frais : {maskAmount(formatMoney(p.fees, p.currency), hideBalances, p.currency)}
                               </p>
                             )}
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => downloadA5Pdf({
+                                kind: 'REÇU',
+                                title: p.status === 'Confirmé' ? 'Reçu d’encaissement' : 'Avis d’encaissement',
+                                reference: p.referenceCode ?? p.id,
+                                date: formatShortDate(p.paidAt),
+                                status: p.status,
+                                issuerName: business?.name ?? 'Émetteur',
+                                issuerDetails: [
+                                  business?.legalForm,
+                                  business?.ifuNumber ? `IFU : ${business.ifuNumber}` : undefined,
+                                  business?.rccmNumber ? `RCCM : ${business.rccmNumber}` : undefined,
+                                  business?.countryCode,
+                                ].filter((value): value is string => Boolean(value)),
+                                recipientName: 'Client',
+                                rows: [
+                                  { label: 'Facture concernée', value: p.invoiceRef },
+                                  { label: 'Moyen de paiement', value: p.method },
+                                  { label: 'Compte destinataire', value: p.destinationAccount },
+                                  { label: 'Frais', value: formatMoney(p.fees, p.currency) },
+                                  { label: 'Identifiant du paiement', value: p.id },
+                                ],
+                                totalLabel: 'MONTANT ENCAISSÉ',
+                                totalValue: formatMoney(p.amount, p.currency),
+                                footer: p.status === 'Confirmé'
+                                  ? 'Reçu généré par Nka Wari. Conservez-le avec la facture correspondante.'
+                                  : 'Avis provisoire : ce paiement est encore en attente et ne constitue pas un encaissement confirmé.',
+                              }, `recu-encaissement-${p.referenceCode ?? p.id}`)}
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-[#176C89] dark:text-[#48A9C9]"
+                              aria-label="Télécharger le reçu d’encaissement en PDF A5"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              PDF
+                            </button>
                           </td>
                         </tr>
                       ))}
