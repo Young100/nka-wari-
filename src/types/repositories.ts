@@ -29,6 +29,7 @@ import type {
   TransactionDetailViewModel,
 } from './view-models.ts';
 import type { ReferenceCounterRegistry } from '../utils/references.ts';
+import type { BusinessExpensesRepository } from '../repositories/business-expenses.repository.ts';
 import type {
   AppNotification,
   BudgetItem,
@@ -181,6 +182,7 @@ export interface WorkspaceRepositories {
   readonly spaces: SpacesRepository;
   readonly accounts: AccountsRepository;
   readonly ledger: LedgerRepository;
+  readonly expenses: BusinessExpensesRepository;
   readonly operations?: OperationsRepository;
 }
 
@@ -189,6 +191,7 @@ export interface DemoWorkspaceStore {
   businessSpaces: BusinessSpace[];
   accounts: FinancialAccount[];
   transactions: TransactionEntry[];
+  expenses: ExpenseItem[];
   referenceCounters: ReferenceCounterRegistry;
   reset(): void;
 }
