@@ -281,7 +281,6 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
   const scopedSuppliers = useMemo(() => {
     const grouped = new Map<string, SupplierProfile>();
     for (const expense of workspaceExpenses) {
-      if (expense.stage !== 'Dette fournisseur') continue;
       const identity = expense.supplierId || `legacy:${expense.businessSpaceId}:${expense.vendor.trim().toLowerCase()}`;
       const key = `${identity}:${expense.currency}`;
       const existing = grouped.get(key);
