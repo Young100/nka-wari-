@@ -112,17 +112,22 @@ export class DemoBusinessExpensesRepository implements BusinessExpensesRepositor
     if (amount <= 0 || paidAmount > current.amount) throw new AppError('Montant de règlement invalide.', { code: 'VALIDATION' });
     const updated: ExpenseItem = {
       ...current,
-      stage: paidAmount >= current.amount ? 'Payée' : 'Dette fournisseur',
+      stage: paidAmount >= current.amount ? 'Payée' : current.stage === 'Engagée' ? 'Engagée' : 'Dette fournisseur',
       status: paidAmount >= current.amount ? 'VALIDÉE' : 'EN_ATTENTE',
       paidAmount,
       remainingAmount: Math.max(0, current.amount - paidAmount),
-      reservationAccountId: null,
+      reservationAccountId: paidAmount >= current.amount ? null : current.reservationAccountId ?? null,
     };
     this.store.expenses = this.store.expenses.map((expense) => expense.id === expenseId ? updated : expense);
     return updated;
   }
 
   async cancelBusinessExpense(expenseId: string): Promise<void> {
+    const current = this.store.expenses.find((expense) => expense.id === expenseId);
+    if (!current) throw new AppError('Dépense introuvable.', { code: 'NOT_FOUND' });
+    if ((current.paidAmount ?? 0) > 0) {
+      throw new AppError('Une dépense déjà partiellement réglée ne peut pas être annulée.', { code: 'VALIDATION' });
+    }
     this.store.expenses = this.store.expenses.filter((expense) => expense.id !== expenseId);
   }
 }
