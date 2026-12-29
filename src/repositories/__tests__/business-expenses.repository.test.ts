@@ -143,6 +143,31 @@ test('authenticated payment reuses its durable idempotency key after repository 
   assert.equal(storage.values.size, 0, 'confirmed payment attempt is cleaned up');
 });
 
+test('an unresolved payment cannot be retried with a changed amount or account', async () => {
+  const storage = makeDurableStorage();
+  const receivedKeys: string[] = [];
+  const api = {
+    post: async (_path: string, body: { idempotencyKey: string }) => {
+      receivedKeys.push(body.idempotencyKey);
+      throw new AppError('Réponse réseau interrompue', { code: 'NETWORK', retryable: true });
+    },
+    get: async () => [rawExpense],
+  } as unknown as ApiService;
+  const repository = new AuthenticatedBusinessExpensesRepository(api, storage);
+
+  await assert.rejects(
+    repository.payBusinessExpense('expense-1', 'account-1', 25000),
+    /Réponse réseau interrompue/
+  );
+  await assert.rejects(
+    repository.payBusinessExpense('expense-1', 'account-2', 30000),
+    /exactement les mêmes informations/
+  );
+
+  assert.equal(receivedKeys.length, 1, 'changed retry must not reach the API');
+  assert.equal(storage.values.size, 1, 'the unresolved attempt must remain recoverable');
+});
+
 test('a confirmed payment clears its key so a later intentional payment gets a new key', async () => {
   const storage = makeDurableStorage();
   const receivedKeys: string[] = [];
@@ -161,6 +186,33 @@ test('a confirmed payment clears its key so a later intentional payment gets a n
   assert.equal(receivedKeys.length, 2);
   assert.notEqual(receivedKeys[0], receivedKeys[1]);
   assert.equal(storage.values.size, 0);
+});
+
+test('an unresolved expense creation cannot be retried with altered financial details', async () => {
+  const storage = makeDurableStorage();
+  const receivedKeys: string[] = [];
+  const api = {
+    post: async (_path: string, body: { idempotencyKey: string }) => {
+      receivedKeys.push(body.idempotencyKey);
+      throw new AppError('Réponse réseau interrompue', { code: 'NETWORK', retryable: true });
+    },
+    get: async () => [rawExpense],
+  } as unknown as ApiService;
+  const input: CreateBusinessExpenseInput = {
+    ...baseInput,
+    stage: 'Dette fournisseur',
+    accountId: null,
+  };
+  const repository = new AuthenticatedBusinessExpensesRepository(api, storage);
+
+  await assert.rejects(repository.addBusinessExpense(input), /Réponse réseau interrompue/);
+  await assert.rejects(
+    repository.addBusinessExpense({ ...input, amount: input.amount + 1000 }),
+    /exactement les mêmes informations/
+  );
+
+  assert.equal(receivedKeys.length, 1, 'changed retry must not reach the API');
+  assert.equal(storage.values.size, 1, 'the unresolved attempt must remain recoverable');
 });
 
 test('expense creation retains its idempotency key when the response is lost and reuses it after reload', async () => {
