@@ -83,14 +83,7 @@ export const AuthExperienceLayout: React.FC = () => {
             className="inline-flex focus:outline-none focus-visible:ring-2 focus-visible:ring-[#48A9C9] rounded-lg"
             aria-label="Nka Wari — Écran de bienvenue"
           >
-            <img
-              src="/assets/aistudio/2logotype_blanc_d14be0d6.png"
-              alt="Nka Wari"
-              width={1459}
-              height={393}
-              className="w-[196px] -ml-3 -my-3 h-auto object-contain select-none"
-              draggable={false}
-            />
+            <BrandMark />
           </Link>
         </div>
 
@@ -209,12 +202,14 @@ export const AuthExperienceLayout: React.FC = () => {
         <footer className="px-5 sm:px-8 py-4 text-center text-[11px] text-[#52606D] dark:text-[#9FB0C1] shrink-0">
           <span>Nka Wari — Votre argent. Votre maîtrise.</span>
           <span className="mx-2" aria-hidden="true">·</span>
-          <Link
-            to={ROUTES.AUTH.DEMO}
-            className="font-medium text-[#176C89] dark:text-[#48A9C9] hover:underline underline-offset-2"
-          >
-            Mode démonstration
-          </Link>
+          {import.meta.env.DEV && (
+            <Link
+              to={ROUTES.AUTH.DEMO}
+              className="font-medium text-[#176C89] dark:text-[#48A9C9] hover:underline underline-offset-2"
+            >
+              Mode démonstration
+            </Link>
+          )}
         </footer>
       </div>
     </div>
