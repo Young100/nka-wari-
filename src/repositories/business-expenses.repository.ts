@@ -52,16 +52,49 @@ function resolveDurableStorage(): DurableIdempotencyStorage {
 function durableAttemptKey(
   storage: DurableIdempotencyStorage,
   storageKey: string,
+  fingerprint: string,
   preferredKey?: string
 ): string {
+  let existing: { key: string; fingerprint: string } | null = null;
   try {
-    const existing = storage.getItem(storageKey);
-    if (existing && /^[0-9a-f-]{36}$/i.test(existing)) return existing;
-    const key = preferredKey && /^[0-9a-f-]{36}$/i.test(preferredKey)
-      ? preferredKey
-      : crypto.randomUUID();
-    storage.setItem(storageKey, key);
-    if (storage.getItem(storageKey) !== key) throw new Error('idempotency key read-back failed');
+    const raw = storage.getItem(storageKey);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (
+        parsed && typeof parsed === 'object'
+        && 'key' in parsed && typeof parsed.key === 'string'
+        && /^[0-9a-f-]{36}$/i.test(parsed.key)
+        && 'fingerprint' in parsed && typeof parsed.fingerprint === 'string'
+      ) {
+        existing = { key: parsed.key, fingerprint: parsed.fingerprint };
+      } else {
+        throw new Error('invalid durable idempotency record');
+      }
+    }
+  } catch {
+    throw new AppError(
+      'Impossible de lire la tentative financière en attente. Aucune nouvelle opération n’a été envoyée.',
+      { code: 'SERVER', retryable: true }
+    );
+  }
+
+  if (existing) {
+    if (existing.fingerprint !== fingerprint) {
+      throw new AppError(
+        'Une tentative de cette opération attend encore sa confirmation. Reprenez-la avec exactement les mêmes informations avant de modifier le montant ou le compte.',
+        { code: 'VALIDATION', retryable: false }
+      );
+    }
+    return existing.key;
+  }
+
+  const key = preferredKey && /^[0-9a-f-]{36}$/i.test(preferredKey)
+    ? preferredKey
+    : crypto.randomUUID();
+  const record = JSON.stringify({ key, fingerprint });
+  try {
+    storage.setItem(storageKey, record);
+    if (storage.getItem(storageKey) !== record) throw new Error('idempotency record read-back failed');
     return key;
   } catch {
     throw new AppError(
@@ -80,11 +113,11 @@ function clearDurableAttempt(storage: DurableIdempotencyStorage, storageKey: str
   }
 }
 
-async function buildHashedExpenseStorageKey(kind: 'create' | 'pay', fingerprint: string): Promise<string> {
+async function buildHashedExpenseStorageKey(kind: 'create' | 'pay', scope: string): Promise<string> {
   try {
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(fingerprint));
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(scope));
     const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
-    return `nkawari:expense-idempotency:v1:${kind}:${hash}`;
+    return `nkawari:expense-idempotency:v2:${kind}:${hash}`;
   } catch {
     throw new AppError(
       'Impossible de préparer la clé de reprise sécurisée. Aucune opération financière n’a été envoyée.',
@@ -249,8 +282,12 @@ export class AuthenticatedBusinessExpensesRepository implements BusinessExpenses
       });
     }
     const storage = this.storage ?? resolveDurableStorage();
-    const storageKey = await buildHashedExpenseStorageKey('create', buildExpenseCreationFingerprint(input));
-    const idempotencyKey = durableAttemptKey(storage, storageKey, input.idempotencyKey);
+    const fingerprint = buildExpenseCreationFingerprint(input);
+    const storageKey = await buildHashedExpenseStorageKey('create', JSON.stringify({
+      workspaceId: input.workspaceId,
+      activityId: input.activityId,
+    }));
+    const idempotencyKey = durableAttemptKey(storage, storageKey, fingerprint, input.idempotencyKey);
     const response = await this.api.post<{ expense_id: string }>(
       '/api/business/expenses',
       {
@@ -284,8 +321,9 @@ export class AuthenticatedBusinessExpensesRepository implements BusinessExpenses
 
   async payBusinessExpense(expenseId: string, accountId: string, amount: number): Promise<ExpenseItem> {
     const storage = this.storage ?? resolveDurableStorage();
-    const storageKey = await buildHashedExpenseStorageKey('pay', buildExpensePaymentFingerprint(expenseId, accountId, amount));
-    const key = durableAttemptKey(storage, storageKey);
+    const fingerprint = buildExpensePaymentFingerprint(expenseId, accountId, amount);
+    const storageKey = await buildHashedExpenseStorageKey('pay', expenseId);
+    const key = durableAttemptKey(storage, storageKey, fingerprint);
     await this.api.post(
       `/api/business/expenses/${expenseId}/pay`,
       { accountId, amount, idempotencyKey: key },
