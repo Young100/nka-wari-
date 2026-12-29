@@ -306,6 +306,10 @@ export interface ExpenseItem {
   channel: TransactionChannel;
   date: string;
   status: 'VALIDÉE' | 'EN_ATTENTE';
+  reservationAccountId?: string | null;
+  dueDate?: string | null;
+  paidAmount?: number;
+  remainingAmount?: number;
 }
 
 export interface SupplierProfile {
