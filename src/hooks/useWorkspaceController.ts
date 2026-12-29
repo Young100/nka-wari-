@@ -811,7 +811,7 @@ export function useWorkspaceController(
   const [invoices, setInvoices] = useState<InvoiceItem[]>([]);
   const [payments, setPayments] = useState<BusinessPayment[]>([]);
   const [expenses, setExpenses] = useState<ExpenseItem[]>([]);
-  const [suppliers, setSuppliers] = useState<SupplierProfile[]>([]);
+  const [, setSuppliers] = useState<SupplierProfile[]>([]);
   const [recurringExpenses, setRecurringExpenses] = useState<RecurringExpenseTemplate[]>([]);
   const [reminderLogs, setReminderLogs] = useState<ReminderLogEntry[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
@@ -2542,29 +2542,6 @@ export function useWorkspaceController(
     [repositories]
   );
 
-  const handlePaySupplierPartial = useCallback(
-    async (supplierId: string, amount: number) => {
-      const target = suppliers.find((s) => s.id === supplierId);
-      if (!target) return;
-      const nextPaid = Math.min(target.totalAmount, target.paidAmount + amount);
-      if (repositories.operations) {
-        await repositories.operations.paySupplierPartial(supplierId, nextPaid);
-      }
-      setSuppliers((prev) =>
-        prev.map((s) =>
-          s.id === supplierId
-            ? { ...s, paidAmount: nextPaid }
-            : s
-        )
-      );
-      setFeedback({
-        kind: 'success',
-        message: 'Le règlement partiel fournisseur a bien été enregistré.',
-      });
-    },
-    [repositories, suppliers]
-  );
-
   const handleApproveReminder = useCallback(
     async (invoiceRef: string, stage: string) => {
       const today = new Date().toISOString().slice(0, 10);
@@ -2742,7 +2719,6 @@ export function useWorkspaceController(
     handleAddBusinessExpense,
     handlePayBusinessExpense,
     handleCancelBusinessExpense,
-    handlePaySupplierPartial,
     handleApproveReminder,
   };
 }
