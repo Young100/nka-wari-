@@ -1284,7 +1284,6 @@ export const BusinessPaymentModal: React.FC<{
   onClose: () => void;
   invoices: InvoiceItem[];
   accounts: FinancialAccount[];
-  currency: CurrencyCode;
   onSave: (payload: {
     invoiceRef: string;
     amount: number;
@@ -1468,7 +1467,7 @@ export const BusinessPaymentModal: React.FC<{
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#667085] mb-1">Montant ({currency})</label>
+              <label className="block text-xs font-medium text-[#667085] mb-1">Montant (FCFA)</label>
               <input required type="number" min="1" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className={inputClass} />
               {fieldErrors.amount && (
                 <p className="mt-1 text-[11px] text-[#B9314F] dark:text-[#F07891]">{fieldErrors.amount}</p>
@@ -1552,6 +1551,7 @@ export const BusinessExpenseModal: React.FC<{
   open: boolean;
   onClose: () => void;
   accounts: FinancialAccount[];
+  currency: CurrencyCode;
   onSave: (payload: {
     label: string;
     vendor: string;
