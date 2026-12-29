@@ -26,6 +26,7 @@ import {
   formatChannelLabel,
   formatMoney,
   formatShortDate,
+  formatShortDateTime,
   getInitials,
   maskAmount,
 } from '../utils/format.ts';
@@ -246,7 +247,7 @@ export const AccountDetailDrawer: React.FC<{
                             {tx.referenceCode}
                           </span>
                         ) : null}
-                        {formatShortDate(tx.occurredAt)} ·{' '}
+                        {formatShortDateTime(tx.occurredAt)} ·{' '}
                         {tx.entryKind === 'OPENING_BALANCE'
                           ? 'Solde initial'
                           : tx.category}
@@ -370,7 +371,7 @@ export const TransactionDetailDrawer: React.FC<{
             <div className="px-4 py-3 flex justify-between">
               <span className="text-[#667085] dark:text-[#AAB6C5]">Date</span>
               <span className="font-medium tabular-nums">
-                {formatShortDate(transaction.occurredAt)}
+                {formatShortDateTime(transaction.occurredAt)}
               </span>
             </div>
             <div className="px-4 py-3 flex justify-between">
