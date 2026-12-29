@@ -10,6 +10,8 @@ interface SettingsAndOnboardingViewProps {
   personalLabel: string | null;
   businessCount: number;
   onOpenNewBusiness: () => void;
+  onCreatePersonalSpace?: () => Promise<void>;
+  creatingPersonalSpace?: boolean;
 }
 
 export const ONBOARDING_STEPS = [
@@ -38,6 +40,8 @@ export const SettingsAndOnboardingView: React.FC<SettingsAndOnboardingViewProps>
   personalLabel,
   businessCount,
   onOpenNewBusiness,
+  onCreatePersonalSpace,
+  creatingPersonalSpace = false,
 }) => {
   const [onboardingStep, setOnboardingStep] = useState(0);
   const [showOnboardingPreview, setShowOnboardingPreview] = useState(false);
@@ -129,13 +133,27 @@ export const SettingsAndOnboardingView: React.FC<SettingsAndOnboardingViewProps>
           <p className="text-xs text-[#667085] dark:text-[#AAB6C5]">
             Espaces professionnels configurés : {businessCount}
           </p>
-          <button
-            type="button"
-            onClick={onOpenNewBusiness}
-            className="text-xs font-semibold text-[#176C89] dark:text-[#48A9C9] hover:underline"
-          >
-            + Ajouter un espace professionnel
-          </button>
+          <div className="flex flex-col items-start gap-2 pt-0.5">
+            {!personalLabel && onCreatePersonalSpace && (
+              <button
+                type="button"
+                disabled={creatingPersonalSpace}
+                onClick={() => void onCreatePersonalSpace()}
+                className="text-xs font-semibold text-[#176C89] dark:text-[#48A9C9] hover:underline disabled:opacity-50"
+              >
+                {creatingPersonalSpace
+                  ? 'Activation de l’espace personnel…'
+                  : '+ Activer l’espace personnel'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenNewBusiness}
+              className="text-xs font-semibold text-[#176C89] dark:text-[#48A9C9] hover:underline"
+            >
+              + Ajouter un espace professionnel
+            </button>
+          </div>
         </section>
       </div>
 
