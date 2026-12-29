@@ -19,9 +19,14 @@ export function useAuthFlow() {
   const capabilities = useMemo(() => resolveAuthFlowCapabilities(externalMethods, true), [externalMethods]);
   return {
     user: workspace.user,
+    authReady: workspace.authReady,
     authLoading: workspace.authLoading,
     authActionPending: workspace.authActionPending,
     authError: workspace.authError,
+    workspaceReady: workspace.workspaceReady,
+    moduleStates: workspace.moduleStates,
+    personalSpace: workspace.personalSpace,
+    businessSpaces: workspace.businessSpaces,
     darkMode: workspace.darkMode,
     handleSignInWithGoogle: workspace.handleSignInWithGoogle,
     adapter,
