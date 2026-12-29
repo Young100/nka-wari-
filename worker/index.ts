@@ -311,7 +311,7 @@ async function getLedgerTransactions(request: Request, env: Env): Promise<Respon
 
     stage = "transactions";
     const transactions = await supabaseRequest<JsonRecord[]>(config, match[1], "transactions", {
-      select: "id,workspace_id,workspace_type,activity_id,transaction_type,status,amount,currency,financial_account_id,description,reference,transaction_date,adjustment_direction,related_transaction_id,reversal_of_transaction_id,interspace_transfer_id,created_at",
+      select: "id,workspace_id,workspace_type,activity_id,transaction_type,status,amount,currency,financial_account_id,description,reference,transaction_date,adjustment_direction,related_transaction_id,reversal_of_transaction_id,interspace_transfer_id,category,channel,attachment_reference,created_at",
       workspace_id: "in.(" + workspaceIds.join(",") + ")",
       status: "neq.cancelled",
       order: "transaction_date.desc,created_at.desc",
@@ -385,7 +385,7 @@ async function getLedgerTransactions(request: Request, env: Env): Promise<Respon
         const amount = Math.abs(signedAmount);
         if (amount <= 0) continue;
         mapped.push({
-          id: typeof entry.id === "string" ? entry.id : tx.id,
+          id: tx.id,
           referenceCode: typeof tx.reference === "string" ? tx.reference : null,
           accountId: entry.financial_account_id,
           accountName: typeof account.name === "string" ? account.name : "Compte",
@@ -396,13 +396,14 @@ async function getLedgerTransactions(request: Request, env: Env): Promise<Respon
           entryKind,
           amount,
           currency: entry.currency ?? account.currency ?? tx.currency ?? "XOF",
-          category: entryKind,
+          category: typeof tx.category === "string" && tx.category.trim() ? tx.category : entryKind,
           label: typeof tx.description === "string" && tx.description.trim()
             ? tx.description : "Opération",
-          channel: "MANUAL",
+          channel: typeof tx.channel === "string" ? tx.channel : "MANUAL",
           status: tx.status === "draft" ? "DRAFT" : "VALIDATED",
           origin: typeof entry.entry_role === "string" ? entry.entry_role : txType,
           reconciled: tx.status === "validated",
+          attachmentName: typeof tx.attachment_reference === "string" ? tx.attachment_reference : null,
           transferGroupId: entryKind === "TRANSFER"
             ? (typeof tx.interspace_transfer_id === "string" ? tx.interspace_transfer_id : tx.id)
             : null,
@@ -638,6 +639,116 @@ async function createLedgerAccount(request: Request, env: Env): Promise<Response
   }
 }
 
+
+async function createLedgerTransaction(request: Request, env: Env): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const match = /^Bearer\s+(\S+)$/i.exec(request.headers.get("Authorization") ?? "");
+  if (!match || match[1].length > 16_384) return json({ error: "UNAUTHORIZED" }, 401);
+
+  let body: unknown;
+  try { body = await request.json(); } catch {
+    return json({ error: "INVALID_REQUEST", message: "Corps JSON invalide." }, 400);
+  }
+  if (!isRecord(body)) return json({ error: "INVALID_REQUEST" }, 400);
+
+  const accountId = typeof body.accountId === "string" ? body.accountId.trim() : "";
+  const direction = body.direction;
+  const amountRaw = body.amount;
+  const amount = typeof amountRaw === "number" ? amountRaw
+    : typeof amountRaw === "string" && amountRaw.trim() ? Number(amountRaw.trim()) : NaN;
+  const category = typeof body.category === "string" ? body.category.trim() : "";
+  const label = typeof body.label === "string" ? body.label.trim() : "";
+  const channel = typeof body.channel === "string" ? body.channel.trim() : "MANUAL";
+  const attachmentName = typeof body.attachmentName === "string" ? body.attachmentName.trim() : null;
+  const rawDate = typeof body.occurredAt === "string" ? body.occurredAt.trim() : "";
+  const occurredAt = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+    ? rawDate + "T12:00:00.000Z" : rawDate;
+  const parsedDate = new Date(occurredAt);
+  const idempotencyKey = typeof body.idempotencyKey === "string" ? body.idempotencyKey.trim() : crypto.randomUUID();
+
+  if (!UUID_PATTERN.test(accountId)) return json({ error: "INVALID_ACCOUNT", message: "Compte financier invalide." }, 400);
+  if (direction !== "CREDIT" && direction !== "DEBIT") return json({ error: "INVALID_DIRECTION" }, 400);
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 9_999_999_999_999_999.99
+    || Math.abs(amount - Number(amount.toFixed(2))) > 1e-9) {
+    return json({ error: "INVALID_AMOUNT", message: "Le montant doit être positif et limité à deux décimales." }, 400);
+  }
+  if (!category || category.length > 100) return json({ error: "INVALID_CATEGORY" }, 400);
+  if (!label || label.length > 180) return json({ error: "INVALID_LABEL" }, 400);
+  if (!["CASH", "BANK_TRANSFER", "MOBILE_MONEY_MANUAL", "CARD", "MANUAL"].includes(channel)) {
+    return json({ error: "INVALID_CHANNEL" }, 400);
+  }
+  if (attachmentName && attachmentName.length > 255) return json({ error: "INVALID_ATTACHMENT_REFERENCE" }, 400);
+  if (!rawDate || Number.isNaN(parsedDate.getTime()) || parsedDate.getUTCFullYear() < 2000 || parsedDate.getUTCFullYear() > 9999) {
+    return json({ error: "INVALID_TRANSACTION_DATE" }, 400);
+  }
+  if (idempotencyKey.length < 8 || idempotencyKey.length > 200) return json({ error: "INVALID_IDEMPOTENCY_KEY" }, 400);
+
+  try {
+    const identityResponse = await fetch(config.url + "/auth/v1/user", {
+      method: "GET", cache: "no-store", redirect: "manual",
+      signal: AbortSignal.timeout(8_000),
+      headers: { apikey: config.key, Authorization: "Bearer " + match[1], Accept: "application/json" },
+    });
+    if (identityResponse.status === 401 || identityResponse.status === 403) return json({ error: "UNAUTHORIZED" }, 401);
+    if (!identityResponse.ok) return json({ error: "AUTH_UNAVAILABLE" }, 503);
+    const identity: unknown = await identityResponse.json();
+    if (!isRecord(identity) || typeof identity.id !== "string" || !UUID_PATTERN.test(identity.id)) {
+      return json({ error: "UNAUTHORIZED" }, 401);
+    }
+
+    const rpc = await fetch(new URL("/rest/v1/rpc/create_and_validate_transaction", config.url), {
+      method: "POST", cache: "no-store", redirect: "manual",
+      signal: AbortSignal.timeout(12_000),
+      headers: {
+        apikey: config.key, Authorization: "Bearer " + match[1],
+        Accept: "application/json", "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        p_account_id: accountId,
+        p_amount: String(amountRaw),
+        p_direction: direction,
+        p_category: category,
+        p_label: label,
+        p_channel: channel,
+        p_occurred_at: parsedDate.toISOString(),
+        p_attachment_reference: attachmentName || null,
+        p_idempotency_key: idempotencyKey,
+      }),
+    });
+    if (!rpc.ok) {
+      let code: string | null = null;
+      try {
+        const data: unknown = await rpc.json();
+        if (isRecord(data) && typeof data.code === "string") code = data.code;
+      } catch { /* No upstream payload is exposed. */ }
+      const status = code === "42501" ? 403
+        : code === "P0002" ? 404
+        : code === "23505" || code === "55000" ? 409
+        : code === "22023" || code === "23514" ? 400 : 503;
+      return json({
+        error: "TRANSACTION_CREATION_FAILED",
+        upstreamCode: code,
+        message: code === "42501" ? "Vous ne disposez pas des autorisations nécessaires."
+          : code === "P0002" ? "Compte introuvable ou inaccessible."
+          : code === "23505" ? "Cette opération a déjà été enregistrée avec cette clé."
+          : code === "55000" ? "Cette opération ne peut pas être validée dans son état actuel."
+          : code === "23514" || code === "22023" ? "Les données de l’opération sont invalides."
+          : "Supabase n’a pas pu enregistrer l’opération.",
+      }, status);
+    }
+    const created: unknown = await rpc.json();
+    if (!isRecord(created) || typeof created.id !== "string") return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
+    return json(created, 201);
+  } catch (error) {
+    return json({
+      error: "TRANSACTION_CREATION_UNAVAILABLE",
+      diagnostic: error instanceof Error ? error.name : "UNKNOWN_ERROR",
+      message: "Le service d’enregistrement est temporairement indisponible.",
+    }, 503);
+  }
+}
+
 function getPublicConfig(env: Env): Response {
   const config = readConfig(env);
   if (!config) {
@@ -665,6 +776,10 @@ const worker = {
 
     if (pathname === "/api/ledger/transactions" && request.method === "GET") {
       return getLedgerTransactions(request, env);
+    }
+
+    if (pathname === "/api/ledger/transactions" && request.method === "POST") {
+      return createLedgerTransaction(request, env);
     }
 
     if (pathname === "/api/ledger/accounts" && request.method === "POST") {
