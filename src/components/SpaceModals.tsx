@@ -313,6 +313,8 @@ export const SpaceModals: React.FC<SpaceModalsProps> = ({
     );
   }
 
+  if (!modal) return null;
+
   const isTxModal = modal === 'new_transaction' || modal === 'new_income' || modal === 'new_expense';
   const selectedTxAccount = accounts.find((a) => a.id === txAccountId) ?? accounts[0];
   const parsedTxAmount = Number(txAmount) || 0;
