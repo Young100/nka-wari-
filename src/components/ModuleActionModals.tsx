@@ -1584,6 +1584,7 @@ export const BusinessExpenseModal: React.FC<{
     stage: 'Payée' | 'Dette fournisseur' | 'Engagée';
     channel: TransactionChannel;
     accountId?: string | null;
+    idempotencyKey: string;
   }) => Promise<void> | void;
 }> = ({ open, onClose, accounts, onSave }) => {
   const {
@@ -1606,6 +1607,7 @@ export const BusinessExpenseModal: React.FC<{
   const [fieldErrors, setFieldErrors] = useState<ValidationFieldErrors>({});
 
   const prevOpenRef = useRef(false);
+  const idempotencyAttemptRef = useRef<{ fingerprint: string; key: string }>({ fingerprint: '', key: '' });
 
   useEffect(() => {
     const wasOpen = prevOpenRef.current;
@@ -1621,6 +1623,7 @@ export const BusinessExpenseModal: React.FC<{
     setStage('Payée');
     setChannel('BANK_TRANSFER');
     setAccountId('');
+    idempotencyAttemptRef.current = { fingerprint: '', key: '' };
   }, [open, clearError]);
 
   const handleSafeClose = () => {
@@ -1659,6 +1662,10 @@ export const BusinessExpenseModal: React.FC<{
       return;
     }
 
+    const payloadFingerprint = JSON.stringify({ ...validation.data, accountId: stage === 'Dette fournisseur' ? null : accountId });
+    if (idempotencyAttemptRef.current.fingerprint !== payloadFingerprint || !idempotencyAttemptRef.current.key) {
+      idempotencyAttemptRef.current = { fingerprint: payloadFingerprint, key: crypto.randomUUID() };
+    }
     const result = await run(async () => {
       await onSave({
         label: validation.data.label,
