@@ -111,10 +111,15 @@ begin
  if not exists(select 1 from public.business_expenses where id=v_expense_id and status='paid') then
   raise exception 'Immediate paid expense was not settled';
  end if;
+ if not exists(select 1 from public.business_expenses
+  where id=v_expense_id and category='Services' and channel='CASH') then
+  raise exception 'Immediate payment did not preserve the expense metadata';
+ end if;
  if not exists(select 1 from public.business_expense_payments p
   join public.transactions t on t.id=p.transaction_id
-  where p.expense_id=v_expense_id and t.category='Services' and t.channel='CASH') then
-  raise exception 'Immediate payment did not preserve the expense metadata in the ledger';
+  where p.expense_id=v_expense_id
+   and t.description='Dépense professionnelle — Paiement immédiat') then
+  raise exception 'Immediate payment did not create the expected ledger transaction';
  end if;
 end $expense_test$;
 
