@@ -38,19 +38,52 @@ const SESSION_KEY = 'nka-wari.supabase.session';
 const VERIFIER_KEY = 'nka-wari.supabase.pkce_verifier';
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-function getSupabaseConfig() {
-  const url = import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\/+$/, '');
-  const key =
-    import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ||
-    import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
-  if (!url || !key) return null;
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== 'https:' && parsed.hostname !== 'localhost' && parsed.hostname !== '127.0.0.1') return null;
-    return { url, key };
-  } catch {
-    return null;
+let supabaseConfigPromise: Promise<{ url: string; key: string } | null> | null = null;
+
+async function getSupabaseConfig(): Promise<{ url: string; key: string } | null> {
+  if (!supabaseConfigPromise) {
+    supabaseConfigPromise = (async () => {
+      // Runtime configuration is authoritative on Cloudflare. VITE_* values
+      // remain a fallback for local development and static preview builds.
+      try {
+        const response = await fetch('/api/public-config', {
+          method: 'GET',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        });
+        if (response.ok) {
+          const payload = await response.json() as {
+            supabaseUrl?: unknown;
+            publishableKey?: unknown;
+          };
+          if (typeof payload.supabaseUrl === 'string' && typeof payload.publishableKey === 'string') {
+            const runtimeUrl = payload.supabaseUrl.trim().replace(/\\/+$/, '');
+            const runtimeKey = payload.publishableKey.trim();
+            const parsed = new URL(runtimeUrl);
+            if (parsed.protocol === 'https:' && runtimeKey) {
+              return { url: runtimeUrl, key: runtimeKey };
+            }
+          }
+        }
+      } catch {
+        // Continue to the build-time fallback below.
+      }
+
+      const url = import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\\/+$/, '');
+      const key =
+        import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+        import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
+      if (!url || !key) return null;
+      try {
+        const parsed = new URL(url);
+        if (parsed.protocol !== 'https:' && parsed.hostname !== 'localhost' && parsed.hostname !== '127.0.0.1') return null;
+        return { url, key };
+      } catch {
+        return null;
+      }
+    })();
   }
+  return supabaseConfigPromise;
 }
 
 function mapUser(user: SupabaseTokenResponse['user']): AppAuthUser | null {
@@ -92,7 +125,7 @@ async function requestToken(
   grant: 'pkce' | 'refresh_token',
   body: Record<string, string>
 ): Promise<SupabaseSession> {
-  const config = getSupabaseConfig();
+  const config = await getSupabaseConfig();
   if (!config) throw new Error('Configuration Supabase manquante : renseignez VITE_SUPABASE_URL et VITE_SUPABASE_PUBLISHABLE_KEY (ou VITE_SUPABASE_ANON_KEY en compatibilité).');
   const response = await fetch(`${config.url}/auth/v1/token?grant_type=${grant}`, {
     method: 'POST',
@@ -197,7 +230,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signInWithGoogle = useCallback(async () => {
     setAuthError(null);
-    const config = getSupabaseConfig();
+    const config = await getSupabaseConfig();
     if (!config) {
       setAuthError('Connexion Google indisponible : configurez VITE_SUPABASE_URL et VITE_SUPABASE_PUBLISHABLE_KEY (ou VITE_SUPABASE_ANON_KEY en compatibilité).');
       return;
