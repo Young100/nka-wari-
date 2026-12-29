@@ -460,7 +460,6 @@ async function createPersonalSpace(request: Request, env: Env): Promise<Response
       return json({ error: "UNAUTHORIZED", message: "Identité Supabase invalide." }, 401);
     }
 
-    const userId = identity.id;
     stage = "create_personal_workspace_rpc";
     const response = await fetch(new URL("/rest/v1/rpc/create_personal_workspace", config.url), {
       method: "POST",
