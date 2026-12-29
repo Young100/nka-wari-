@@ -1,15 +1,8 @@
 -- Stable receipt references for transfers and their immutable ledger entries.
 -- Existing entry UUIDs receive deterministic reference codes; new entries get unique codes by default.
 ALTER TABLE public.transaction_entries
-  ADD COLUMN reference_code text;
-
-UPDATE public.transaction_entries
-SET reference_code = 'ECR-' || pg_catalog.upper(pg_catalog.replace(id::text, '-', ''))
-WHERE reference_code IS NULL;
-
-ALTER TABLE public.transaction_entries
-  ALTER COLUMN reference_code SET DEFAULT ('ECR-' || pg_catalog.upper(pg_catalog.replace(pg_catalog.gen_random_uuid()::text, '-', ''))),
-  ALTER COLUMN reference_code SET NOT NULL;
+  ADD COLUMN reference_code text NOT NULL
+  DEFAULT ('ECR-' || pg_catalog.upper(pg_catalog.replace(pg_catalog.gen_random_uuid()::text, '-', '')));
 
 CREATE UNIQUE INDEX transaction_entries_reference_code_uidx
   ON public.transaction_entries (reference_code);
