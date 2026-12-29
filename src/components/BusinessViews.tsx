@@ -89,7 +89,6 @@ import {
   filterScopedProjectBudgets,
   filterScopedQuotes,
   filterScopedRecurringExpenses,
-  filterScopedSuppliers,
   filterScopedTransactions,
 } from './business/businessMetrics.ts';
 
@@ -105,7 +104,6 @@ interface BusinessViewsProps {
   invoices: InvoiceItem[];
   payments: BusinessPayment[];
   expenses: ExpenseItem[];
-  suppliers: SupplierProfile[];
   recurringExpenses: RecurringExpenseTemplate[];
   projectBudgets: ProjectBudget[];
   taxCalendar: TaxCalendarItem[];
@@ -143,7 +141,6 @@ interface BusinessViewsProps {
     accountId?: string | null;
     idempotencyKey: string;
   }) => Promise<void> | void;
-  onPaySupplierPartial: (supplierId: string, amount: number) => Promise<void> | void;
   onPayBusinessExpense: (expenseId: string, accountId: string, amount: number) => Promise<void> | void;
   onCancelBusinessExpense: (expenseId: string) => Promise<void> | void;
   onApproveReminder: (invoiceRef: string, stage: string) => Promise<void> | void;
@@ -164,7 +161,6 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
   invoices,
   payments,
   expenses,
-  suppliers,
   recurringExpenses,
   projectBudgets,
   taxCalendar,
@@ -186,7 +182,6 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
   onCreateCreditNote,
   onAddBusinessPayment,
   onAddBusinessExpense,
-  onPaySupplierPartial,
   onPayBusinessExpense,
   onCancelBusinessExpense,
   onApproveReminder,
