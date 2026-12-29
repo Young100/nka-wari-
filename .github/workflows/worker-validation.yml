@@ -1,5 +1,6 @@
 name: Worker validation
 # Expense lifecycle changes are covered by the same frontend and Worker validation gate.
+# Run after expense lifecycle type-safety corrections.
 
 on:
   workflow_dispatch:
