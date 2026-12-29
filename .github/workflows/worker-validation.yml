@@ -53,3 +53,5 @@ jobs:
 
       - name: Validate Cloudflare Worker bundle (dry run)
         run: npx --yes wrangler@4.177.0 deploy --dry-run
+
+# Trigger Cloudflare Workers Builds from the configured production branch.
