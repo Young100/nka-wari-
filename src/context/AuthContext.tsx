@@ -42,6 +42,7 @@ interface SupabaseTokenResponse {
 
 const SESSION_KEY = 'nka-wari.supabase.session';
 const VERIFIER_KEY = 'nka-wari.supabase.pkce_verifier';
+const PASSWORD_RECOVERY_KEY = 'nka-wari.supabase.password_recovery';
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 let supabaseConfigPromise: Promise<{ url: string; key: string } | null> | null = null;
@@ -192,8 +193,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (code) {
           const verifier = window.localStorage.getItem(VERIFIER_KEY);
           if (!verifier) throw new Error('Vérification OAuth PKCE absente. Relancez la connexion Google.');
+          const isPasswordRecovery = window.location.pathname === '/reset-password';
           const next = await requestToken('pkce', { auth_code: code, code_verifier: verifier });
           window.localStorage.removeItem(VERIFIER_KEY);
+          if (isPasswordRecovery) window.localStorage.setItem(PASSWORD_RECOVERY_KEY, '1');
           window.history.replaceState({}, document.title, window.location.pathname);
           if (active) applySession(next);
         } else {
@@ -340,6 +343,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = useCallback(async () => {
     const current = session;
     applySession(null);
+    window.localStorage.removeItem(PASSWORD_RECOVERY_KEY);
     setAuthError(null);
     if (!current) return;
     const config = await getSupabaseConfig();
@@ -367,6 +371,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const updatePassword = useCallback(async (input: ResetPasswordInput): Promise<AuthActionResult> => {
     try {
+      if (window.localStorage.getItem(PASSWORD_RECOVERY_KEY) !== '1') {
+        throw new Error('Ouvrez le lien de récupération reçu par e-mail avant de choisir un nouveau mot de passe.');
+      }
       const token = await getIdToken();
       if (!token) throw new Error('Le lien de récupération est invalide ou expiré. Demandez un nouveau lien.');
       const config = await getSupabaseConfig();
@@ -377,6 +384,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
       const payload = await response.json().catch(() => ({})) as { msg?: string; message?: string; error_description?: string };
       if (!response.ok) throw new Error(payload.msg || payload.message || payload.error_description || 'Mise à jour du mot de passe impossible.');
+      window.localStorage.removeItem(PASSWORD_RECOVERY_KEY);
       return { status: 'success', message: 'Votre mot de passe a été mis à jour. Vous pouvez maintenant vous connecter.' };
     } catch (error) {
       return { status: 'error', message: error instanceof Error ? error.message : 'Mise à jour du mot de passe impossible.' };
