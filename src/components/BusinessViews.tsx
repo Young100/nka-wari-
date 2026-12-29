@@ -730,6 +730,7 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
         open={expenseModalOpen}
         onClose={() => setExpenseModalOpen(false)}
         accounts={scopedAccounts}
+        currency={business?.primaryCurrency ?? 'XOF'}
         onSave={onAddBusinessExpense}
       />
     </div>
