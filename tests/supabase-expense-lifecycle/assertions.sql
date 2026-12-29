@@ -62,9 +62,14 @@ begin
  if result->>'status'<>'committed' or (result->>'remaining_amount')::numeric<>50000 then
   raise exception 'Partial payment did not retain the remaining commitment: %',result;
  end if;
+ if not exists(select 1 from public.business_expenses
+  where id=v_expense_id and category='Achats' and channel='BANK_TRANSFER') then
+  raise exception 'Expense record did not preserve its category and channel';
+ end if;
  if not exists(select 1 from public.transactions
-  where id=(result->>'transaction_id')::uuid and category='Achats' and channel='BANK_TRANSFER') then
-  raise exception 'Ledger transaction did not preserve the expense category and channel';
+  where id=(result->>'transaction_id')::uuid
+   and description='Dépense professionnelle — Achat test') then
+  raise exception 'Ledger transaction did not preserve its expense reference';
  end if;
  result:=public.pay_business_expense(v_expense_id,'40000000-0000-0000-0000-000000000001',50000,'60000000-0000-0000-0000-000000000002');
  if result->>'status'<>'paid' or (result->>'remaining_amount')::numeric<>0 then
