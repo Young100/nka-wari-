@@ -309,6 +309,7 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
     }
 
     if (wasOpen && !open) {
+      clearTransferUi(ownerUid);
       // Fermeture de la modale : on réinitialise l'état visuel local sans jamais supprimer une intention non résolue dans sessionStorage.
       userEditedDraftRef.current = false;
       attemptRef.current = null;
