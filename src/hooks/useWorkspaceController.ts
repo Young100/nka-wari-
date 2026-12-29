@@ -2674,7 +2674,6 @@ export function useWorkspaceController(
     invoices,
     payments,
     expenses,
-    suppliers,
     recurringExpenses,
     reminderLogs,
     notifications,
