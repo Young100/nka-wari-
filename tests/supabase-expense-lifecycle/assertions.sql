@@ -12,13 +12,14 @@ select id,financial_account_id,100000,currency,'opening_balance' from public.tra
 where transaction_type='opening_balance';
 
 do $expense_test$
-declare created jsonb; v_expense_id uuid; result jsonb; available numeric;
+declare created jsonb; v_expense_id uuid; v_supplier_id uuid; result jsonb; available numeric;
 begin
  created:=public.create_business_expense(
   '20000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001',
   'Achat test','Fournisseur test','Achats','BANK_TRANSFER',70000,'XOF','committed',
   '40000000-0000-0000-0000-000000000001',null,'50000000-0000-0000-0000-000000000001',null);
  v_expense_id:=(created->>'expense_id')::uuid;
+ select supplier_id into v_supplier_id from public.business_expenses where id=v_expense_id;
  if not exists(select 1 from public.business_expenses e
   join public.business_suppliers s on s.id=e.supplier_id and s.workspace_id=e.workspace_id
   where e.id=v_expense_id and s.name='Fournisseur test'
@@ -95,9 +96,8 @@ begin
   raise exception 'The same supplier must be reused within a business workspace';
  end if;
  if (select supplier_id from public.business_expenses
-  where id=v_expense_id)<>(select supplier_id from public.business_expenses
-   where id=(created->>'expense_id')::uuid) then
-  raise exception 'Supplier relation must remain stable';
+  where id=v_expense_id) is distinct from v_supplier_id then
+  raise exception 'The same supplier identity must be reused across expenses';
  end if;
  perform public.cancel_business_expense(v_expense_id);
  result:=public.cancel_business_expense(v_expense_id);
