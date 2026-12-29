@@ -2487,6 +2487,7 @@ export function useWorkspaceController(
       channel: TransactionChannel;
       accountId?: string | null;
       dueDate?: string | null;
+      idempotencyKey?: string;
     }) => {
       const draftExp = buildBusinessExpenseRecord({
         businessSpaces,
@@ -2511,6 +2512,7 @@ export function useWorkspaceController(
         channel: draftExp.channel,
         accountId: payload.accountId ?? null,
         dueDate: payload.dueDate ?? null,
+        idempotencyKey: payload.idempotencyKey,
       });
       setExpenses((prev) => [newExp, ...prev]);
       setFeedback({
