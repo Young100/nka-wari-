@@ -230,7 +230,9 @@ export function buildA5Pdf(document: A5PdfDocument): Uint8Array {
 
 export function downloadA5Pdf(document: A5PdfDocument, filename: string): void {
   const bytes = buildA5Pdf(document);
-  const blob = new Blob([bytes], { type: 'application/pdf' });
+  const ownedBytes = new Uint8Array(bytes.length);
+  ownedBytes.set(bytes);
+  const blob = new Blob([ownedBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
   const url = URL.createObjectURL(blob);
   const link = window.document.createElement('a');
   link.href = url;
