@@ -3,6 +3,7 @@ import {
   Archive,
   ArrowLeftRight,
   FileText,
+  Download,
   Lock,
   Mail,
   Paperclip,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import type {
   BusinessPayment,
+  BusinessSpace,
   ClientProspect,
   FinancialAccount,
   InvoiceItem,
@@ -31,6 +33,7 @@ import {
   maskAmount,
 } from '../utils/format.ts';
 import { StatusBadge } from './ui/FinancialComponents.tsx';
+import { downloadA5Pdf } from '../utils/pdf-document.ts';
 
 /* =========================================================
    1. Account Detail Drawer (Écran 03, PDF Page 9)
@@ -768,6 +771,7 @@ export const ContactDetailDrawer: React.FC<{
    ========================================================= */
 export const InvoiceDetailDrawer: React.FC<{
   invoice: InvoiceItem | null;
+  business?: BusinessSpace | null;
   payments: BusinessPayment[];
   hideBalances: boolean;
   onClose: () => void;
@@ -775,6 +779,7 @@ export const InvoiceDetailDrawer: React.FC<{
   onCreateCreditNote: (invoice: InvoiceItem) => Promise<void> | void;
 }> = ({
   invoice,
+  business,
   payments,
   hideBalances,
   onClose,
@@ -845,15 +850,59 @@ export const InvoiceDetailDrawer: React.FC<{
               {invoice.clientName}
             </h2>
           </div>
-          <button
-            type="button"
-            disabled={creditAction.loading}
-            onClick={handleSafeClose}
-            className="p-1.5 text-[#667085] disabled:opacity-40"
-            aria-label="Fermer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => downloadA5Pdf({
+                kind: 'FACTURE',
+                title: invoice.invoiceType,
+                reference: invoice.reference ?? invoice.id,
+                date: formatShortDate(invoice.issuedAt),
+                status: invoice.status,
+                issuerName: business?.name ?? 'Émetteur',
+                issuerDetails: [
+                  business?.legalForm,
+                  business?.ifuNumber ? `IFU : ${business.ifuNumber}` : undefined,
+                  business?.rccmNumber ? `RCCM : ${business.rccmNumber}` : undefined,
+                  business?.countryCode,
+                ].filter((value): value is string => Boolean(value)),
+                recipientName: invoice.clientName,
+                rows: [
+                  { label: 'Date d’échéance', value: formatShortDate(invoice.dueDate) },
+                  { label: 'Montant encaissé', value: formatMoney(invoice.paidAmount, invoice.currency) },
+                  { label: 'Reste à payer', value: formatMoney(remaining, invoice.currency) },
+                  ...(invoice.quoteRef ? [{ label: 'Devis d’origine', value: invoice.quoteRef }] : []),
+                  ...relatedPayments.map((payment, index) => ({
+                    label: `Paiement ${index + 1} · ${payment.method}`,
+                    value: `${formatShortDate(payment.paidAt)} · ${formatMoney(payment.amount, payment.currency)}`,
+                  })),
+                ],
+                items: [{
+                  description: invoice.invoiceType,
+                  quantity: 1,
+                  unitPrice: invoice.amount,
+                  total: invoice.amount,
+                }],
+                totalLabel: 'TOTAL FACTURÉ',
+                totalValue: formatMoney(invoice.amount, invoice.currency),
+                footer: 'Facture générée par Nka Wari. Vérifiez les mentions légales et fiscales applicables avant émission.',
+              }, `facture-${invoice.reference ?? invoice.id}`)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E7EC] dark:border-[#29384A] px-2.5 py-1.5 text-[11px] font-semibold text-[#176C89] dark:text-[#48A9C9]"
+              aria-label="Télécharger la facture en PDF A5"
+            >
+              <Download className="w-3.5 h-3.5" />
+              PDF A5
+            </button>
+            <button
+              type="button"
+              disabled={creditAction.loading}
+              onClick={handleSafeClose}
+              className="p-1.5 text-[#667085] disabled:opacity-40"
+              aria-label="Fermer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div className="p-6 overflow-y-auto flex-1 space-y-5">
