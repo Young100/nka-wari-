@@ -251,6 +251,7 @@ export const BusinessSpaceLayout: React.FC = () => {
       amount: number;
       stage: 'Payée' | 'Dette fournisseur' | 'Engagée';
       channel: TransactionChannel;
+      accountId?: string | null;
     }) => {
       if (!resolvedBusiness) {
         throw new AppError('Espace professionnel introuvable ou inaccessible.', {
