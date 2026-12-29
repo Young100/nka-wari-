@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - release/mvp-preview
+      - feature/auth-flow-integration
     paths:
       - "worker/**"
       - "src/**"
@@ -25,7 +26,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: release/mvp-preview
+          ref: ${{ github.sha }}
 
       - name: Setup Node
         uses: actions/setup-node@v4

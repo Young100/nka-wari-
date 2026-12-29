@@ -1490,46 +1490,53 @@ export function useWorkspaceController(
     }
   }, [logout, transferIntentStorage, user?.uid]);
 
-  const handleCreatePersonalSpace = useCallback(async () => {
-    if (creatingPersonalRef.current) return;
-    creatingPersonalRef.current = true;
-    setCreatingPersonalSpace(true);
-    try {
-      const validation = validateWithZod(createPersonalSpaceSchema, {
-        label: 'Mon Espace Personnel',
-      });
-      if (!validation.ok) {
-        throw new AppError(validation.message, { code: 'VALIDATION' });
+  const handleCreatePersonalSpace = useCallback(
+    async (input?: { label?: string }): Promise<{ ok: boolean; error?: string }> => {
+      if (creatingPersonalRef.current) {
+        return { ok: false, error: 'Création déjà en cours.' };
       }
-      await repositories.spaces.createPersonalSpace({
-        label: validation.data.label ?? 'Mon Espace Personnel',
-      });
-      if (repositories.mode === 'DEMO') {
-        await syncDemoRepositoriesToState();
-        setFeedback({
-          kind: 'success',
-          message: 'Votre espace personnel a bien été activé.',
+      creatingPersonalRef.current = true;
+      setCreatingPersonalSpace(true);
+      try {
+        const validation = validateWithZod(createPersonalSpaceSchema, {
+          label: input?.label ?? 'Mon Espace Personnel',
         });
-      } else {
-        await loadCloudData();
-        setFeedback({
-          kind: 'success',
-          message: 'Votre espace personnel a bien été créé.',
+        if (!validation.ok) {
+          throw new AppError(validation.message, { code: 'VALIDATION' });
+        }
+        await repositories.spaces.createPersonalSpace({
+          label: validation.data.label ?? 'Mon Espace Personnel',
         });
+        if (repositories.mode === 'DEMO') {
+          await syncDemoRepositoriesToState();
+          setFeedback({
+            kind: 'success',
+            message: 'Votre espace personnel a bien été activé.',
+          });
+        } else {
+          await loadCloudData();
+          setFeedback({
+            kind: 'success',
+            message: 'Votre espace personnel a bien été créé.',
+          });
+        }
+        return { ok: true };
+      } catch (err: unknown) {
+        const appErr = normalizeAppError(err, 'Impossible de créer votre espace personnel.');
+        setFeedback({
+          kind: 'error',
+          message: appErr.message,
+          actionLabel: appErr.retryable ? 'Réessayer' : undefined,
+          onAction: appErr.retryable ? () => void handleCreatePersonalSpace(input) : undefined,
+        });
+        return { ok: false, error: appErr.message };
+      } finally {
+        creatingPersonalRef.current = false;
+        setCreatingPersonalSpace(false);
       }
-    } catch (err: unknown) {
-      const appErr = normalizeAppError(err, 'Impossible de créer votre espace personnel.');
-      setFeedback({
-        kind: 'error',
-        message: appErr.message,
-        actionLabel: appErr.retryable ? 'Réessayer' : undefined,
-        onAction: appErr.retryable ? () => void handleCreatePersonalSpace() : undefined,
-      });
-    } finally {
-      creatingPersonalRef.current = false;
-      setCreatingPersonalSpace(false);
-    }
-  }, [loadCloudData, repositories, syncDemoRepositoriesToState]);
+    },
+    [loadCloudData, repositories, syncDemoRepositoriesToState]
+  );
 
   const handleCreateBusiness = useCallback(
     async (payload: {
@@ -2603,6 +2610,7 @@ export function useWorkspaceController(
   return {
     // Auth & Session
     user,
+    authReady,
     authLoading,
     authError,
     authActionPending,

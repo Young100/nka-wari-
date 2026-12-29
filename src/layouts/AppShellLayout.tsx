@@ -914,6 +914,12 @@ export const AppShellLayout: React.FC = () => {
     </div>
   );
 
+  // Public auth screens must replace the entire protected shell when no session exists.
+  // This prevents navigation, menus and workspace chrome from remaining visible after logout.
+  if (!authLoading && !user && !isDemoMode) {
+    return <Navigate to={ROUTES.AUTH.WELCOME} replace />;
+  }
+
   return (
     <div className="min-h-screen flex bg-[#F8FAFC] dark:bg-[#101C2B] text-[#172A3A] dark:text-[#F8FAFC]">
       {/* Sidebar Desktop (rétractable) */}
