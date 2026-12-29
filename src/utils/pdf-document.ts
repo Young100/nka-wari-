@@ -24,22 +24,26 @@ export interface A5PdfDocument {
   items?: A5PdfLineItem[];
   totalLabel?: string;
   totalValue?: string;
-  /** Accent color for the document's principal amount. */
   totalColor?: 'income' | 'expense' | 'neutral';
   footer?: string;
 }
 
 const PAGE_WIDTH = 419.53;
 const PAGE_HEIGHT = 595.28;
-const MARGIN = 36; // 12.7 mm safe margin on every edge
+const MARGIN = 32;
 const RIGHT = PAGE_WIDTH - MARGIN;
 const CONTENT_WIDTH = RIGHT - MARGIN;
-const BOTTOM = 62;
-const DEFAULT = '172A3A';
+const CONTENT_FLOOR = 64;
+const NAVY = '172A3A';
+const DEEP_NAVY = '0D2149';
 const MUTED = '667085';
 const ACCENT = '208AAE';
+const BURGUNDY = 'B9314F';
 const INCOME = '16803C';
 const EXPENSE = 'B9314F';
+const PALE = 'F4F7FA';
+const BORDER = 'E4E7EC';
+const WHITE = 'FFFFFF';
 
 const WIN_ANSI: Record<string, number> = {
   '€': 0x80, '‚': 0x82, 'ƒ': 0x83, '„': 0x84, '…': 0x85, '†': 0x86,
@@ -95,20 +99,27 @@ function colorParts(color: string): [number, number, number] {
   return [0, 2, 4].map((i) => parseInt(color.slice(i, i + 2), 16) / 255) as [number, number, number];
 }
 
-function text(x: number, y: number, value: string, size = 9, bold = false, color = DEFAULT): string {
+function text(x: number, y: number, value: string, size = 9, bold = false, color = NAVY): string {
   const [r, g, b] = colorParts(color);
   return `BT /F${bold ? 2 : 1} ${size} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg 1 0 0 1 ${x.toFixed(2)} ${y.toFixed(2)} Tm <${pdfHex(value)}> Tj ET\n`;
 }
 
-function rightText(right: number, y: number, value: string, size = 8, bold = false, color = DEFAULT): string {
-  const safe = normalizePdfText(value);
-  const estimatedWidth = safe.length * size * (bold ? 0.56 : 0.52);
-  return text(Math.max(MARGIN, right - estimatedWidth), y, safe, size, bold, color);
+function estimatedWidth(value: string, size: number, bold: boolean): number {
+  return normalizePdfText(value).length * size * (bold ? 0.56 : 0.52);
 }
 
-function line(x1: number, y1: number, x2: number, y2: number, color = 'E4E7EC', width = 0.7): string {
+function rightText(right: number, y: number, value: string, size = 8, bold = false, color = NAVY): string {
+  return text(Math.max(MARGIN, right - estimatedWidth(value, size, bold)), y, value, size, bold, color);
+}
+
+function line(x1: number, y1: number, x2: number, y2: number, color = BORDER, width = 0.7): string {
   const [r, g, b] = colorParts(color);
   return `${width} w ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} RG ${x1.toFixed(2)} ${y1.toFixed(2)} m ${x2.toFixed(2)} ${y2.toFixed(2)} l S\n`;
+}
+
+function fillRect(x: number, y: number, width: number, height: number, color: string): string {
+  const [r, g, b] = colorParts(color);
+  return `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${x.toFixed(2)} ${y.toFixed(2)} ${width.toFixed(2)} ${height.toFixed(2)} re f\n`;
 }
 
 function money(value: number): string {
@@ -122,127 +133,147 @@ export function buildA5Pdf(document: A5PdfDocument): Uint8Array {
 
   const startPage = (continuation: boolean) => {
     stream = '';
-    stream += text(MARGIN, 558, 'NKA WARI', 15, true, DEFAULT);
-    stream += rightText(RIGHT, 560, 'DOCUMENT FINANCIER', 7, true, ACCENT);
-    stream += line(MARGIN, 547, RIGHT, 547, 'B9314F', 1.6);
+    stream += fillRect(0, 510, PAGE_WIDTH, 85.28, DEEP_NAVY);
+    stream += text(MARGIN, 565, 'NKA WARI', 16, true, WHITE);
+    stream += rightText(RIGHT, 565, 'DOCUMENT FINANCIER', 7, true, 'B9DCE8');
+    stream += line(MARGIN, 548, RIGHT, 548, BURGUNDY, 2.2);
+
     if (continuation) {
-      stream += text(MARGIN, 526, document.title.toUpperCase() + ' · SUITE', 9, true, DEFAULT);
+      stream += text(MARGIN, 523, 'SUITE DU DOCUMENT', 10, true, WHITE);
+      y = 486;
     } else {
-      stream += text(MARGIN, 520, document.title.toUpperCase(), 15, true, DEFAULT);
-      stream += text(MARGIN, 501, `${document.kind}  ·  ${document.reference}`, 8, true, ACCENT);
-      stream += text(MARGIN, 485, `Date : ${document.date}${document.status ? '  ·  Statut : ' + document.status : ''}`, 8, false, MUTED);
+      const titleLines = wrap(document.title.toUpperCase(), 42).slice(0, 2);
+      stream += text(MARGIN, 525, titleLines[0] ?? document.kind, 14, true, WHITE);
+      if (titleLines[1]) stream += text(MARGIN, 508, titleLines[1], 11, true, WHITE);
+      const metaY = titleLines[1] ? 491 : 504;
+      stream += text(MARGIN, metaY, `${document.kind}  ·  ${document.reference}`, 7.5, true, 'B9DCE8');
+      stream += rightText(RIGHT, metaY, document.date, 7.5, false, WHITE);
+      y = metaY - 22;
+      if (document.status) {
+        const status = normalizePdfText(document.status).toUpperCase();
+        const statusWidth = Math.min(110, Math.max(42, estimatedWidth(status, 6.5, true) + 14));
+        stream += fillRect(MARGIN, y - 4, statusWidth, 15, '263F52');
+        stream += text(MARGIN + 7, y + 1, status, 6.5, true, WHITE);
+        y -= 22;
+      }
     }
-    y = continuation ? 500 : 465;
   };
 
   const finishPage = (last: boolean) => {
-    stream += line(MARGIN, 54, RIGHT, 54);
-    stream += text(MARGIN, 39, last ? (document.footer ?? 'Document généré par Nka Wari.') : 'NKA WARI · SUITE DU DOCUMENT', 6.5, false, MUTED);
-    rightText(RIGHT, 39, 'A5 · NKA WARI', 6.5, true, ACCENT);
+    stream += line(MARGIN, 48, RIGHT, 48, BORDER, 0.7);
+    const footerLines = wrap(last ? (document.footer ?? 'Document généré par Nka Wari.') : 'NKA WARI · SUITE DU DOCUMENT', 78).slice(0, 2);
+    stream += text(MARGIN, 33, footerLines[0] ?? '', 6.2, false, MUTED);
+    if (footerLines[1]) stream += text(MARGIN, 23, footerLines[1], 6.2, false, MUTED);
+    stream += rightText(RIGHT, 33, `A5 · ${pages.length + 1}`, 6.2, true, ACCENT);
     pages.push(stream);
   };
 
   const ensure = (height: number) => {
-    if (y - height < BOTTOM) {
+    if (y - height < CONTENT_FLOOR) {
       finishPage(false);
       startPage(true);
     }
   };
 
+  const sectionTitle = (label: string) => {
+    ensure(24);
+    stream += text(MARGIN, y, label.toUpperCase(), 7.2, true, ACCENT);
+    stream += line(MARGIN, y - 5, RIGHT, y - 5, BORDER, 0.6);
+    y -= 18;
+  };
+
   startPage(false);
 
   if (document.issuerName || document.recipientName) {
-    const colGap = 16;
+    sectionTitle('Parties');
+    const colGap = 18;
     const colWidth = (CONTENT_WIDTH - colGap) / 2;
     const leftX = MARGIN;
     const rightX = MARGIN + colWidth + colGap;
-    stream += text(leftX, y, 'ÉMETTEUR', 7, true, MUTED);
-    stream += text(rightX, y, 'DESTINATAIRE', 7, true, MUTED);
-    y -= 14;
     const issuer = [document.issuerName, ...(document.issuerDetails ?? [])].filter(Boolean) as string[];
     const recipient = [document.recipientName, ...(document.recipientDetails ?? [])].filter(Boolean) as string[];
-    const leftLines = issuer.flatMap((v, i) => wrap(v, i === 0 ? 27 : 30));
-    const rightLines = recipient.flatMap((v, i) => wrap(v, i === 0 ? 27 : 30));
+    const leftLines = issuer.flatMap((v, i) => wrap(v, i === 0 ? 25 : 29));
+    const rightLines = recipient.flatMap((v, i) => wrap(v, i === 0 ? 25 : 29));
     const count = Math.max(leftLines.length, rightLines.length);
+    const cardHeight = Math.max(34, count * 11 + 20);
+    ensure(cardHeight + 8);
+    stream += fillRect(MARGIN, y - cardHeight + 5, CONTENT_WIDTH, cardHeight, PALE);
+    stream += text(leftX + 9, y - 10, 'ÉMETTEUR', 6.2, true, MUTED);
+    stream += text(rightX + 5, y - 10, 'DESTINATAIRE', 6.2, true, MUTED);
     for (let i = 0; i < count; i++) {
-      ensure(12);
-      if (leftLines[i]) stream += text(leftX, y, leftLines[i], i === 0 ? 8 : 7, i === 0, i === 0 ? DEFAULT : MUTED);
-      if (rightLines[i]) stream += text(rightX, y, rightLines[i], i === 0 ? 8 : 7, i === 0, i === 0 ? DEFAULT : MUTED);
-      y -= 11;
+      const baseline = y - 23 - i * 11;
+      if (leftLines[i]) stream += text(leftX + 9, baseline, leftLines[i], i === 0 ? 7.6 : 6.7, i === 0, i === 0 ? NAVY : MUTED);
+      if (rightLines[i]) stream += text(rightX + 5, baseline, rightLines[i], i === 0 ? 7.6 : 6.7, i === 0, i === 0 ? NAVY : MUTED);
     }
-    y -= 8;
-    ensure(12);
-    stream += line(MARGIN, y, RIGHT, y);
-    y -= 17;
+    y -= cardHeight + 12;
   }
 
   const rows = document.rows ?? [];
   if (rows.length) {
-    ensure(25);
-    stream += text(MARGIN, y, 'DÉTAILS', 8, true, MUTED);
-    y -= 15;
-    for (const row of rows) {
-      const labelLines = wrap(row.label, 28);
-      const valueLines = wrap(row.value, 27);
+    sectionTitle('Détails de l’opération');
+    rows.forEach((row, index) => {
+      const labelLines = wrap(row.label, 24);
+      const valueLines = wrap(row.value, 25);
       const count = Math.max(labelLines.length, valueLines.length);
-      for (let i = 0; i < count; i++) {
-        ensure(13);
-        if (labelLines[i]) stream += text(MARGIN, y, labelLines[i], 7.5, false, MUTED);
-        if (valueLines[i]) stream += rightText(RIGHT, y, valueLines[i], 7.5, true, DEFAULT);
-        y -= 11;
-      }
-      y -= 3;
-    }
-    y -= 5;
-    ensure(10);
-    stream += line(MARGIN, y, RIGHT, y);
-    y -= 17;
+      const rowHeight = Math.max(20, count * 10 + 8);
+      ensure(rowHeight);
+      if (index % 2 === 0) stream += fillRect(MARGIN, y - rowHeight + 4, CONTENT_WIDTH, rowHeight, 'F8FAFC');
+      labelLines.forEach((value, i) => {
+        stream += text(MARGIN + 7, y - 9 - i * 10, value, 6.8, false, MUTED);
+      });
+      valueLines.forEach((value, i) => {
+        const baseline = y - 9 - i * 10;
+        if (valueLines.length === 1) stream += rightText(RIGHT - 7, baseline, value, 7.1, true, NAVY);
+        else stream += text(MARGIN + 174, baseline, value, 6.8, i === 0, NAVY);
+      });
+      y -= rowHeight;
+    });
+    y -= 7;
   }
 
   const items = document.items ?? [];
   if (items.length) {
-    ensure(32);
-    stream += text(MARGIN, y, 'PRESTATIONS / ARTICLES', 8, true, MUTED);
-    y -= 16;
-    const descX = MARGIN;
-    const qtyRight = MARGIN + 228;
-    const unitRight = MARGIN + 304;
-    const totalRight = RIGHT;
-    stream += text(descX, y, 'DÉSIGNATION', 6.5, true, MUTED);
-    rightText(qtyRight, y, 'QTÉ', 6.5, true, MUTED);
-    rightText(unitRight, y, 'PRIX UNIT.', 6.5, true, MUTED);
-    rightText(totalRight, y, 'TOTAL', 6.5, true, MUTED);
-    y -= 8;
-    stream += line(MARGIN, y, RIGHT, y);
-    y -= 13;
+    sectionTitle('Articles et prestations');
+    const descX = MARGIN + 7;
+    const qtyRight = MARGIN + 224;
+    const unitRight = MARGIN + 302;
+    const totalRight = RIGHT - 7;
+    ensure(25);
+    stream += fillRect(MARGIN, y - 13, CONTENT_WIDTH, 18, 'EAF1F5');
+    stream += text(descX, y - 7, 'DÉSIGNATION', 6, true, MUTED);
+    stream += rightText(qtyRight, y - 7, 'QTÉ', 6, true, MUTED);
+    stream += rightText(unitRight, y - 7, 'PRIX UNIT.', 6, true, MUTED);
+    stream += rightText(totalRight, y - 7, 'TOTAL', 6, true, MUTED);
+    y -= 23;
     for (const item of items) {
-      const desc = wrap(item.description, 30);
-      const rowHeight = Math.max(1, desc.length) * 10 + 4;
+      const desc = wrap(item.description, 29);
+      const rowHeight = Math.max(19, desc.length * 10 + 8);
       ensure(rowHeight);
-      stream += text(descX, y, desc[0] ?? '', 7.2, true, DEFAULT);
-      if (item.quantity !== undefined) rightText(qtyRight, y, String(item.quantity), 7, false);
-      if (item.unitPrice !== undefined) rightText(unitRight, y, money(item.unitPrice), 7, false);
-      rightText(totalRight, y, money(item.total), 7, true);
-      y -= 10;
-      for (const extra of desc.slice(1)) {
-        stream += text(descX, y, extra, 6.8, false, MUTED);
-        y -= 10;
-      }
-      stream += line(MARGIN, y + 3, RIGHT, y + 3, 'EEF1F4', 0.4);
-      y -= 4;
+      desc.forEach((value, index) => {
+        stream += text(descX, y - 8 - index * 10, value, index === 0 ? 7 : 6.5, index === 0, index === 0 ? NAVY : MUTED);
+      });
+      if (item.quantity !== undefined) stream += rightText(qtyRight, y - 8, String(item.quantity), 6.7, false);
+      if (item.unitPrice !== undefined) stream += rightText(unitRight, y - 8, money(item.unitPrice), 6.7, false);
+      stream += rightText(totalRight, y - 8, money(item.total), 7, true, NAVY);
+      stream += line(MARGIN, y - rowHeight + 2, RIGHT, y - rowHeight + 2, BORDER, 0.4);
+      y -= rowHeight;
     }
-    y -= 2;
+    y -= 7;
   }
 
   if (document.totalValue) {
-    ensure(42);
-    y -= 2;
-    const totalColor = document.totalColor === 'income' ? INCOME : document.totalColor === 'expense' ? EXPENSE : DEFAULT;
-    stream += line(RIGHT - 164, y, RIGHT, y, 'B9314F', 0.9);
-    y -= 18;
-    stream += text(RIGHT - 164, y, document.totalLabel ?? 'TOTAL', 8.5, true, MUTED);
-    rightText(RIGHT, y, document.totalValue, 10.5, true, totalColor);
-    y -= 18;
+    // Reserve the complete amount panel above the footer; if it cannot fit,
+    // move the whole panel to a fresh page rather than clipping its baseline.
+    ensure(66);
+    const totalColor = document.totalColor === 'income' ? INCOME : document.totalColor === 'expense' ? EXPENSE : NAVY;
+    const panelY = y - 56;
+    stream += fillRect(MARGIN, panelY, CONTENT_WIDTH, 52, 'F1F5F8');
+    stream += fillRect(MARGIN, panelY, 4, 52, totalColor);
+    stream += text(MARGIN + 14, y - 22, (document.totalLabel ?? 'TOTAL').toUpperCase(), 7.2, true, MUTED);
+    // Important: append the amount command to the page stream. Omitting this
+    // append silently removes the amount from the generated PDF.
+    stream += rightText(RIGHT - 10, y - 38, document.totalValue, 14, true, totalColor);
+    y = panelY - 13;
   }
 
   finishPage(true);
