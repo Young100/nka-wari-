@@ -7,8 +7,11 @@ import {
   useNavigate,
   useParams,
 } from 'react-router-dom';
-import { Check, ChevronRight, Loader2, LogIn } from 'lucide-react';
+import { Check, ChevronRight } from 'lucide-react';
 import { AssistantPanel } from '../components/AssistantPanel.tsx';
+import { AuthExperienceLayout } from '../components/auth/AuthExperienceLayout.tsx';
+import { ForgotPasswordPage, IntroPage, LoginPage, RegisterPage, ResetPasswordPage, VerifyEmailPage, WelcomePage } from '../components/auth/AuthScreens.tsx';
+import { hasCompletedIntro } from '../services/auth-flow.adapter.ts';
 import { BrandMark } from '../components/BrandMark.tsx';
 import {
   ONBOARDING_STEPS,
@@ -194,72 +197,6 @@ const OnboardingRoutePage: React.FC = () => {
   );
 };
 
-const LoginRoutePage: React.FC = () => {
-  const navigate = useNavigate();
-  const {
-    user,
-    authLoading,
-    authActionPending,
-    authError,
-    handleSignInWithGoogle,
-  } = useWorkspaceContext();
-
-  if (!authLoading && user) {
-    return <Navigate to={ROUTES.PERSONAL.OVERVIEW} replace />;
-  }
-
-  return (
-    <div className="max-w-md mx-auto py-8">
-      <div className="rounded-2xl border border-[#E4E7EC] dark:border-[#29384A] bg-white dark:bg-[#172A3A] p-6 sm:p-8 space-y-5">
-        <BrandMark />
-        <div className="space-y-1.5">
-          <h1 className="font-display text-xl font-bold text-[#172A3A] dark:text-[#F8FAFC]">
-            Connexion à votre espace
-          </h1>
-          <p className="text-xs text-[#667085] dark:text-[#AAB6C5] leading-relaxed">
-            Connectez votre compte Google pour accéder à vos espaces personnel et professionnel, ou explorez l’application en mode démonstration sans connexion.
-          </p>
-        </div>
-
-        {authError && (
-          <p
-            role="alert"
-            className="rounded-lg border border-[#B9314F]/30 bg-[#B9314F]/10 px-3 py-2 text-xs text-[#B9314F] dark:text-[#F07891]"
-          >
-            {authError}
-          </p>
-        )}
-
-        <div className="space-y-2.5 pt-1">
-          <button
-            type="button"
-            disabled={authActionPending || authLoading}
-            onClick={() => void handleSignInWithGoogle()}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#176C89] dark:bg-[#208AAE] hover:opacity-95 px-4 py-2.5 text-xs font-semibold text-white transition-opacity disabled:opacity-60"
-          >
-            {authActionPending ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <LogIn className="w-4 h-4" />
-            )}
-            {authActionPending ? 'Connexion en cours...' : 'Connexion Google'}
-          </button>
-
-          {import.meta.env.DEV && (
-            <button
-              type="button"
-              onClick={() => navigate(ROUTES.PERSONAL.OVERVIEW)}
-              className="w-full rounded-lg border border-[#E4E7EC] dark:border-[#29384A] px-4 py-2.5 text-xs font-semibold text-[#172A3A] dark:text-[#F8FAFC] hover:bg-slate-50 dark:hover:bg-[#1C2B3D] transition-colors"
-            >
-              Continuer en mode démonstration
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-};
-
 const NotFoundRoutePage: React.FC = () => {
   const navigate = useNavigate();
 
@@ -287,6 +224,15 @@ const NotFoundRoutePage: React.FC = () => {
 export const AppRouter: React.FC = () => {
   return (
     <Routes>
+      <Route element={<AuthExperienceLayout />}>
+        <Route path={ROUTES.AUTH.INTRO} element={<IntroPage />} />
+        <Route path={ROUTES.AUTH.WELCOME} element={<WelcomePage />} />
+        <Route path={ROUTES.AUTH.LOGIN} element={<LoginPage />} />
+        <Route path={ROUTES.AUTH.REGISTER} element={<RegisterPage />} />
+        <Route path={ROUTES.AUTH.FORGOT_PASSWORD} element={<ForgotPasswordPage />} />
+        <Route path={ROUTES.AUTH.VERIFY_EMAIL} element={<VerifyEmailPage />} />
+        <Route path={ROUTES.AUTH.RESET_PASSWORD} element={<ResetPasswordPage />} />
+      </Route>
       <Route element={<AppShellLayout />}>
         <Route
           path={ROUTES.ROOT}
@@ -338,7 +284,6 @@ export const AppRouter: React.FC = () => {
         <Route path={ROUTES.ASSISTANT} element={<AssistantRoutePage />} />
         <Route path={ROUTES.STUDIO} element={<VisualStudioPanel />} />
         <Route path={ROUTES.ONBOARDING} element={<OnboardingRoutePage />} />
-        <Route path={ROUTES.AUTH.LOGIN} element={<LoginRoutePage />} />
         <Route
           path={ROUTES.AUTH.DEMO}
           element={<Navigate to={ROUTES.PERSONAL.OVERVIEW} replace />}
