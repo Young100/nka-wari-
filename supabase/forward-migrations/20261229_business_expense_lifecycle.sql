@@ -220,11 +220,11 @@ begin
 
  insert into public.transactions(
   workspace_id,workspace_type,activity_id,transaction_type,status,amount,currency,
-  financial_account_id,description,transaction_date,created_by,idempotency_key
+  financial_account_id,description,category,channel,transaction_date,created_by,idempotency_key
  ) values (
   expense_row.workspace_id,'business',expense_row.activity_id,'expense','draft',
   payment_amount,expense_row.currency,account_row.id,
-  'Dépense professionnelle — '||expense_row.label,now(),actor_id,
+  'Dépense professionnelle — '||expense_row.label,expense_row.category,expense_row.channel,now(),actor_id,
   'expense:'||target_idempotency_key::text
  ) returning id into transaction_id;
 
