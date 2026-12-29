@@ -323,9 +323,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const config = await getSupabaseConfig();
       if (!config) throw new Error('Configuration Supabase manquante.');
+      const { verifier, challenge } = await createPkcePair();
+      window.localStorage.setItem(VERIFIER_KEY, verifier);
       const response = await fetch(`${config.url}/auth/v1/resend`, {
         method: 'POST', headers: { apikey: config.key, 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ type: 'signup', email: email.trim() }), cache: 'no-store',
+        body: JSON.stringify({ type: 'signup', email: email.trim(), code_challenge: challenge, code_challenge_method: 's256' }), cache: 'no-store',
       });
       const payload = await response.json().catch(() => ({})) as { msg?: string; message?: string; error_description?: string };
       if (!response.ok) throw new Error(payload.msg || payload.message || payload.error_description || 'Renvoi de l’e-mail impossible.');
