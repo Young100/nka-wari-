@@ -22,6 +22,8 @@ export interface CreateBusinessExpenseInput {
 export interface BusinessExpensesRepository {
   loadBusinessExpenses(): Promise<ExpenseItem[]>;
   addBusinessExpense(input: CreateBusinessExpenseInput): Promise<ExpenseItem>;
+  payBusinessExpense(expenseId: string, accountId: string, amount: number): Promise<ExpenseItem>;
+  cancelBusinessExpense(expenseId: string): Promise<void>;
 }
 
 interface RawBusinessExpense {
@@ -102,9 +104,31 @@ export class DemoBusinessExpensesRepository implements BusinessExpensesRepositor
     this.store.expenses = [created, ...this.store.expenses];
     return created;
   }
+
+  async payBusinessExpense(expenseId: string, _accountId: string, amount: number): Promise<ExpenseItem> {
+    const current = this.store.expenses.find((expense) => expense.id === expenseId);
+    if (!current) throw new AppError('Dépense introuvable.', { code: 'NOT_FOUND' });
+    const paidAmount = (current.paidAmount ?? 0) + amount;
+    if (amount <= 0 || paidAmount > current.amount) throw new AppError('Montant de règlement invalide.', { code: 'VALIDATION' });
+    const updated: ExpenseItem = {
+      ...current,
+      stage: paidAmount >= current.amount ? 'Payée' : 'Dette fournisseur',
+      status: paidAmount >= current.amount ? 'VALIDÉE' : 'EN_ATTENTE',
+      paidAmount,
+      remainingAmount: Math.max(0, current.amount - paidAmount),
+      reservationAccountId: null,
+    };
+    this.store.expenses = this.store.expenses.map((expense) => expense.id === expenseId ? updated : expense);
+    return updated;
+  }
+
+  async cancelBusinessExpense(expenseId: string): Promise<void> {
+    this.store.expenses = this.store.expenses.filter((expense) => expense.id !== expenseId);
+  }
 }
 
 export class AuthenticatedBusinessExpensesRepository implements BusinessExpensesRepository {
+  private readonly paymentKeys = new Map<string, string>();
   constructor(private readonly api: ApiService) {}
 
   async loadBusinessExpenses(): Promise<ExpenseItem[]> {
@@ -156,5 +180,29 @@ export class AuthenticatedBusinessExpensesRepository implements BusinessExpenses
       });
     }
     return created;
+  }
+
+  async payBusinessExpense(expenseId: string, accountId: string, amount: number): Promise<ExpenseItem> {
+    const fingerprint = `${expenseId}:${accountId}:${amount}`;
+    const key = this.paymentKeys.get(fingerprint) ?? crypto.randomUUID();
+    this.paymentKeys.set(fingerprint, key);
+    await this.api.post(
+      `/api/business/expenses/${expenseId}/pay`,
+      { accountId, amount, idempotencyKey: key },
+      'Impossible d’enregistrer le règlement de cette dépense.'
+    );
+    const refreshed = await this.loadBusinessExpenses();
+    const updated = refreshed.find((expense) => expense.id === expenseId);
+    if (!updated) throw new AppError('Le règlement a été traité, mais la dépense est introuvable après actualisation.', { code: 'SERVER', retryable: true });
+    this.paymentKeys.delete(fingerprint);
+    return updated;
+  }
+
+  async cancelBusinessExpense(expenseId: string): Promise<void> {
+    await this.api.post(
+      `/api/business/expenses/${expenseId}/cancel`,
+      {},
+      'Impossible d’annuler cette dépense.'
+    );
   }
 }
