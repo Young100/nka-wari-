@@ -80,8 +80,21 @@ function clearDurableAttempt(storage: DurableIdempotencyStorage, storageKey: str
   }
 }
 
-function buildExpenseCreationStorageKey(input: CreateBusinessExpenseInput): string {
-  const fingerprint = JSON.stringify({
+async function buildHashedExpenseStorageKey(kind: 'create' | 'pay', fingerprint: string): Promise<string> {
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(fingerprint));
+    const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    return `nkawari:expense-idempotency:v1:${kind}:${hash}`;
+  } catch {
+    throw new AppError(
+      'Impossible de préparer la clé de reprise sécurisée. Aucune opération financière n’a été envoyée.',
+      { code: 'SERVER', retryable: true }
+    );
+  }
+}
+
+function buildExpenseCreationFingerprint(input: CreateBusinessExpenseInput): string {
+  return JSON.stringify({
     workspaceId: input.workspaceId,
     activityId: input.activityId,
     label: input.label.trim(),
@@ -94,13 +107,10 @@ function buildExpenseCreationStorageKey(input: CreateBusinessExpenseInput): stri
     accountId: input.stage === 'Dette fournisseur' ? null : input.accountId ?? null,
     dueDate: input.dueDate ?? null,
   });
-  return `nkawari:expense-idempotency:v1:create:${encodeURIComponent(fingerprint)}`;
 }
 
-function buildExpensePaymentStorageKey(expenseId: string, accountId: string, amount: number): string {
-  return `nkawari:expense-idempotency:v1:pay:${encodeURIComponent(
-    JSON.stringify({ expenseId, accountId, amount })
-  )}`;
+function buildExpensePaymentFingerprint(expenseId: string, accountId: string, amount: number): string {
+  return JSON.stringify({ expenseId, accountId, amount });
 }
 
 interface RawBusinessExpense {
@@ -237,7 +247,7 @@ export class AuthenticatedBusinessExpensesRepository implements BusinessExpenses
       });
     }
     const storage = this.storage ?? resolveDurableStorage();
-    const storageKey = buildExpenseCreationStorageKey(input);
+    const storageKey = await buildHashedExpenseStorageKey('create', buildExpenseCreationFingerprint(input));
     const idempotencyKey = durableAttemptKey(storage, storageKey, input.idempotencyKey);
     const response = await this.api.post<{ expense_id: string }>(
       '/api/business/expenses',
@@ -272,7 +282,7 @@ export class AuthenticatedBusinessExpensesRepository implements BusinessExpenses
 
   async payBusinessExpense(expenseId: string, accountId: string, amount: number): Promise<ExpenseItem> {
     const storage = this.storage ?? resolveDurableStorage();
-    const storageKey = buildExpensePaymentStorageKey(expenseId, accountId, amount);
+    const storageKey = await buildHashedExpenseStorageKey('pay', buildExpensePaymentFingerprint(expenseId, accountId, amount));
     const key = durableAttemptKey(storage, storageKey);
     await this.api.post(
       `/api/business/expenses/${expenseId}/pay`,
