@@ -519,6 +519,125 @@ async function createPersonalSpace(request: Request, env: Env): Promise<Response
   }
 }
 
+
+async function createLedgerAccount(request: Request, env: Env): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const match = /^Bearer\\s+(\\S+)$/i.exec(request.headers.get("Authorization") ?? "");
+  if (!match || match[1].length > 16_384) return json({ error: "UNAUTHORIZED" }, 401);
+
+  let body: unknown;
+  try { body = await request.json(); } catch {
+    return json({ error: "INVALID_REQUEST", message: "Corps JSON invalide." }, 400);
+  }
+  if (!isRecord(body)) return json({ error: "INVALID_REQUEST" }, 400);
+
+  const kind = typeof body.accountKind === "string" ? body.accountKind : "";
+  const kinds: Record<string, string> = {
+    CASH: "cash", BANK: "bank", SAVINGS: "savings",
+    ORANGE_MONEY: "mobile_money", MOOV_MONEY: "mobile_money",
+    TELECEL_MONEY: "mobile_money", WAVE: "mobile_money",
+    MOBILE_MONEY_MANUAL: "other",
+  };
+  if (!kinds[kind]) return json({ error: "INVALID_ACCOUNT_KIND" }, 400);
+
+  const spaceType = body.spaceType === "BUSINESS" ? "business"
+    : body.spaceType === "PERSONAL" ? "personal" : null;
+  const workspaceId = spaceType === "business" ? body.businessSpaceId
+    : spaceType === "personal" ? body.personalSpaceId : null;
+  const activityId = body.activityId ?? null;
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  const currency = typeof body.currency === "string" ? body.currency.trim().toUpperCase() : "XOF";
+  const openingRaw = body.openingBalance ?? 0;
+  const opening = typeof openingRaw === "number" ? openingRaw
+    : typeof openingRaw === "string" && openingRaw.trim() ? Number(openingRaw.trim()) : NaN;
+
+  if (!spaceType || typeof workspaceId !== "string" || !UUID_PATTERN.test(workspaceId)) {
+    return json({ error: "INVALID_WORKSPACE", message: "Espace financier invalide." }, 400);
+  }
+  if ((spaceType === "personal" && activityId !== null)
+    || (spaceType === "business" && (typeof activityId !== "string" || !UUID_PATTERN.test(activityId)))) {
+    return json({ error: "INVALID_ACTIVITY", message: "Activité financière invalide." }, 400);
+  }
+  if (!name || name.length > 120) return json({ error: "INVALID_ACCOUNT_NAME" }, 400);
+  if (!["XOF", "EUR", "USD"].includes(currency)) return json({ error: "INVALID_CURRENCY" }, 400);
+  if (!Number.isFinite(opening) || opening < 0 || opening > 9_999_999_999_999_999.99
+    || Math.abs(opening - Number(opening.toFixed(2))) > 1e-9
+    || (currency === "XOF" && !Number.isInteger(opening))) {
+    return json({ error: "INVALID_OPENING_BALANCE", message: "Solde initial invalide." }, 400);
+  }
+
+  try {
+    const identityResponse = await fetch(config.url + "/auth/v1/user", {
+      method: "GET", cache: "no-store", redirect: "manual",
+      signal: AbortSignal.timeout(8_000),
+      headers: { apikey: config.key, Authorization: "Bearer " + match[1], Accept: "application/json" },
+    });
+    if (identityResponse.status === 401 || identityResponse.status === 403) return json({ error: "UNAUTHORIZED" }, 401);
+    if (!identityResponse.ok) return json({ error: "AUTH_UNAVAILABLE" }, 503);
+    const identity: unknown = await identityResponse.json();
+    if (!isRecord(identity) || typeof identity.id !== "string" || !UUID_PATTERN.test(identity.id)) {
+      return json({ error: "UNAUTHORIZED" }, 401);
+    }
+
+    const rpc = await fetch(new URL("/rest/v1/rpc/create_financial_account", config.url), {
+      method: "POST", cache: "no-store", redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
+      headers: {
+        apikey: config.key, Authorization: "Bearer " + match[1],
+        Accept: "application/json", "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        p_workspace_id: workspaceId, p_workspace_type: spaceType,
+        p_activity_id: activityId, p_name: name, p_account_kind: kind,
+        p_provider_name: typeof body.providerName === "string" ? body.providerName : null,
+        p_currency: currency, p_opening_balance: String(openingRaw),
+      }),
+    });
+    if (!rpc.ok) {
+      let code: string | null = null;
+      let upstreamMessage = "";
+      try {
+        const data: unknown = await rpc.json();
+        if (isRecord(data)) {
+          if (typeof data.code === "string") code = data.code;
+          if (typeof data.message === "string") upstreamMessage = data.message;
+        }
+      } catch { /* Keep the response minimal. */ }
+      const status = code === "42501" ? 403
+        : code === "23505" ? 409
+        : code === "22023" || code === "23514" ? 400 : 503;
+      const message = upstreamMessage.includes("limit reached")
+        ? "La limite de deux comptes pour cet opérateur et ce titulaire est atteinte."
+        : code === "42501" ? "Vous ne disposez pas des autorisations nécessaires."
+        : "Supabase n’a pas pu créer le compte financier.";
+      return json({ error: "ACCOUNT_CREATION_FAILED", upstreamCode: code, message }, status);
+    }
+    const created: unknown = await rpc.json();
+    if (!isRecord(created) || typeof created.id !== "string") {
+      return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
+    }
+    return json({
+      id: created.id,
+      spaceType: created.workspaceType === "business" ? "BUSINESS" : "PERSONAL",
+      businessSpaceId: created.workspaceType === "business" ? created.workspaceId : null,
+      activityId: created.activityId ?? null,
+      name: created.name,
+      accountKind: created.accountKind,
+      providerName: created.providerName ?? null,
+      currency: created.currency ?? currency,
+      computedBalance: Number(created.computedBalance ?? 0),
+      status: created.status === "archived" ? "ARCHIVÉ" : "ACTIF",
+    }, 201);
+  } catch (error) {
+    return json({
+      error: "ACCOUNT_CREATION_UNAVAILABLE",
+      diagnostic: error instanceof Error ? error.name : "UNKNOWN_ERROR",
+      message: "Le service de création de compte est temporairement indisponible.",
+    }, 503);
+  }
+}
+
 function getPublicConfig(env: Env): Response {
   const config = readConfig(env);
   if (!config) {
@@ -546,6 +665,10 @@ const worker = {
 
     if (pathname === "/api/ledger/transactions" && request.method === "GET") {
       return getLedgerTransactions(request, env);
+    }
+
+    if (pathname === "/api/ledger/accounts" && request.method === "POST") {
+      return createLedgerAccount(request, env);
     }
 
     if (pathname === "/api/spaces/personal" && request.method === "POST") {
