@@ -105,7 +105,7 @@ export function createDemoWorkspaceStore(): DemoWorkspaceStore {
 export function resolveDataSourceMode(
   user: { uid?: string | null } | null | undefined
 ): DataSourceMode {
-  return user ? 'AUTHENTICATED' : 'DEMO';
+  return user || !import.meta.env.DEV ? 'AUTHENTICATED' : 'DEMO';
 }
 
 export interface CreateWorkspaceRepositoriesOptions {
