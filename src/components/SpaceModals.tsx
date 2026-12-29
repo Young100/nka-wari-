@@ -23,6 +23,7 @@ import { useAsyncAction } from '../hooks/useAsyncAction.ts';
 import { useModalDialogBehavior } from '../hooks/useModalDialogBehavior.ts';
 import type { TransferIntentUiState } from '../hooks/useWorkspaceController.ts';
 import { TransferWizardModal } from './TransferWizardModal.tsx';
+import { clearTransferUi, getTransferUiSnapshot, pinTransferUi, subscribeTransferUi } from '../utils/transfer-intent-storage.ts';
 
 const toLocalDateTimeInput = (date = new Date()): string => {
   const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
@@ -128,19 +129,26 @@ export const SpaceModals: React.FC<SpaceModalsProps> = ({
   const [fieldErrors, setFieldErrors] = useState<ValidationFieldErrors>({});
 
   // Keep the transfer wizard mounted if a route refresh clears the global modal state mid-request.
-  const [transferModalPinned, setTransferModalPinned] = useState(false);
+  const [transferModalPinned, setTransferModalPinned] = useState(() => getTransferUiSnapshot().pinned);
+
+  useEffect(() => subscribeTransferUi(() => {
+    setTransferModalPinned(getTransferUiSnapshot().pinned);
+  }), []);
 
   const handleCreateTransfer = async (payload: CreateTransferDto) => {
+    pinTransferUi();
     setTransferModalPinned(true);
     try {
       return await onCreateTransfer(payload);
     } catch (error) {
+      clearTransferUi();
       setTransferModalPinned(false);
       throw error;
     }
   };
 
   const handleTransferModalClose = () => {
+    clearTransferUi();
     setTransferModalPinned(false);
     onClose();
   };
