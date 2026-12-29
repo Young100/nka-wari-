@@ -287,9 +287,8 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
                     <div key={sup.id} className="rounded-xl border border-[#E4E7EC] dark:border-[#29384A] bg-white dark:bg-[#172A3A] p-5 space-y-3">
                       <div className="flex justify-between items-start gap-2">
                         <div>
-                          <p className="font-mono-code text-[11px] text-[#176C89]">{sup.invoiceRef}</p>
                           <h3 className="font-display text-sm font-bold">{sup.name}</h3>
-                          <p className="text-[11px] text-[#667085]">{sup.category} · {sup.city}</p>
+                          <p className="text-[11px] text-[#667085]">{sup.category}</p>
                         </div>
                         <StatusBadge tone={rem === 0 ? 'success' : 'warning'} label={rem === 0 ? 'Soldée' : 'À payer'} />
                       </div>
