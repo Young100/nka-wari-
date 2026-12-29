@@ -7,6 +7,8 @@ on:
       - release/mvp-preview
     paths:
       - "worker/**"
+      - "src/**"
+      - ".env.example"
       - "wrangler.jsonc"
       - "package.json"
       - "package-lock.json"
@@ -37,7 +39,15 @@ jobs:
         run: npm run lint
 
       - name: Build frontend
-        run: npm run build
+        env:
+          VITE_SUPABASE_URL: https://mpsbzyiewkfanjmisogt.supabase.co
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          test -n "$VITE_SUPABASE_PUBLISHABLE_KEY" || {
+            echo "::error::Add the GitHub Actions secret SUPABASE_PUBLISHABLE_KEY (Supabase publishable/anon key)."
+            exit 1
+          }
+          npm run build
 
       - name: Validate Cloudflare Worker bundle (dry run)
         run: npx --yes wrangler@4.177.0 deploy --dry-run
