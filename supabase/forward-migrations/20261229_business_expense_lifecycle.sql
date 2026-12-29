@@ -5,6 +5,26 @@
 -- with the 2026-12-23 schema dump; it has NOT been restored against the full schema.
 begin;
 
+-- One canonical supplier record per business workspace and normalized name.
+-- Supplier balances are never stored here: they are derived from expenses and
+-- their ledger-backed payments, preventing a second payable balance source.
+create table if not exists public.business_suppliers (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null,
+  workspace_type text not null default 'business' check (workspace_type = 'business'),
+  name text not null check (char_length(btrim(name)) between 1 and 180),
+  normalized_name text not null check (normalized_name = lower(btrim(normalized_name))),
+  created_by uuid not null references auth.users(id) on delete restrict,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint business_suppliers_workspace_fk
+    foreign key (workspace_id, workspace_type) references public.workspaces(id, type) on delete restrict,
+  constraint business_suppliers_id_workspace_uq unique (id, workspace_id),
+  constraint business_suppliers_name_uq unique (workspace_id, normalized_name)
+);
+alter table public.business_suppliers enable row level security;
+revoke all on public.business_suppliers from anon, authenticated;
+
 create table if not exists public.business_expenses (
   id uuid primary key default gen_random_uuid(),
   workspace_id uuid not null,
@@ -12,6 +32,7 @@ create table if not exists public.business_expenses (
   activity_id uuid not null,
   label text not null check (char_length(btrim(label)) between 1 and 180),
   supplier_name text not null check (char_length(btrim(supplier_name)) between 1 and 180),
+  supplier_id uuid not null,
   category text not null check (char_length(btrim(category)) between 1 and 100),
   channel text not null check (channel in ('CASH','BANK_TRANSFER','MOBILE_MONEY_MANUAL','CARD','MANUAL')),
   amount numeric(20,4) not null check (amount > 0),
@@ -26,6 +47,8 @@ create table if not exists public.business_expenses (
   updated_at timestamptz not null default now(),
   constraint business_expenses_workspace_fk
     foreign key (workspace_id, workspace_type) references public.workspaces(id, type) on delete restrict,
+  constraint business_expenses_supplier_fk
+    foreign key (supplier_id, workspace_id) references public.business_suppliers(id, workspace_id) on delete restrict,
   constraint business_expenses_activity_fk
     foreign key (activity_id, workspace_id) references public.business_activities(id, workspace_id) on delete restrict,
   constraint business_expenses_reservation_account_fk
@@ -34,6 +57,37 @@ create table if not exists public.business_expenses (
     check ((status = 'committed' and reservation_account_id is not null)
       or status <> 'committed')
 );
+
+-- Backfill supplier identities for safe re-application and future schema evolution.
+insert into public.business_suppliers(workspace_id,workspace_type,name,normalized_name,created_by)
+select distinct on (e.workspace_id, lower(btrim(e.supplier_name)))
+ e.workspace_id,'business',btrim(e.supplier_name),lower(btrim(e.supplier_name)),e.created_by
+from public.business_expenses e
+where char_length(btrim(e.supplier_name)) between 1 and 180
+order by e.workspace_id,lower(btrim(e.supplier_name)),e.created_at
+on conflict (workspace_id,normalized_name) do nothing;
+
+alter table public.business_expenses add column if not exists supplier_id uuid;
+update public.business_expenses e
+set supplier_id=s.id
+from public.business_suppliers s
+where s.workspace_id=e.workspace_id
+ and s.normalized_name=lower(btrim(e.supplier_name))
+ and e.supplier_id is null;
+alter table public.business_expenses alter column supplier_id set not null;
+do $supplier_fk$
+begin
+ if not exists(select 1 from pg_constraint where conname='business_expenses_supplier_fk'
+   and conrelid='public.business_expenses'::regclass) then
+  alter table public.business_expenses add constraint business_expenses_supplier_fk
+   foreign key (supplier_id,workspace_id)
+   references public.business_suppliers(id,workspace_id) on delete restrict;
+ end if;
+end;
+$supplier_fk$;
+
+create index if not exists business_expenses_supplier_idx
+ on public.business_expenses(supplier_id,created_at desc);
 
 create unique index if not exists business_expenses_idempotency_uq
   on public.business_expenses(workspace_id, idempotency_key);
@@ -284,6 +338,7 @@ declare
  account_row public.financial_accounts%rowtype;
  expense_row public.business_expenses%rowtype;
  existing_row public.business_expenses%rowtype;
+ supplier_id uuid;
  posted_balance numeric(20,4);
  reserved_amount numeric(20,4);
 begin
@@ -357,12 +412,21 @@ begin
   raise exception 'Only engaged expenses can reserve an account' using errcode='22023';
  end if;
 
+ insert into public.business_suppliers(
+  workspace_id,workspace_type,name,normalized_name,created_by
+ ) values (
+  target_workspace_id,'business',btrim(target_supplier_name),lower(btrim(target_supplier_name)),actor_id
+ )
+ on conflict (workspace_id,normalized_name)
+ do update set name=excluded.name,updated_at=now()
+ returning id into supplier_id;
+
  insert into public.business_expenses(
-  workspace_id,workspace_type,activity_id,label,supplier_name,category,channel,amount,currency,
+  workspace_id,workspace_type,activity_id,label,supplier_name,supplier_id,category,channel,amount,currency,
   status,requested_status,reservation_account_id,due_date,idempotency_key,created_by
  ) values (
   target_workspace_id,'business',target_activity_id,btrim(target_label),btrim(target_supplier_name),
-  btrim(target_category),target_channel,target_amount,target_currency,
+  supplier_id,target_category,target_channel,target_amount,target_currency,
   case when target_status='paid' then 'payable' else target_status end,
   target_status,
   case when target_status='committed' then target_reservation_account_id else null end,
