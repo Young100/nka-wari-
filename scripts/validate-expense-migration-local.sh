@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 # Rebuild a disposable schema from the private 2026-12-23 dump, replay the
-# four 2026-12-29 SQL deltas, then apply the expense candidate migration.
+# repository SQL deltas missing from the 2026-12-23 snapshot, then apply the expense candidate migration.
 # No hard-coded project, no database drop/reset, and no production endpoint.
 #
 # Required:
@@ -36,8 +36,8 @@ PSQL=(psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1)
 # loopback/local-socket PostgreSQL server is accepted. This prevents an
 # accidental DATABASE_URL from ever applying DDL to a hosted project.
 TARGET_DB="$("${PSQL[@]}" -Atc "SELECT current_database()")"
-if [[ "$TARGET_DB" != "nka_wari_expense_validation" ]]; then
-  echo "Refusing database '$TARGET_DB'. Create and use exactly: nka_wari_expense_validation" >&2
+if [[ "$TARGET_DB" != "nka_wari_expense_validation_v2" ]]; then
+  echo "Refusing database '$TARGET_DB'. Create and use exactly: nka_wari_expense_validation_v2" >&2
   exit 4
 fi
 SERVER_ADDR="$("${PSQL[@]}" -Atc "SELECT coalesce(host(inet_server_addr()), 'local-socket')")"
@@ -103,6 +103,8 @@ echo "Restoring verified schema snapshot..."
 
 for migration in \
   drizzle/0002_create_personal_workspace_rpc.sql \
+  drizzle/0003_create_financial_account_rpc.sql \
+  drizzle/0004_create_and_validate_transaction_rpc.sql \
   drizzle/0005_create_internal_transfer_rpc.sql \
   drizzle/0006_internal_transfer_idempotent_replay.sql \
   drizzle/0007_transfer_receipt_reference_codes.sql \
@@ -130,6 +132,24 @@ BEGIN
 
   IF missing IS NOT NULL THEN
     RAISE EXCEPTION 'Missing expected expense tables: %', missing;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='transactions' AND column_name='category'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='transactions' AND column_name='channel'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='transactions' AND column_name='attachment_reference'
+  ) THEN
+    RAISE EXCEPTION 'Historical transaction metadata columns from drizzle/0004 are missing';
+  END IF;
+
+  IF to_regprocedure('public.create_financial_account(uuid,text,uuid,text,text,text,text,numeric)') IS NULL
+     OR to_regprocedure('public.create_and_validate_transaction(uuid,numeric,text,text,text,text,timestamptz,text,text)') IS NULL THEN
+    RAISE EXCEPTION 'Historical account/transaction RPCs from drizzle/0003-0004 are missing';
   END IF;
 
   IF NOT EXISTS (
