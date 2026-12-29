@@ -44,7 +44,7 @@ function resolveDurableStorage(): DurableIdempotencyStorage {
   } catch {
     throw new AppError(
       'Le stockage sécurisé des tentatives est indisponible. Aucune opération financière n’a été envoyée. Autorisez le stockage du navigateur puis réessayez.',
-      { code: 'STORAGE', retryable: true }
+      { code: 'SERVER', retryable: true }
     );
   }
 }
@@ -66,7 +66,7 @@ function durableAttemptKey(
   } catch {
     throw new AppError(
       'Impossible de conserver la clé de reprise de cette opération. Aucune opération financière n’a été envoyée.',
-      { code: 'STORAGE', retryable: true }
+      { code: 'SERVER', retryable: true }
     );
   }
 }
