@@ -186,6 +186,7 @@ export interface CreateTransactionDto {
   channel: TransactionChannelDto;
   occurredAt?: IsoDateStringDto;
   attachmentName?: string;
+  idempotencyKey?: string;
 }
 
 export type TransferScopeDto = 'INTERNAL' | 'INTER_SPACE';
