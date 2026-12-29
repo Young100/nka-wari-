@@ -16,6 +16,15 @@ import {
  * bloquer de cas réels tant que les règles produit/backend ne sont pas figées.
  */
 
+export const BUSINESS_LEGAL_FORMS = [
+  'Entreprise Individuelle',
+  'SARL',
+  'SA',
+  'Association / ONG',
+] as const;
+
+export const DEFAULT_BUSINESS_SECTOR = 'Commerce & Distribution';
+
 export const ACTIVITY_CODE_VALIDATION_MESSAGE =
   'Code activité invalide : utilisez 2 à 16 caractères alphanumériques majuscules et tirets (ex. ACT-01, ACT-SOL), sans tiret aux extrémités ni valeurs réservées (ACT-0, ACT-00, ACT-000, ACT-1 à ACT-9).';
 
