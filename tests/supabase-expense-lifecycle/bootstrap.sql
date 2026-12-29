@@ -41,6 +41,8 @@ create table public.transactions (
  currency text not null,
  financial_account_id uuid not null references public.financial_accounts(id),
  description text,
+ category text not null default 'Opération courante',
+ channel text not null default 'MANUAL',
  transaction_date timestamptz not null default now(),
  created_by uuid not null references auth.users(id),
  idempotency_key text,
