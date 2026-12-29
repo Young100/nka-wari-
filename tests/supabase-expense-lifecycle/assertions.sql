@@ -12,13 +12,13 @@ select id,financial_account_id,100000,currency,'opening_balance' from public.tra
 where transaction_type='opening_balance';
 
 do $expense_test$
-declare created jsonb; expense_id uuid; result jsonb; available numeric;
+declare created jsonb; v_expense_id uuid; result jsonb; available numeric;
 begin
  created:=public.create_business_expense(
   '20000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001',
   'Achat test','Fournisseur test','Achats','BANK_TRANSFER',70000,'XOF','committed',
   '40000000-0000-0000-0000-000000000001',null,'50000000-0000-0000-0000-000000000001',null);
- expense_id:=(created->>'expense_id')::uuid;
+ v_expense_id:=(created->>'v_expense_id')::uuid;
  select available_balance into available from public.account_available_balances
  where financial_account_id='40000000-0000-0000-0000-000000000001';
  if available<>30000 then raise exception 'Expected 30000 available after reservation, got %',available; end if;
@@ -26,16 +26,16 @@ begin
  begin
   insert into public.transactions(workspace_id,workspace_type,activity_id,transaction_type,status,amount,currency,financial_account_id,created_by)
   values ('20000000-0000-0000-0000-000000000001','business','30000000-0000-0000-0000-000000000001','transfer','draft',40000,'XOF','40000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001')
-  returning id into expense_id;
-  perform app_private.validate_transaction(expense_id);
+  returning id into v_expense_id;
+  perform app_private.validate_transaction(v_expense_id);
   raise exception 'Expected transfer to fail against reserved expense funds';
  exception when check_violation then null;
  end;
 
  insert into public.transactions(workspace_id,workspace_type,activity_id,transaction_type,status,amount,currency,financial_account_id,created_by)
  values ('20000000-0000-0000-0000-000000000001','business','30000000-0000-0000-0000-000000000001','transfer','draft',20000,'XOF','40000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001')
- returning id into expense_id;
- perform app_private.validate_transaction(expense_id);
+ returning id into v_expense_id;
+ perform app_private.validate_transaction(v_expense_id);
 
  begin
   insert into public.interspace_transfers(source_account_id,source_amount,fee_amount,status,expires_at)
@@ -48,8 +48,8 @@ begin
  values ('40000000-0000-0000-0000-000000000001',5000,0,'pending_acceptance',now()+interval '1 day');
 
  -- Recover the expense id after reusing the local variable for transfer rows.
- select id into expense_id from public.business_expenses where id=(created->>'expense_id')::uuid;
- result:=public.pay_business_expense(expense_id,'40000000-0000-0000-0000-000000000001',20000,'60000000-0000-0000-0000-000000000001');
+ select id into v_expense_id from public.business_expenses where id=(created->>'v_expense_id')::uuid;
+ result:=public.pay_business_expense(v_expense_id,'40000000-0000-0000-0000-000000000001',20000,'60000000-0000-0000-0000-000000000001');
  if result->>'status'<>'committed' or (result->>'remaining_amount')::numeric<>50000 then
   raise exception 'Partial payment did not retain the remaining commitment: %',result;
  end if;
@@ -57,34 +57,34 @@ begin
   where id=(result->>'transaction_id')::uuid and category='Achats' and channel='BANK_TRANSFER') then
   raise exception 'Ledger transaction did not preserve the expense category and channel';
  end if;
- result:=public.pay_business_expense(expense_id,'40000000-0000-0000-0000-000000000001',50000,'60000000-0000-0000-0000-000000000002');
+ result:=public.pay_business_expense(v_expense_id,'40000000-0000-0000-0000-000000000001',50000,'60000000-0000-0000-0000-000000000002');
  if result->>'status'<>'paid' or (result->>'remaining_amount')::numeric<>0 then
   raise exception 'Final payment did not settle expense: %',result;
  end if;
- result:=public.pay_business_expense(expense_id,'40000000-0000-0000-0000-000000000001',50000,'60000000-0000-0000-0000-000000000002');
+ result:=public.pay_business_expense(v_expense_id,'40000000-0000-0000-0000-000000000001',50000,'60000000-0000-0000-0000-000000000002');
  if result->>'idempotent_replay'<>'true' then raise exception 'Payment retry was not idempotent'; end if;
 
  created:=public.create_business_expense(
   '20000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001',
   'Dette test','Fournisseur test','Achats','CASH',1000,'XOF','payable',
   null,'2027-01-15','50000000-0000-0000-0000-000000000002',null);
- expense_id:=(created->>'expense_id')::uuid;
- perform public.cancel_business_expense(expense_id);
- result:=public.cancel_business_expense(expense_id);
+ v_expense_id:=(created->>'v_expense_id')::uuid;
+ perform public.cancel_business_expense(v_expense_id);
+ result:=public.cancel_business_expense(v_expense_id);
  if result->>'idempotent_replay'<>'true' then raise exception 'Cancellation retry was not idempotent'; end if;
 
  created:=public.create_business_expense(
   '20000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001',
   'Engagement annulable','Fournisseur test','Services','CASH',1000,'XOF','committed',
   '40000000-0000-0000-0000-000000000001',null,'50000000-0000-0000-0000-000000000003',null);
- expense_id:=(created->>'expense_id')::uuid;
+ v_expense_id:=(created->>'v_expense_id')::uuid;
  begin
   update public.financial_accounts set status='archived'
   where id='40000000-0000-0000-0000-000000000001';
   raise exception 'Expected an account with a committed reservation to remain active';
  exception when check_violation then null;
  end;
- perform public.cancel_business_expense(expense_id);
+ perform public.cancel_business_expense(v_expense_id);
  select reserved_outgoing into available from public.account_available_balances
  where financial_account_id='40000000-0000-0000-0000-000000000001';
  if available<>5000 then raise exception 'Cancellation did not release the expense reservation: %',available; end if;
@@ -93,13 +93,13 @@ begin
   '20000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001',
   'Paiement immédiat','Fournisseur test','Services','CASH',1000,'XOF','paid',
   null,null,'50000000-0000-0000-0000-000000000004','40000000-0000-0000-0000-000000000001');
- expense_id:=(created->>'expense_id')::uuid;
- if not exists(select 1 from public.business_expenses where id=expense_id and status='paid') then
+ v_expense_id:=(created->>'v_expense_id')::uuid;
+ if not exists(select 1 from public.business_expenses where id=v_expense_id and status='paid') then
   raise exception 'Immediate paid expense was not settled';
  end if;
  if not exists(select 1 from public.business_expense_payments p
   join public.transactions t on t.id=p.transaction_id
-  where p.expense_id=expense_id and t.category='Services' and t.channel='CASH') then
+  where p.v_expense_id=v_expense_id and t.category='Services' and t.channel='CASH') then
   raise exception 'Immediate payment did not preserve the expense metadata in the ledger';
  end if;
 end $expense_test$;
