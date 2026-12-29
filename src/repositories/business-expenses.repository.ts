@@ -119,6 +119,7 @@ interface RawBusinessExpense {
   activity_id: string;
   label: string;
   supplier_name: string;
+  supplier_id: string;
   category: string;
   channel: TransactionChannel;
   amount: string | number;
@@ -148,6 +149,7 @@ function mapExpense(row: RawBusinessExpense): ExpenseItem | null {
     activityId: row.activity_id,
     label: row.label,
     vendor: row.supplier_name,
+    supplierId: row.supplier_id,
     category: row.category,
     stage,
     amount,
