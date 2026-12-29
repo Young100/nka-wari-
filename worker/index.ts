@@ -34,6 +34,20 @@ function readConfig(env: Env): { url: string; key: string } | null {
   }
 }
 
+class SupabaseQueryError extends Error {
+  readonly resource: string;
+  readonly status: number;
+  readonly code: string | null;
+
+  constructor(resource: string, status: number, code: string | null) {
+    super("SUPABASE_QUERY_FAILED");
+    this.name = "SupabaseQueryError";
+    this.resource = resource;
+    this.status = status;
+    this.code = code;
+  }
+}
+
 async function supabaseRequest<T>(
   config: { url: string; key: string },
   token: string,
@@ -56,7 +70,16 @@ async function supabaseRequest<T>(
   if (response.status === 401 || response.status === 403) {
     throw new Error("SUPABASE_ACCESS_DENIED");
   }
-  if (!response.ok) throw new Error("SUPABASE_DATA_UNAVAILABLE");
+  if (!response.ok) {
+    let code: string | null = null;
+    try {
+      const body: unknown = await response.json();
+      if (isRecord(body) && typeof body.code === "string") code = body.code;
+    } catch {
+      // Keep diagnostics limited to the HTTP status if the response is not JSON.
+    }
+    throw new SupabaseQueryError(resource, response.status, code);
+  }
   return (await response.json()) as T;
 }
 
@@ -223,9 +246,19 @@ async function getSpacesOverview(request: Request, env: Env): Promise<Response> 
     if (error instanceof Error && error.message === "SUPABASE_ACCESS_DENIED") {
       return json({ error: "FORBIDDEN", message: "Accès aux données refusé par les règles Supabase." }, 403);
     }
+    if (error instanceof SupabaseQueryError) {
+      return json({
+        error: "WORKSPACE_OVERVIEW_QUERY_FAILED",
+        resource: error.resource,
+        upstreamStatus: error.status,
+        upstreamCode: error.code,
+        message: "Une requête Supabase a échoué. Le diagnostic identifie la table ou vue concernée sans exposer de données personnelles.",
+      }, 503);
+    }
     return json({
       error: "WORKSPACE_OVERVIEW_UNAVAILABLE",
-      message: "Impossible de charger les espaces et comptes depuis Supabase.",
+      message: "Le Worker n’a pas pu joindre Supabase ou traiter sa réponse.",
+      diagnostic: error instanceof Error ? error.name : "UNKNOWN_ERROR",
     }, 503);
   }
 }
