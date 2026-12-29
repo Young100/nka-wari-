@@ -17,6 +17,7 @@ import {
   executeTransferWithSync,
 } from '../../hooks/useWorkspaceController.ts';
 import { TransferWizardModal } from '../TransferWizardModal.tsx';
+import { clearTransferUi } from '../../utils/transfer-intent-storage.ts';
 
 function makeAccounts(
   sourceBalance = 120000,
@@ -269,6 +270,7 @@ describe('Lot A1.1 — Tests d’intégration DOM React/JSDOM (TransferWizardMod
   });
 
   afterEach(async () => {
+    clearTransferUi();
     if (root) {
       await act(async () => {
         root?.unmount();
