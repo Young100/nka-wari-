@@ -4,6 +4,7 @@ import { Loader2, LogOut, RefreshCw } from 'lucide-react';
 import { useWorkspaceContext } from '../../context/WorkspaceContext.tsx';
 import { ROUTES } from '../../routes/routes.config.ts';
 import { hasAnySpace } from '../../utils/space-routing.ts';
+import { hasCompletedIntro } from '../../services/auth-flow.adapter.ts';
 import { BrandMark } from '../BrandMark.tsx';
 import { AuthPrimaryButton, AuthSecondaryButton } from './AuthFormPrimitives.tsx';
 
@@ -37,7 +38,7 @@ export const WorkspaceRouteGuard: React.FC = () => {
     if (import.meta.env.PROD) {
       return (
         <Navigate
-          to={ROUTES.AUTH.WELCOME}
+          to={hasCompletedIntro() ? ROUTES.AUTH.WELCOME : ROUTES.AUTH.INTRO}
           state={{ from: `${location.pathname}${location.search}` }}
           replace
         />
