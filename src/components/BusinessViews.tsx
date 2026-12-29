@@ -144,6 +144,8 @@ interface BusinessViewsProps {
     idempotencyKey: string;
   }) => Promise<void> | void;
   onPaySupplierPartial: (supplierId: string, amount: number) => Promise<void> | void;
+  onPayBusinessExpense: (expenseId: string, accountId: string, amount: number) => Promise<void> | void;
+  onCancelBusinessExpense: (expenseId: string) => Promise<void> | void;
   onApproveReminder: (invoiceRef: string, stage: string) => Promise<void> | void;
   onNavigateModule: (module: BusinessModuleKey) => void;
   moduleStates?: ModuleLoadMap;
@@ -185,6 +187,8 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
   onAddBusinessPayment,
   onAddBusinessExpense,
   onPaySupplierPartial,
+  onPayBusinessExpense,
+  onCancelBusinessExpense,
   onApproveReminder,
   onNavigateModule,
   moduleStates,
@@ -566,6 +570,7 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
       {activeModule === 'expenses' && (
         <BusinessExpensesSection
           scopedExpenses={scopedExpenses}
+          scopedAccounts={scopedAccounts}
           scopedSuppliers={scopedSuppliers}
           scopedRecurring={scopedRecurring}
           supplierDebtsXof={supplierDebtsXof}
@@ -577,6 +582,8 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
           moduleStates={moduleStates}
           onRetryModule={onRetryModule}
           onOpenExpenseModal={() => setExpenseModalOpen(true)}
+          onPayExpense={(expenseId, accountId, amount) => void runInlineAction(`pay-exp-${expenseId}`, () => onPayBusinessExpense(expenseId, accountId, amount))}
+          onCancelExpense={(expenseId) => void runInlineAction(`cancel-exp-${expenseId}`, () => onCancelBusinessExpense(expenseId))}
           onPaySupplierPartial={(supplierId, amount) =>
             void runInlineAction(`pay-sup-${supplierId}`, () =>
               onPaySupplierPartial(supplierId, amount)
