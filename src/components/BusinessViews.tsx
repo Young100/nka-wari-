@@ -141,6 +141,7 @@ interface BusinessViewsProps {
     stage: 'Payée' | 'Dette fournisseur' | 'Engagée';
     channel: TransactionChannel;
     accountId?: string | null;
+    idempotencyKey: string;
   }) => Promise<void> | void;
   onPaySupplierPartial: (supplierId: string, amount: number) => Promise<void> | void;
   onApproveReminder: (invoiceRef: string, stage: string) => Promise<void> | void;
