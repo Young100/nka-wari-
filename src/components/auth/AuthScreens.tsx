@@ -953,7 +953,7 @@ export const ForgotPasswordPage: React.FC = () => {
 export const VerifyEmailPage: React.FC = () => {
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const { adapter, capabilities } = useAuthFlow();
+  const { adapter, capabilities, user, authLoading } = useAuthFlow();
 
   const emailFromState = (location.state as { email?: string } | null)?.email ?? '';
   const targetEmail = (searchParams.get('email') ?? emailFromState).trim();
@@ -971,6 +971,27 @@ export const VerifyEmailPage: React.FC = () => {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [cooldown]);
+
+  if (!authLoading && user) {
+    return (
+      <div className="space-y-6 text-center py-3">
+        <div className="w-12 h-12 rounded-2xl bg-[#21845B]/12 text-[#21845B] dark:text-[#55C99A] flex items-center justify-center mx-auto">
+          <CheckCircle2 className="w-6 h-6" aria-hidden="true" />
+        </div>
+        <div className="space-y-2">
+          <h1 className="font-display text-2xl font-bold text-[#172A3A] dark:text-[#F8FAFC]">
+            Adresse e-mail confirmée
+          </h1>
+          <p className="text-sm text-[#52606D] dark:text-[#AAB6C5] leading-relaxed">
+            Votre compte Nka Wari est activé. Vous pouvez maintenant accéder à votre espace.
+          </p>
+        </div>
+        <Link to={ROUTES.PERSONAL.OVERVIEW} className="block">
+          <AuthPrimaryButton type="button">Accéder à mon espace</AuthPrimaryButton>
+        </Link>
+      </div>
+    );
+  }
 
   const handleResend = async () => {
     if (cooldown > 0 || resending) return;
