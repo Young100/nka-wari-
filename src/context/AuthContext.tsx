@@ -163,6 +163,30 @@ async function requestToken(
   };
 }
 
+
+async function verifyEmailTokenHash(tokenHash: string): Promise<SupabaseSession> {
+  const config = await getSupabaseConfig();
+  if (!config) throw new Error('Configuration Supabase manquante.');
+  const response = await fetch(`${config.url}/auth/v1/verify`, {
+    method: 'POST',
+    headers: { apikey: config.key, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ token_hash: tokenHash, type: 'email' }),
+    cache: 'no-store',
+  });
+  const payload = (await response.json().catch(() => ({}))) as SupabaseTokenResponse & { msg?: string; message?: string; error_description?: string };
+  if (!response.ok || !payload.access_token || !payload.refresh_token) {
+    throw new Error(payload.error_description || payload.msg || payload.message || 'La confirmation de l’adresse e-mail a échoué. Demandez un nouveau lien.');
+  }
+  const user = mapUser(payload.user);
+  if (!user) throw new Error('Supabase n’a pas retourné une identité utilisateur valide après confirmation.');
+  return {
+    access_token: payload.access_token,
+    refresh_token: payload.refresh_token,
+    expires_at: Date.now() + Math.max(0, payload.expires_in ?? 3600) * 1000,
+    user,
+  };
+}
+
 async function createPkcePair() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   const verifier = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -194,12 +218,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const initialize = async () => {
       try {
         const params = new URLSearchParams(window.location.search);
+        const tokenHash = params.get('token_hash');
         const code = params.get('code');
         const oauthError = params.get('error_description') || params.get('error');
         if (oauthError) {
           throw new Error(oauthError);
         }
-        if (code) {
+        if (tokenHash) {
+          const next = await verifyEmailTokenHash(tokenHash);
+          window.history.replaceState({}, document.title, window.location.pathname);
+          if (active) applySession(next);
+        } else if (code) {
           const callbackVerifierKey = verifierKeyForCallback(window.location.pathname);
           const verifier = window.localStorage.getItem(callbackVerifierKey)
             ?? window.localStorage.getItem(LEGACY_VERIFIER_KEY);
@@ -293,32 +322,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signUpWithEmail = useCallback(async (input: SignUpEmailInput): Promise<AuthActionResult> => {
     setAuthError(null);
-    let verifierStored = false;
     try {
       const config = await getSupabaseConfig();
       if (!config) throw new Error('Configuration Supabase manquante.');
       const redirectTo = new URL('/verify-email', window.location.origin).toString();
-      const { verifier, challenge } = await createPkcePair();
-      window.localStorage.setItem(SIGNUP_VERIFIER_KEY, verifier);
-      verifierStored = true;
       const response = await fetch(`${config.url}/auth/v1/signup?redirect_to=${encodeURIComponent(redirectTo)}`, {
         method: 'POST',
         headers: { apikey: config.key, 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ email: input.email.trim(), password: input.password, data: { full_name: input.fullName.trim(), name: input.fullName.trim() }, code_challenge: challenge, code_challenge_method: 's256' }),
+        body: JSON.stringify({ email: input.email.trim(), password: input.password, data: { full_name: input.fullName.trim(), name: input.fullName.trim() } }),
         cache: 'no-store',
       });
       const payload = await response.json().catch(() => ({})) as SupabaseTokenResponse & { msg?: string; message?: string; error_description?: string };
       if (!response.ok) {
-        window.localStorage.removeItem(SIGNUP_VERIFIER_KEY);
-        verifierStored = false;
         throw new Error(payload.msg || payload.message || payload.error_description || 'Création du compte impossible.');
       }
       if (payload.access_token && payload.refresh_token) {
         const user = mapUser(payload.user);
         if (!user) throw new Error('Supabase n’a pas retourné une identité utilisateur valide.');
         applySession({ access_token: payload.access_token, refresh_token: payload.refresh_token, expires_at: Date.now() + Math.max(0, payload.expires_in ?? 3600) * 1000, user });
-        window.localStorage.removeItem(SIGNUP_VERIFIER_KEY);
-        verifierStored = false;
         return { status: 'success', message: 'Votre compte a été créé.', email: input.email.trim(), requiresEmailVerification: false };
       }
       // Supabase can return a successful 2xx signup response without a user
@@ -331,7 +352,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         requiresEmailVerification: true,
       };
     } catch (error) {
-      if (verifierStored) window.localStorage.removeItem(SIGNUP_VERIFIER_KEY);
       const message = error instanceof Error ? error.message : 'Création du compte impossible.';
       setAuthError(message);
       return { status: 'error', message };
