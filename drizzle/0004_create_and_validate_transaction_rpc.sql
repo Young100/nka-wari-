@@ -68,7 +68,7 @@ BEGIN
     RAISE EXCEPTION 'Authentication required' USING ERRCODE = '42501';
   END IF;
 
-  IF p_direction NOT IN ('CREDIT', 'DEBIT') THEN
+  IF p_direction IS NULL OR p_direction NOT IN ('CREDIT', 'DEBIT') THEN
     RAISE EXCEPTION 'Invalid transaction direction' USING ERRCODE = '22023';
   END IF;
   IF p_amount IS NULL OR p_amount <= 0 THEN
@@ -80,7 +80,7 @@ BEGIN
   IF p_label IS NULL OR char_length(btrim(p_label)) NOT BETWEEN 1 AND 180 THEN
     RAISE EXCEPTION 'Invalid transaction label' USING ERRCODE = '22023';
   END IF;
-  IF p_channel NOT IN ('CASH', 'BANK_TRANSFER', 'MOBILE_MONEY_MANUAL', 'CARD', 'MANUAL') THEN
+  IF p_channel IS NULL OR p_channel NOT IN ('CASH', 'BANK_TRANSFER', 'MOBILE_MONEY_MANUAL', 'CARD', 'MANUAL') THEN
     RAISE EXCEPTION 'Invalid transaction channel' USING ERRCODE = '22023';
   END IF;
   IF p_occurred_at IS NULL THEN
