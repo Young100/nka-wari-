@@ -1010,19 +1010,21 @@ export interface TransferReceiptUiData {
 }
 
 interface TransferUiSnapshot {
+  ownerUid: string;
   pinned: boolean;
   receipt: TransferReceiptUiData | null;
 }
 
-let transferUiSnapshot: TransferUiSnapshot = { pinned: false, receipt: null };
+const EMPTY_TRANSFER_UI: TransferUiSnapshot = { ownerUid: '', pinned: false, receipt: null };
+let transferUiSnapshot: TransferUiSnapshot = EMPTY_TRANSFER_UI;
 const transferUiListeners = new Set<() => void>();
 
 function notifyTransferUiListeners(): void {
   transferUiListeners.forEach((listener) => listener());
 }
 
-export function getTransferUiSnapshot(): TransferUiSnapshot {
-  return transferUiSnapshot;
+export function getTransferUiSnapshot(ownerUid = 'anonymous'): TransferUiSnapshot {
+  return transferUiSnapshot.ownerUid === ownerUid ? transferUiSnapshot : EMPTY_TRANSFER_UI;
 }
 
 export function subscribeTransferUi(listener: () => void): () => void {
@@ -1030,19 +1032,20 @@ export function subscribeTransferUi(listener: () => void): () => void {
   return () => transferUiListeners.delete(listener);
 }
 
-export function pinTransferUi(): void {
-  if (transferUiSnapshot.pinned) return;
-  transferUiSnapshot = { ...transferUiSnapshot, pinned: true };
+export function pinTransferUi(ownerUid = 'anonymous'): void {
+  if (transferUiSnapshot.ownerUid === ownerUid && transferUiSnapshot.pinned) return;
+  transferUiSnapshot = { ownerUid, pinned: true, receipt: null };
   notifyTransferUiListeners();
 }
 
-export function saveTransferReceiptUi(receipt: TransferReceiptUiData): void {
-  transferUiSnapshot = { pinned: true, receipt };
+export function saveTransferReceiptUi(receipt: TransferReceiptUiData, ownerUid = 'anonymous'): void {
+  transferUiSnapshot = { ownerUid, pinned: true, receipt };
   notifyTransferUiListeners();
 }
 
-export function clearTransferUi(): void {
+export function clearTransferUi(ownerUid?: string): void {
+  if (ownerUid !== undefined && transferUiSnapshot.ownerUid !== ownerUid) return;
   if (!transferUiSnapshot.pinned && transferUiSnapshot.receipt === null) return;
-  transferUiSnapshot = { pinned: false, receipt: null };
+  transferUiSnapshot = EMPTY_TRANSFER_UI;
   notifyTransferUiListeners();
 }
