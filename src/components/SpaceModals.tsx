@@ -60,6 +60,7 @@ interface SpaceModalsProps {
     activityId?: string | null;
   }) => Promise<void>;
   onCreateTransaction: (payload: {
+    idempotencyKey: string;
     accountId: string;
     direction: TransactionDirection;
     amount: number;
@@ -157,6 +158,7 @@ export const SpaceModals: React.FC<SpaceModalsProps> = ({
     });
   };
 
+  const transactionIdempotencyKeyRef = useRef(crypto.randomUUID());
   const prevModalRef = useRef<ModalKind>(null);
   const accountsRef = useRef(accounts);
   accountsRef.current = accounts;
@@ -215,6 +217,7 @@ export const SpaceModals: React.FC<SpaceModalsProps> = ({
     setAccOpeningBalance('');
     setAccActivityId(resolvedActivityId);
 
+    transactionIdempotencyKeyRef.current = crypto.randomUUID();
     setTxAccountId(currentAccounts[0]?.id ?? '');
     setTxAmount('');
     setTxLabel('');
@@ -400,6 +403,7 @@ export const SpaceModals: React.FC<SpaceModalsProps> = ({
 
       const result = await run(async () => {
         await onCreateTransaction({
+          idempotencyKey: transactionIdempotencyKeyRef.current,
           accountId: validation.data.accountId,
           direction: validation.data.direction,
           amount: validation.data.amount,
