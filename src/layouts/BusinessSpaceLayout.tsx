@@ -124,6 +124,8 @@ export const BusinessSpaceLayout: React.FC = () => {
     handleCreateCreditNote,
     handleAddBusinessPayment,
     handleAddBusinessExpense,
+    handlePayBusinessExpense,
+    handleCancelBusinessExpense,
     handlePaySupplierPartial,
     handleApproveReminder,
   } = useWorkspaceContext();
@@ -369,6 +371,8 @@ export const BusinessSpaceLayout: React.FC = () => {
         onCreateCreditNote={handleCreateCreditNote}
         onAddBusinessPayment={handleScopedAddBusinessPayment}
         onAddBusinessExpense={handleScopedAddBusinessExpense}
+        onPayBusinessExpense={handlePayBusinessExpense}
+        onCancelBusinessExpense={handleCancelBusinessExpense}
         onPaySupplierPartial={handlePaySupplierPartial}
         onApproveReminder={handleApproveReminder}
         onNavigateModule={handleNavigateModule}
