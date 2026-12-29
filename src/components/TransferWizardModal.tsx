@@ -19,6 +19,7 @@ import {
   type TransferFieldKey,
 } from '../schemas/transactions.schema.ts';
 import { formatMoney } from '../utils/format.ts';
+import { downloadA5Pdf } from '../utils/pdf-document.ts';
 import { getTransferUiSnapshot, saveTransferReceiptUi, subscribeTransferUi, clearTransferUi, type TransferReceiptUiData } from '../utils/transfer-intent-storage.ts';
 import { useAsyncAction } from '../hooks/useAsyncAction.ts';
 import { useModalDialogBehavior } from '../hooks/useModalDialogBehavior.ts';
@@ -820,58 +821,42 @@ export const TransferWizardModal: React.FC<TransferWizardModalProps> = ({
 
   const handleDownloadReceipt = () => {
     if (!receiptData) return;
-    const text = [
-      receiptData.isInterSpace
-        ? 'NKA WARI — REÇU DE TRANSFERT INTERESPACES'
-        : 'NKA WARI — REÇU DE TRANSFERT INTERNE',
-      '====================================',
-      `Référence : ${receiptData.reference}`,
-      `Référence transfert : ${
-        receiptData.transferReference ?? 'Non attribuée (attente serveur)'
-      }`,
-      `Écriture débit : ${
-        receiptData.debitReferenceCode ?? 'Non attribuée (attente serveur)'
-      }`,
-      `Écriture crédit : ${
-        receiptData.creditReferenceCode ?? 'Non attribuée (attente serveur)'
-      }`,
-      `Date : ${receiptData.date}`,
-      `Statut : Validée (écriture double liée)`,
-      '',
-      `Compte source (débit) : ${receiptData.sourceName}`,
-      `Compte destination (crédit) : ${receiptData.targetName}`,
-      `Montant source : ${formatMoney(receiptData.sourceAmount, receiptData.sourceCurrency)}`,
-      ...(receiptData.sourceCurrency !== receiptData.targetCurrency
-        ? [
-            `Taux de change : 1 ${receiptData.sourceCurrency} = ${receiptData.exchangeRate} ${receiptData.targetCurrency}`,
-            `Montant crédité : ${formatMoney(receiptData.targetAmount, receiptData.targetCurrency)}`,
-          ]
-        : []),
-      `Frais Nka Wari : ${formatMoney(receiptData.fees, receiptData.sourceCurrency)}`,
-      `Motif : ${receiptData.label}`,
-      '',
-      `Solde source après opération : ${
-        receiptData.sourceAfter !== null
-          ? formatMoney(receiptData.sourceAfter, receiptData.sourceCurrency)
-          : 'En cours de synchronisation (non disponible)'
-      }`,
-      `Solde destination après opération : ${
-        receiptData.targetAfter !== null
-          ? formatMoney(receiptData.targetAfter, receiptData.targetCurrency)
-          : 'En cours de synchronisation (non disponible)'
-      }`,
-      '',
-      'Document généré par Nka Wari — Votre argent. Votre maîtrise.',
-    ].join('\n');
-
-    const blob = new Blob([text], { type: 'text/plain;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    const safeFilenameRef = receiptData.reference.replace(/[^a-zA-Z0-9_-]/g, '_');
-    link.download = `recu-${safeFilenameRef}.txt`;
-    link.click();
-    URL.revokeObjectURL(url);
+    const reference = receiptData.transferReference ?? receiptData.reference;
+    downloadA5Pdf(
+      {
+        kind: 'REÇU',
+        title: receiptData.isInterSpace ? 'Reçu de transfert interespaces' : 'Reçu de transfert interne',
+        reference,
+        date: receiptData.date,
+        status: 'Validée',
+        issuerName: 'Nka Wari',
+        issuerDetails: ['Votre argent. Votre maîtrise.'],
+        recipientName: 'Titulaire des comptes',
+        rows: [
+          { label: 'Identifiant de l’opération', value: receiptData.reference },
+          { label: 'Référence transfert', value: reference },
+          { label: 'Écriture débit', value: receiptData.debitReferenceCode ?? 'Identifiant indisponible' },
+          { label: 'Écriture crédit', value: receiptData.creditReferenceCode ?? 'Identifiant indisponible' },
+          { label: 'Compte débité', value: receiptData.sourceName },
+          { label: 'Compte crédité', value: receiptData.targetName },
+          { label: 'Montant débité', value: formatMoney(receiptData.sourceAmount, receiptData.sourceCurrency) },
+          ...(receiptData.sourceCurrency !== receiptData.targetCurrency
+            ? [
+                { label: 'Taux de change', value: `1 ${receiptData.sourceCurrency} = ${receiptData.exchangeRate} ${receiptData.targetCurrency}` },
+                { label: 'Montant crédité', value: formatMoney(receiptData.targetAmount, receiptData.targetCurrency) },
+              ]
+            : []),
+          { label: 'Frais', value: formatMoney(receiptData.fees, receiptData.sourceCurrency) },
+          { label: 'Motif', value: receiptData.label },
+          { label: 'Solde source après opération', value: receiptData.sourceAfter !== null ? formatMoney(receiptData.sourceAfter, receiptData.sourceCurrency) : 'Non disponible' },
+          { label: 'Solde destination après opération', value: receiptData.targetAfter !== null ? formatMoney(receiptData.targetAfter, receiptData.targetCurrency) : 'Non disponible' },
+        ],
+        totalLabel: 'Montant transféré',
+        totalValue: formatMoney(receiptData.sourceAmount, receiptData.sourceCurrency),
+        footer: 'Document de suivi généré par Nka Wari. Conservez-le avec vos justificatifs.',
+      },
+      `recu-transfert-${reference}`
+    );
   };
 
   const stepLabels = [
