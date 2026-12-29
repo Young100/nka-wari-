@@ -26,6 +26,83 @@ export interface BusinessExpensesRepository {
   cancelBusinessExpense(expenseId: string): Promise<void>;
 }
 
+interface DurableIdempotencyStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+function resolveDurableStorage(): DurableIdempotencyStorage {
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage) throw new Error('localStorage unavailable');
+    const probe = 'nkawari:expense-idempotency:probe';
+    storage.setItem(probe, 'ok');
+    if (storage.getItem(probe) !== 'ok') throw new Error('localStorage read-back failed');
+    storage.removeItem(probe);
+    return storage;
+  } catch {
+    throw new AppError(
+      'Le stockage sécurisé des tentatives est indisponible. Aucune opération financière n’a été envoyée. Autorisez le stockage du navigateur puis réessayez.',
+      { code: 'STORAGE', retryable: true }
+    );
+  }
+}
+
+function durableAttemptKey(
+  storage: DurableIdempotencyStorage,
+  storageKey: string,
+  preferredKey?: string
+): string {
+  try {
+    const existing = storage.getItem(storageKey);
+    if (existing && /^[0-9a-f-]{36}$/i.test(existing)) return existing;
+    const key = preferredKey && /^[0-9a-f-]{36}$/i.test(preferredKey)
+      ? preferredKey
+      : crypto.randomUUID();
+    storage.setItem(storageKey, key);
+    if (storage.getItem(storageKey) !== key) throw new Error('idempotency key read-back failed');
+    return key;
+  } catch {
+    throw new AppError(
+      'Impossible de conserver la clé de reprise de cette opération. Aucune opération financière n’a été envoyée.',
+      { code: 'STORAGE', retryable: true }
+    );
+  }
+}
+
+function clearDurableAttempt(storage: DurableIdempotencyStorage, storageKey: string): void {
+  try {
+    storage.removeItem(storageKey);
+  } catch {
+    // A confirmed operation must not be retried with a fresh key just because cleanup failed.
+    // The next attempt will reuse the stored key and the server will return its idempotent replay.
+  }
+}
+
+function buildExpenseCreationStorageKey(input: CreateBusinessExpenseInput): string {
+  const fingerprint = JSON.stringify({
+    workspaceId: input.workspaceId,
+    activityId: input.activityId,
+    label: input.label.trim(),
+    vendor: input.vendor.trim() || 'Fournisseur divers',
+    category: input.category,
+    amount: input.amount,
+    currency: input.currency,
+    stage: input.stage,
+    channel: input.channel,
+    accountId: input.stage === 'Dette fournisseur' ? null : input.accountId ?? null,
+    dueDate: input.dueDate ?? null,
+  });
+  return `nkawari:expense-idempotency:v1:create:${encodeURIComponent(fingerprint)}`;
+}
+
+function buildExpensePaymentStorageKey(expenseId: string, accountId: string, amount: number): string {
+  return `nkawari:expense-idempotency:v1:pay:${encodeURIComponent(
+    JSON.stringify({ expenseId, accountId, amount })
+  )}`;
+}
+
 interface RawBusinessExpense {
   id: string;
   workspace_id: string;
@@ -133,8 +210,10 @@ export class DemoBusinessExpensesRepository implements BusinessExpensesRepositor
 }
 
 export class AuthenticatedBusinessExpensesRepository implements BusinessExpensesRepository {
-  private readonly paymentKeys = new Map<string, string>();
-  constructor(private readonly api: ApiService) {}
+  constructor(
+    private readonly api: ApiService,
+    private readonly storage: DurableIdempotencyStorage = resolveDurableStorage()
+  ) {}
 
   async loadBusinessExpenses(): Promise<ExpenseItem[]> {
     const rows = await this.api.get<RawBusinessExpense[]>(
@@ -157,6 +236,8 @@ export class AuthenticatedBusinessExpensesRepository implements BusinessExpenses
         retryable: false,
       });
     }
+    const storageKey = buildExpenseCreationStorageKey(input);
+    const idempotencyKey = durableAttemptKey(this.storage, storageKey, input.idempotencyKey);
     const response = await this.api.post<{ expense_id: string }>(
       '/api/business/expenses',
       {
@@ -172,7 +253,7 @@ export class AuthenticatedBusinessExpensesRepository implements BusinessExpenses
         reservationAccountId: input.stage === 'Engagée' ? input.accountId : null,
         paymentAccountId: input.stage === 'Payée' ? input.accountId : null,
         dueDate: input.dueDate ?? null,
-        idempotencyKey: input.idempotencyKey ?? crypto.randomUUID(),
+        idempotencyKey,
       },
       'Impossible d’enregistrer la dépense professionnelle.'
     );
@@ -184,13 +265,13 @@ export class AuthenticatedBusinessExpensesRepository implements BusinessExpenses
         retryable: true,
       });
     }
+    clearDurableAttempt(this.storage, storageKey);
     return created;
   }
 
   async payBusinessExpense(expenseId: string, accountId: string, amount: number): Promise<ExpenseItem> {
-    const fingerprint = `${expenseId}:${accountId}:${amount}`;
-    const key = this.paymentKeys.get(fingerprint) ?? crypto.randomUUID();
-    this.paymentKeys.set(fingerprint, key);
+    const storageKey = buildExpensePaymentStorageKey(expenseId, accountId, amount);
+    const key = durableAttemptKey(this.storage, storageKey);
     await this.api.post(
       `/api/business/expenses/${expenseId}/pay`,
       { accountId, amount, idempotencyKey: key },
@@ -199,7 +280,7 @@ export class AuthenticatedBusinessExpensesRepository implements BusinessExpenses
     const refreshed = await this.loadBusinessExpenses();
     const updated = refreshed.find((expense) => expense.id === expenseId);
     if (!updated) throw new AppError('Le règlement a été traité, mais la dépense est introuvable après actualisation.', { code: 'SERVER', retryable: true });
-    this.paymentKeys.delete(fingerprint);
+    clearDurableAttempt(this.storage, storageKey);
     return updated;
   }
 
