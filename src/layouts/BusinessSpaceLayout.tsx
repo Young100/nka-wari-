@@ -349,7 +349,6 @@ export const BusinessSpaceLayout: React.FC = () => {
         invoices={invoices}
         payments={payments}
         expenses={expenses}
-        suppliers={suppliers}
         recurringExpenses={recurringExpenses}
         projectBudgets={projectBudgets}
         taxCalendar={taxCalendar}
@@ -373,7 +372,6 @@ export const BusinessSpaceLayout: React.FC = () => {
         onAddBusinessExpense={handleScopedAddBusinessExpense}
         onPayBusinessExpense={handlePayBusinessExpense}
         onCancelBusinessExpense={handleCancelBusinessExpense}
-        onPaySupplierPartial={handlePaySupplierPartial}
         onApproveReminder={handleApproveReminder}
         onNavigateModule={handleNavigateModule}
         moduleStates={moduleStates}
