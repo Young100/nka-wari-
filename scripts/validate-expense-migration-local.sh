@@ -21,7 +21,7 @@ for command in psql awk sed sha256sum; do
 done
 [[ -f "$SCHEMA_DUMP" ]] || { echo "Schema dump not found: $SCHEMA_DUMP" >&2; exit 2; }
 
-EXPECTED_SHA="4380d5a3049613f632caae44b16c0308c94e83f09a0247b4034f20cd27db616"
+EXPECTED_SHA="4380d5a3049613f632caae44b16c0308c94e83f09a0247b403b4f20cd27db616"
 ACTUAL_SHA="$(sha256sum "$SCHEMA_DUMP" | awk '{print $1}')"
 [[ "$ACTUAL_SHA" == "$EXPECTED_SHA" ]] || {
   echo "Dump SHA-256 mismatch; refusing to continue." >&2
