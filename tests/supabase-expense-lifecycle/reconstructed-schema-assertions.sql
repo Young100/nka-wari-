@@ -13,10 +13,7 @@ VALUES
  ('20000000-0000-0000-0000-000000000001','business','10000000-0000-0000-0000-000000000001','Expense validation business'),
  ('20000000-0000-0000-0000-000000000002','personal','10000000-0000-0000-0000-000000000001','Expense validation personal');
 
-INSERT INTO public.workspace_members(workspace_id,user_id,role,status)
-VALUES
- ('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','owner','active'),
- ('20000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001','owner','active');
+-- The hosted schema creates owner membership through the workspaces AFTER INSERT trigger.
 
 INSERT INTO public.business_activities(id,workspace_id,workspace_type,name,created_by)
 VALUES (
