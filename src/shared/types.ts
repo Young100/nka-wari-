@@ -299,6 +299,7 @@ export interface ExpenseItem {
   activityId: string;
   label: string;
   vendor: string;
+  supplierId?: string | null;
   category: string;
   stage: 'Prévue' | 'Engagée' | 'Payée' | 'Dette fournisseur';
   amount: number;
