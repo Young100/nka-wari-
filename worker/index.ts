@@ -461,43 +461,46 @@ async function createPersonalSpace(request: Request, env: Env): Promise<Response
     }
 
     const userId = identity.id;
-    stage = "find_existing_personal_workspace";
-    const query = { select: "id,name", type: "eq.personal", owner_user_id: `eq.${userId}`, limit: "1" };
-    const existing = await supabaseRequest<JsonRecord[]>(config, token, "workspaces", query);
-    if (typeof existing[0]?.id === "string") {
-      return json({ id: existing[0].id, label: existing[0].name ?? label, primaryCurrency: "XOF" });
-    }
-
-    stage = "insert_personal_workspace";
-    const response = await fetch(new URL("/rest/v1/workspaces", config.url), {
-      method: "POST", cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(8_000),
+    stage = "create_personal_workspace_rpc";
+    const response = await fetch(new URL("/rest/v1/rpc/create_personal_workspace", config.url), {
+      method: "POST",
+      cache: "no-store",
+      redirect: "manual",
+      signal: AbortSignal.timeout(8_000),
       headers: {
-        apikey: config.key, Authorization: `Bearer ${token}`, Accept: "application/json",
-        "Content-Type": "application/json", Prefer: "return=representation",
+        apikey: config.key,
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+        "Content-Type": "application/json",
       },
-      body: JSON.stringify({ type: "personal", owner_user_id: userId, name: label }),
+      body: JSON.stringify({ p_name: label }),
     });
+
     if (!response.ok) {
       let code: string | null = null;
       try {
         const payload: unknown = await response.json();
         if (isRecord(payload) && typeof payload.code === "string") code = payload.code;
-      } catch { /* Do not expose upstream response bodies. */ }
-      if (response.status === 409 || code === "23505") {
-        const raced = await supabaseRequest<JsonRecord[]>(config, token, "workspaces", query);
-        if (typeof raced[0]?.id === "string") {
-          return json({ id: raced[0].id, label: raced[0].name ?? label, primaryCurrency: "XOF" });
-        }
+      } catch {
+        // Keep diagnostics limited to the HTTP status and PostgreSQL code.
       }
-      throw new SupabaseQueryError("workspaces", response.status, code);
+      throw new SupabaseQueryError("rpc/create_personal_workspace", response.status, code);
     }
 
-    const created: unknown = await response.json();
-    const row = Array.isArray(created) ? created[0] : null;
-    if (!isRecord(row) || typeof row.id !== "string") {
-      return json({ error: "INVALID_SUPABASE_RESPONSE", message: "Supabase n’a pas retourné l’espace créé." }, 502);
+    const result: unknown = await response.json();
+    const row = Array.isArray(result) ? result[0] : null;
+    if (!isRecord(row) || typeof row.workspace_id !== "string") {
+      return json({
+        error: "INVALID_SUPABASE_RESPONSE",
+        message: "Supabase n’a pas retourné l’identifiant de l’espace créé.",
+      }, 502);
     }
-    return json({ id: row.id, label: typeof row.name === "string" ? row.name : label, primaryCurrency: "XOF" }, 201);
+
+    return json({
+      id: row.workspace_id,
+      label: typeof row.workspace_name === "string" ? row.workspace_name : label,
+      primaryCurrency: "XOF",
+    });
   } catch (error) {
     if (error instanceof Error && error.message === "SUPABASE_ACCESS_DENIED") {
       return json({ error: "FORBIDDEN", message: "Accès à la création de l’espace refusé par les règles Supabase." }, 403);
