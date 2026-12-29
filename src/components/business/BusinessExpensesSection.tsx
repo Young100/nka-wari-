@@ -276,7 +276,7 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
             (scopedSuppliers.length === 0 ? (
               <EmptyState
                 title="Aucune fiche fournisseur"
-                description="Les dettes et règlements fournisseurs apparaîtront ici."
+                description="Les fournisseurs associés à vos dépenses apparaîtront ici."
               />
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
