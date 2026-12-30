@@ -185,6 +185,14 @@ begin
     raise exception 'This email already belongs to a workspace member' using errcode='23505';
   end if;
 
+  if actor_role<>'owner' and exists(
+    select 1 from public.business_workspace_invitations i
+    where i.workspace_id=target_workspace_id and i.email=clean_email
+      and i.status='pending' and i.role='admin'
+  ) then
+    raise exception 'Only the workspace owner can replace an administrator invitation' using errcode='42501';
+  end if;
+
   update public.business_workspace_invitations
   set status='expired',updated_at=now()
   where workspace_id=target_workspace_id and status='pending' and expires_at<=now();
