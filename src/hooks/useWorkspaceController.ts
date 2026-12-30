@@ -40,7 +40,7 @@ import type {
   ReminderLogEntry,
   SavingsGoal,
   SpaceKind,
-  SupplierProfile,
+  BusinessSupplier,
   TransactionChannel,
   TransactionDirection,
   TransactionEntry,
@@ -67,6 +67,7 @@ import {
   validateTransferWithAccounts,
 } from '../schemas/transactions.schema.ts';
 import { AppError, normalizeAppError } from '../utils/errors.ts';
+import type { UpsertBusinessSupplierInput } from '../repositories/business-suppliers.repository.ts';
 import { buildMonthlyEvolutionFromTransactions, formatMoney } from '../utils/format.ts';
 import { createTechnicalId } from '../utils/ids.ts';
 import { isValidBusinessReference } from '../utils/references.ts';
@@ -811,7 +812,7 @@ export function useWorkspaceController(
   const [invoices, setInvoices] = useState<InvoiceItem[]>([]);
   const [payments, setPayments] = useState<BusinessPayment[]>([]);
   const [expenses, setExpenses] = useState<ExpenseItem[]>([]);
-  const [, setSuppliers] = useState<SupplierProfile[]>([]);
+  const [suppliers, setSuppliers] = useState<BusinessSupplier[]>([]);
   const [recurringExpenses, setRecurringExpenses] = useState<RecurringExpenseTemplate[]>([]);
   const [reminderLogs, setReminderLogs] = useState<ReminderLogEntry[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
@@ -1458,6 +1459,23 @@ export function useWorkspaceController(
         : null,
     [businessSpaces, selectedBusinessId]
   );
+
+  useEffect(() => {
+    let current = true;
+    if (!selectedBusinessId || !businessSpaces.some((space) => space.id === selectedBusinessId)) {
+      setSuppliers([]);
+      return () => { current = false; };
+    }
+    setSuppliers([]);
+    void repositories.suppliers.load(selectedBusinessId).then((rows) => {
+      if (current) setSuppliers(rows);
+    }).catch((error: unknown) => {
+      if (!current) return;
+      const appError = normalizeAppError(error, 'Impossible de charger le répertoire fournisseurs.');
+      setFeedback({ kind: 'error', message: appError.message });
+    });
+    return () => { current = false; };
+  }, [businessSpaces, repositories.suppliers, selectedBusinessId]);
 
   const personalAccounts = useMemo(
     () => accounts.filter((a) => a.spaceType === 'PERSONAL'),
@@ -2521,6 +2539,37 @@ export function useWorkspaceController(
     [businessSpaces, invoices, payments, repositories]
   );
 
+
+  const handleUpsertBusinessSupplier = useCallback(async (input: UpsertBusinessSupplierInput) => {
+    try {
+      assertAccessibleBusinessWorkspace(businessSpaces, input.businessSpaceId);
+      const saved = await repositories.suppliers.upsert(input);
+      setSuppliers((current) => {
+        const withoutCurrent = current.filter((supplier) => supplier.id !== saved.id);
+        return [...withoutCurrent, saved].sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+      });
+      setFeedback({ kind: 'success', message: 'Fiche fournisseur enregistrée.' });
+      return saved;
+    } catch (error: unknown) {
+      const appError = normalizeAppError(error, 'Impossible d’enregistrer la fiche fournisseur.');
+      setFeedback({ kind: 'error', message: appError.message });
+      throw appError;
+    }
+  }, [businessSpaces, repositories.suppliers]);
+
+  const handleArchiveBusinessSupplier = useCallback(async (businessSpaceId: string, supplierId: string) => {
+    try {
+      assertAccessibleBusinessWorkspace(businessSpaces, businessSpaceId);
+      await repositories.suppliers.archive(businessSpaceId, supplierId);
+      setSuppliers((current) => current.filter((supplier) => supplier.id !== supplierId));
+      setFeedback({ kind: 'success', message: 'Fournisseur archivé.' });
+    } catch (error: unknown) {
+      const appError = normalizeAppError(error, 'Impossible d’archiver ce fournisseur.');
+      setFeedback({ kind: 'error', message: appError.message });
+      throw appError;
+    }
+  }, [businessSpaces, repositories.suppliers]);
+
   const handleAddBusinessExpense = useCallback(
     async (payload: {
       workspaceId: string;
@@ -2720,6 +2769,7 @@ export function useWorkspaceController(
     invoices,
     payments,
     expenses,
+    suppliers,
     recurringExpenses,
     reminderLogs,
     notifications,
@@ -2762,6 +2812,8 @@ export function useWorkspaceController(
     handleCreateCreditNote,
     handleAddBusinessPayment,
     handleAddBusinessExpense,
+    handleUpsertBusinessSupplier,
+    handleArchiveBusinessSupplier,
     handlePayBusinessExpense,
     handleCancelBusinessExpense,
     handleApproveReminder,
