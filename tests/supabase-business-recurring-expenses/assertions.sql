@@ -113,7 +113,7 @@ begin
   end;
   begin
     perform public.record_business_recurring_expense(
-      template_id,'60000000-0000-0000-0000-000000000003'
+      v_template_id,'60000000-0000-0000-0000-000000000003'
     );
     raise exception 'Recurring occurrence without transactions.create unexpectedly succeeded';
   exception when sqlstate '42501' then null;
