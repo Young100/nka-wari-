@@ -189,7 +189,8 @@ function validateInput(input: UpsertRecurringExpenseInput): void {
     || (input.currency !== 'XOF' && Math.abs(input.amount * 100 - Math.round(input.amount * 100)) > 0.000001)
     || !['Mensuel', 'Trimestriel', 'Annuel'].includes(input.cadence)
     || !/^\d{4}-\d{2}-\d{2}$/.test(input.nextDueDate)
-    || Number.isNaN(Date.parse(input.nextDueDate + 'T00:00:00Z'))) {
+    || Number.isNaN(Date.parse(input.nextDueDate + 'T00:00:00Z'))
+    || new Date(input.nextDueDate + 'T00:00:00Z').toISOString().slice(0, 10) !== input.nextDueDate) {
     throw new AppError('Vérifiez le libellé, le fournisseur, la catégorie, le montant, la devise et la prochaine échéance.', {
       code: 'VALIDATION', retryable: false,
     });
