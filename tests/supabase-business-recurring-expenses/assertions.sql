@@ -45,7 +45,7 @@ begin
   end if;
 
   record_result := public.record_business_recurring_expense(
-    v_template_id,'60000000-0000-0000-0000-000000000001'
+    v_template_id,v_due_date,'60000000-0000-0000-0000-000000000001'
   );
   expense_id := (record_result->>'expense_id')::uuid;
   replay_expense_id := (public.record_business_recurring_expense(
@@ -57,6 +57,13 @@ begin
   if (select count(*) from public.business_recurring_expense_occurrences o where o.template_id=v_template_id)<>1 then
     raise exception 'Recurring occurrence was duplicated';
   end if;
+  begin
+    perform public.record_business_recurring_expense(
+      v_template_id,v_due_date,'60000000-0000-0000-0000-000000000009'
+    );
+    raise exception 'A stale expected due date unexpectedly created the next occurrence';
+  exception when sqlstate '22023' then null;
+  end;
   if not exists(select 1 from public.business_expenses e
     where e.id=expense_id and e.workspace_id=workspace and e.activity_id=activity
       and e.status='payable' and e.requested_status='payable'
@@ -113,7 +120,7 @@ begin
   end;
   begin
     perform public.record_business_recurring_expense(
-      v_template_id,'60000000-0000-0000-0000-000000000003'
+      v_template_id,(select next_due_date from public.business_recurring_expenses where id=v_template_id),'60000000-0000-0000-0000-000000000003'
     );
     raise exception 'Recurring occurrence without transactions.create unexpectedly succeeded';
   exception when sqlstate '42501' then null;
@@ -136,7 +143,7 @@ begin
   end if;
   if has_function_privilege('anon','public.list_business_recurring_expenses(uuid)','EXECUTE')
     or has_function_privilege('anon','public.upsert_business_recurring_expense(uuid,uuid,uuid,text,text,text,numeric,text,text,date,text,uuid)','EXECUTE')
-    or has_function_privilege('anon','public.record_business_recurring_expense(uuid,uuid)','EXECUTE') then
+    or has_function_privilege('anon','public.record_business_recurring_expense(uuid,date,uuid)','EXECUTE') then
     raise exception 'Anonymous recurring expense RPC execution must be denied';
   end if;
   if not has_function_privilege('authenticated','public.list_business_recurring_expenses(uuid)','EXECUTE')
