@@ -110,6 +110,8 @@ export const BusinessSpaceLayout: React.FC = () => {
     reminderLogs,
     syncProviders,
     team,
+    teamInvitations,
+    teamErrorsByWorkspace,
     subscriptions,
     hideBalances,
     toggleHideBalances,
@@ -130,6 +132,12 @@ export const BusinessSpaceLayout: React.FC = () => {
     handleAssignExpenseToProjectBudget,
     handleUpsertRecurringExpense,
     handleRecordRecurringExpense,
+    handleCreateBusinessWorkspaceInvitation,
+    handleRevokeBusinessWorkspaceInvitation,
+    handleSetBusinessWorkspaceMemberStatus,
+    handleSetBusinessWorkspaceMemberRole,
+    handleSetBusinessActivityMemberRole,
+    handleSetBusinessMemberPermissionOverrides,
     handlePayBusinessExpense,
     handleCancelBusinessExpense,
     handleApproveReminder,
@@ -365,6 +373,9 @@ export const BusinessSpaceLayout: React.FC = () => {
         syncProviders={syncProviders}
         evolutionData={resolvedEvolutionData}
         team={team}
+        teamInvitations={teamInvitations}
+        teamError={teamErrorsByWorkspace[resolvedBusiness.id] ?? null}
+        teamLoading={moduleStates.team.status === 'loading'}
         subscriptions={subscriptions}
         hideBalances={hideBalances}
         onToggleHideBalances={toggleHideBalances}
@@ -385,6 +396,12 @@ export const BusinessSpaceLayout: React.FC = () => {
         onAssignExpenseToProjectBudget={handleAssignExpenseToProjectBudget}
         onUpsertRecurringExpense={handleUpsertRecurringExpense}
         onRecordRecurringExpense={handleRecordRecurringExpense}
+        onCreateBusinessWorkspaceInvitation={handleCreateBusinessWorkspaceInvitation}
+        onRevokeBusinessWorkspaceInvitation={handleRevokeBusinessWorkspaceInvitation}
+        onSetBusinessWorkspaceMemberStatus={handleSetBusinessWorkspaceMemberStatus}
+        onSetBusinessWorkspaceMemberRole={handleSetBusinessWorkspaceMemberRole}
+        onSetBusinessActivityMemberRole={handleSetBusinessActivityMemberRole}
+        onSetBusinessMemberPermissionOverrides={handleSetBusinessMemberPermissionOverrides}
         onPayBusinessExpense={handlePayBusinessExpense}
         onCancelBusinessExpense={handleCancelBusinessExpense}
         onApproveReminder={handleApproveReminder}
