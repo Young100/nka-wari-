@@ -22,6 +22,9 @@ declare
   expense_id uuid;
   supplier_id uuid;
   second_budget jsonb;
+  second_budget_id uuid;
+  second_line_id uuid;
+  transport_line_id uuid;
 begin
   select id into supplier_id from public.business_suppliers
     where workspace_id='20000000-0000-0000-0000-000000000001';
@@ -76,6 +79,45 @@ begin
       and (l->>'spent')::numeric=30000
       and (l->>'available')::numeric=70000
   ) then raise exception 'Derived budget spent/available totals incorrect'; end if;
+
+  second_budget:=public.upsert_business_project_budget(
+    '20000000-0000-0000-0000-000000000001',
+    '30000000-0000-0000-0000-000000000002',
+    null,'Projet activité secondaire','Client','XOF','active',
+    '[{"label":"Transport","allocated_amount":50000}]'::jsonb,
+    '40000000-0000-0000-0000-000000000004'
+  );
+  second_budget_id:=(second_budget->>'id')::uuid;
+  select id into second_line_id from public.business_project_budget_lines
+    where budget_id=second_budget_id;
+  begin
+    perform public.set_business_expense_project_budget(
+      expense_id,second_budget_id,second_line_id,'60000000-0000-0000-0000-000000000002'
+    );
+    raise exception 'Cross-activity expense assignment unexpectedly succeeded';
+  exception when sqlstate '23514' then null;
+  end;
+
+  select id into transport_line_id from public.business_project_budget_lines
+    where budget_id=v_budget_id and label='Transport';
+  perform public.upsert_business_project_budget(
+    '20000000-0000-0000-0000-000000000001',
+    '30000000-0000-0000-0000-000000000001',
+    v_budget_id,'Projet Alpha','Client test','XOF','active',
+    jsonb_build_array(
+      jsonb_build_object('id',line_id,'label','Matières premières','allocated_amount',20000,'sort_order',0),
+      jsonb_build_object('id',transport_line_id,'label','Transport','allocated_amount',25000,'sort_order',1)
+    ),
+    '40000000-0000-0000-0000-000000000005'
+  );
+  listed:=public.list_business_project_budgets('20000000-0000-0000-0000-000000000001');
+  if not exists (
+    select 1 from jsonb_array_elements(listed) b,
+      jsonb_array_elements(b->'lines') l
+    where b->>'id'=v_budget_id::text and l->>'id'=line_id::text
+      and (l->>'spent')::numeric=30000
+      and (l->>'available')::numeric=-10000
+  ) then raise exception 'Negative available budget amount must be preserved'; end if;
 
   update public.business_expenses set status='cancelled' where id=expense_id;
   listed:=public.list_business_project_budgets('20000000-0000-0000-0000-000000000001');
