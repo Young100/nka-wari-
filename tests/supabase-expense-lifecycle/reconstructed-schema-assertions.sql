@@ -28,8 +28,8 @@ DECLARE
  source_account_id uuid;
  second_account_id uuid;
  destination_account_id uuid;
- expense_id uuid;
- supplier_id uuid;
+ v_expense_id uuid;
+ v_supplier_id uuid;
  transfer_id uuid;
  account_result jsonb;
  created jsonb;
@@ -64,13 +64,13 @@ BEGIN
   70000,'XOF','committed',source_account_id,null,
   '50000000-0000-0000-0000-000000000001',null
  );
- expense_id:=(created->>'expense_id')::uuid;
+ v_expense_id:=(created->>'v_expense_id')::uuid;
 
- SELECT e.supplier_id INTO supplier_id
- FROM public.business_expenses e WHERE e.id=expense_id;
- IF supplier_id IS NULL OR NOT EXISTS (
+ SELECT e.supplier_id INTO v_supplier_id
+ FROM public.business_expenses e WHERE e.id=v_expense_id;
+ IF v_supplier_id IS NULL OR NOT EXISTS (
   SELECT 1 FROM public.business_suppliers s
-  WHERE s.id=supplier_id AND s.workspace_id='20000000-0000-0000-0000-000000000001'
+  WHERE s.id=v_supplier_id AND s.workspace_id='20000000-0000-0000-0000-000000000001'
    AND s.normalized_name='fournisseur test'
  ) THEN
   RAISE EXCEPTION 'Expense must reference its canonical workspace supplier';
@@ -150,7 +150,7 @@ BEGIN
 
  -- Partial and final settlement use real ledger postings and durable idempotency.
  result:=public.pay_business_expense(
-  expense_id,source_account_id,20000,
+  v_expense_id,source_account_id,20000,
   '60000000-0000-0000-0000-000000000001'
  );
  IF result->>'status'<>'committed'
@@ -160,7 +160,7 @@ BEGIN
 
  IF NOT EXISTS (
   SELECT 1 FROM public.business_expenses
-  WHERE id=expense_id AND category='Achats' AND channel='BANK_TRANSFER'
+  WHERE id=v_expense_id AND category='Achats' AND channel='BANK_TRANSFER'
  ) OR NOT EXISTS (
   SELECT 1 FROM public.transactions
   WHERE id=(result->>'transaction_id')::uuid
@@ -171,7 +171,7 @@ BEGIN
  END IF;
 
  result:=public.pay_business_expense(
-  expense_id,source_account_id,50000,
+  v_expense_id,source_account_id,50000,
   '60000000-0000-0000-0000-000000000002'
  );
  IF result->>'status'<>'paid' OR (result->>'remaining_amount')::numeric<>0 THEN
@@ -179,7 +179,7 @@ BEGIN
  END IF;
 
  result:=public.pay_business_expense(
-  expense_id,source_account_id,50000,
+  v_expense_id,source_account_id,50000,
   '60000000-0000-0000-0000-000000000002'
  );
  IF result->>'idempotent_replay'<>'true' THEN
@@ -200,11 +200,11 @@ BEGIN
   RAISE EXCEPTION 'The same supplier must be reused within a business workspace';
  END IF;
  IF (SELECT e.supplier_id FROM public.business_expenses AS e
-     WHERE e.id=(created->>'expense_id')::uuid) IS DISTINCT FROM supplier_id THEN
+     WHERE e.id=(created->>'v_expense_id')::uuid) IS DISTINCT FROM v_supplier_id THEN
   RAISE EXCEPTION 'Supplier identity was not reused across expenses';
  END IF;
- PERFORM public.cancel_business_expense((created->>'expense_id')::uuid);
- result:=public.cancel_business_expense((created->>'expense_id')::uuid);
+ PERFORM public.cancel_business_expense((created->>'v_expense_id')::uuid);
+ result:=public.cancel_business_expense((created->>'v_expense_id')::uuid);
  IF result->>'idempotent_replay'<>'true' THEN
   RAISE EXCEPTION 'Cancellation retry was not idempotent';
  END IF;
@@ -224,7 +224,7 @@ BEGIN
    USING ERRCODE='P0001';
  EXCEPTION WHEN check_violation THEN NULL;
  END;
- PERFORM public.cancel_business_expense((created->>'expense_id')::uuid);
+ PERFORM public.cancel_business_expense((created->>'v_expense_id')::uuid);
 
  SELECT reserved_outgoing INTO reserved
  FROM public.account_available_balances
@@ -241,14 +241,14 @@ BEGIN
   1000,'XOF','paid',null,null,
   '50000000-0000-0000-0000-000000000004',source_account_id
  );
- expense_id:=(created->>'expense_id')::uuid;
+ v_expense_id:=(created->>'v_expense_id')::uuid;
  IF NOT EXISTS (
   SELECT 1 FROM public.business_expenses
-  WHERE id=expense_id AND status='paid' AND category='Services' AND channel='CASH'
+  WHERE id=v_expense_id AND status='paid' AND category='Services' AND channel='CASH'
  ) OR NOT EXISTS (
   SELECT 1 FROM public.business_expense_payments p
   JOIN public.transactions t ON t.id=p.transaction_id
-  WHERE p.expense_id=expense_id
+  WHERE p.expense_id=v_expense_id
    AND t.description='Dépense professionnelle — Paiement immédiat'
    AND t.category='Services' AND t.channel='CASH'
  ) THEN
