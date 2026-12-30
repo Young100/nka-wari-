@@ -173,6 +173,10 @@ create policy personal_savings_contributions_member_access on public.personal_sa
     )
   );
 
+revoke all on table public.personal_budgets from anon, authenticated, service_role;
+revoke all on table public.personal_savings_goals from anon, authenticated, service_role;
+revoke all on table public.personal_savings_contributions from anon, authenticated, service_role;
+
 grant select, insert, update, delete on public.personal_budgets to authenticated;
 grant select, insert, update, delete on public.personal_savings_goals to authenticated;
 grant select, insert on public.personal_savings_contributions to authenticated;
@@ -262,7 +266,9 @@ begin
 end;
 $contribution$;
 
-revoke all on function public.add_personal_savings_contribution(uuid,numeric,text,uuid) from public, anon;
+revoke all on function public.enforce_personal_savings_linked_account() from public, anon, authenticated, service_role;
+revoke all on function public.apply_personal_savings_contribution() from public, anon, authenticated, service_role;
+revoke all on function public.add_personal_savings_contribution(uuid,numeric,text,uuid) from public, anon, service_role, authenticated;
 grant execute on function public.add_personal_savings_contribution(uuid,numeric,text,uuid) to authenticated;
 
 commit;
