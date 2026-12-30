@@ -232,6 +232,34 @@ begin
   exception when sqlstate '42501' then null;
   end;
   begin
+    perform public.set_member_permission_overrides(
+      v_workspace_id,invitee_id,jsonb_build_object('subscriptions.manage',true),null
+    );
+    raise exception 'Administrator unexpectedly granted a permission they do not possess';
+  exception when sqlstate '42501' then null;
+  end;
+  begin
+    perform public.set_member_permission_overrides(
+      v_workspace_id,invitee_id,jsonb_build_object('unknown.permission',false),null
+    );
+    raise exception 'Unknown permission key was unexpectedly accepted';
+  exception when sqlstate '22023' then null;
+  end;
+
+  -- The owner retains the ability to manage an administrator's overrides.
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
+  perform public.set_member_permission_overrides(
+    v_workspace_id,admin_two_id,jsonb_build_object('transactions.read',false),null
+  );
+  perform set_config('request.jwt.claim.sub',admin_two_id::text,true);
+  if app_private.has_permission('transactions.read',v_workspace_id,null) then
+    raise exception 'Owner-set administrator permission deny was not enforced';
+  end if;
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
+  perform public.set_member_permission_overrides(v_workspace_id,admin_two_id,'{}'::jsonb,null);
+
+  perform set_config('request.jwt.claim.sub',admin_id::text,true);
+  begin
     perform public.set_business_workspace_member_role(v_workspace_id,invitee_id,'admin');
     raise exception 'Administrator unexpectedly promoted a member to administrator';
   exception when sqlstate '42501' then null;
