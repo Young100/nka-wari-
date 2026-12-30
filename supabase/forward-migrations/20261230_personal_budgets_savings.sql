@@ -63,7 +63,7 @@ returns trigger
 language plpgsql
 security invoker
 set search_path = ''
-as $
+as $guard$
 declare
   account_row public.financial_accounts;
 begin
@@ -82,7 +82,7 @@ begin
   end if;
   return new;
 end;
-$;
+$guard$;
 
 drop trigger if exists personal_savings_linked_account_guard on public.personal_savings_goals;
 create trigger personal_savings_linked_account_guard
@@ -182,7 +182,7 @@ returns public.personal_savings_contributions
 language plpgsql
 security invoker
 set search_path = ''
-as $$
+as $contribution$$
 declare
   goal_row public.personal_savings_goals;
   contribution_row public.personal_savings_contributions;
