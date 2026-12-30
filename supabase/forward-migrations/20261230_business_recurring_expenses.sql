@@ -258,6 +258,7 @@ $$;
 
 create or replace function public.record_business_recurring_expense(
   target_template_id uuid,
+  target_expected_due_date date,
   target_idempotency_key uuid
 ) returns jsonb
 language plpgsql security definer
@@ -273,7 +274,7 @@ declare
   v_next_due_date date;
 begin
   if actor_id is null then raise exception 'Authentication required' using errcode='42501'; end if;
-  if target_idempotency_key is null then raise exception 'Idempotency key required' using errcode='22023'; end if;
+  if target_idempotency_key is null or target_expected_due_date is null then raise exception 'Expected due date and idempotency key are required' using errcode='22023'; end if;
 
   select * into template_row from public.business_recurring_expenses
     where id=target_template_id for update;
@@ -293,6 +294,9 @@ begin
       'due_date',prior_occurrence.due_date,'next_due_date',template_row.next_due_date,
       'idempotent_replay',true
     );
+  end if;
+  if template_row.next_due_date is distinct from target_expected_due_date then
+    raise exception 'The scheduled date changed; refresh before recording this occurrence' using errcode='22023';
   end if;
   if template_row.status<>'active' then
     raise exception 'Recurring expense is not active' using errcode='22023';
@@ -336,7 +340,7 @@ $$;
 
 revoke all on function public.list_business_recurring_expenses(uuid) from public,anon,authenticated;
 revoke all on function public.upsert_business_recurring_expense(uuid,uuid,uuid,text,text,text,numeric,text,text,date,text,uuid) from public,anon,authenticated;
-revoke all on function public.record_business_recurring_expense(uuid,uuid) from public,anon,authenticated;
+revoke all on function public.record_business_recurring_expense(uuid,date,uuid) from public,anon,authenticated;
 grant execute on function public.list_business_recurring_expenses(uuid) to authenticated;
 grant execute on function public.upsert_business_recurring_expense(uuid,uuid,uuid,text,text,text,numeric,text,text,date,text,uuid) to authenticated;
 grant execute on function public.record_business_recurring_expense(uuid,uuid) to authenticated;
