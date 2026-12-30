@@ -6,7 +6,7 @@ insert into public.workspaces(id,type,status) values
  ('20000000-0000-0000-0000-000000000002','business','active');
 
 do $supplier_directory_test$
-declare created jsonb; updated jsonb; listed jsonb; duplicate jsonb; supplier_id uuid;
+declare created jsonb; updated jsonb; listed jsonb; duplicate jsonb; supplier_id uuid; activity_id uuid := '30000000-0000-0000-0000-000000000001';
 begin
   created := public.upsert_business_supplier(
     '20000000-0000-0000-0000-000000000001', null,
@@ -27,6 +27,28 @@ begin
   );
   if updated->>'name' <> 'Atelier Test SARL' then raise exception 'Supplier update failed'; end if;
 
+  begin
+    perform public.upsert_business_supplier(
+      '20000000-0000-0000-0000-000000000002', supplier_id,
+      'Cross Workspace Attempt', null, null, null, null, null
+    );
+    raise exception 'Cross-workspace supplier update unexpectedly succeeded';
+  exception when sqlstate 'P0002' then null;
+  end;
+
+  insert into public.business_activities(id, workspace_id, status)
+  values (activity_id, '20000000-0000-0000-0000-000000000001', 'active');
+
+  insert into public.business_expenses(
+    workspace_id, workspace_type, activity_id, label, supplier_name, supplier_id,
+    category, channel, amount, currency, status, requested_status,
+    reservation_account_id, due_date, idempotency_key, created_by
+  ) values
+    ('20000000-0000-0000-0000-000000000001', 'business', activity_id, 'Achat XOF', 'Atelier Test SARL', supplier_id,
+     'Services', 'MANUAL', 12000, 'XOF', 'payable', 'payable', null, null, gen_random_uuid(), '10000000-0000-0000-0000-000000000001'),
+    ('20000000-0000-0000-0000-000000000001', 'business', activity_id, 'Achat EUR', 'Atelier Test SARL', supplier_id,
+     'Services', 'MANUAL', 25, 'EUR', 'payable', 'payable', null, null, gen_random_uuid(), '10000000-0000-0000-0000-000000000001');
+
   listed := public.list_business_suppliers('20000000-0000-0000-0000-000000000001');
   if not exists (
     select 1 from jsonb_array_elements(listed) item
@@ -34,6 +56,19 @@ begin
       and item->>'email' = 'contact@example.test'
       and jsonb_typeof(item->'balances') = 'array'
   ) then raise exception 'Supplier listing or derived balances failed'; end if;
+  if not exists (
+    select 1 from jsonb_array_elements(listed) item,
+      jsonb_array_elements(item->'balances') balance
+    where item->>'id' = supplier_id::text
+      and balance->>'currency' = 'XOF'
+      and (balance->>'remaining_amount')::numeric = 12000
+  ) or not exists (
+    select 1 from jsonb_array_elements(listed) item,
+      jsonb_array_elements(item->'balances') balance
+    where item->>'id' = supplier_id::text
+      and balance->>'currency' = 'EUR'
+      and (balance->>'remaining_amount')::numeric = 25
+  ) then raise exception 'Supplier balances must be derived and separated by currency'; end if;
 
   perform public.archive_business_supplier('20000000-0000-0000-0000-000000000001', supplier_id);
   listed := public.list_business_suppliers('20000000-0000-0000-0000-000000000001');
@@ -41,11 +76,33 @@ begin
     raise exception 'Archived supplier must not appear in active directory';
   end if;
 
+  insert into public.business_expenses(
+    workspace_id, workspace_type, activity_id, label, supplier_name, supplier_id,
+    category, channel, amount, currency, status, requested_status,
+    reservation_account_id, due_date, idempotency_key, created_by
+  ) values (
+    '20000000-0000-0000-0000-000000000001', 'business', activity_id, 'Nouvel achat', 'Atelier Test SARL', supplier_id,
+    'Services', 'MANUAL', 5, 'USD', 'payable', 'payable', null, null, gen_random_uuid(), '10000000-0000-0000-0000-000000000001'
+  );
+  listed := public.list_business_suppliers('20000000-0000-0000-0000-000000000001');
+  if not exists (select 1 from jsonb_array_elements(listed) item where item->>'id' = supplier_id::text) then
+    raise exception 'Creating a new expense must reactivate its archived supplier';
+  end if;
+
   duplicate := public.upsert_business_supplier(
     '20000000-0000-0000-0000-000000000001', null,
     'Atelier Test SARL', 'Prestations', null, null, null, null
   );
   if duplicate->>'id' <> supplier_id::text then raise exception 'Archived supplier should be reactivated instead of duplicated'; end if;
+
+  if has_table_privilege('anon','public.business_suppliers','SELECT')
+    or has_table_privilege('anon','public.business_suppliers','INSERT')
+    or has_table_privilege('authenticated','public.business_suppliers','SELECT')
+    or has_table_privilege('authenticated','public.business_suppliers','INSERT')
+    or has_table_privilege('authenticated','public.business_suppliers','UPDATE')
+    or has_table_privilege('authenticated','public.business_suppliers','DELETE') then
+    raise exception 'Supplier table must not be directly accessible through Data API roles';
+  end if;
 
   if has_function_privilege('anon','public.list_business_suppliers(uuid)','EXECUTE')
     or has_function_privilege('anon','public.upsert_business_supplier(uuid,uuid,text,text,text,text,text,text)','EXECUTE')
