@@ -2644,24 +2644,65 @@ export function useWorkspaceController(
     [invoices, reminderLogs, repositories]
   );
 
-  const markAllNotificationsRead = useCallback(() => {
+  const markAllNotificationsRead = useCallback(async () => {
     const unreadIds = notifications.filter((n) => !n.read).map((n) => n.id);
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-    if (repositories.operations && unreadIds.length > 0) {
-      void repositories.operations.markNotificationsRead(unreadIds).catch(() => {});
+    if (unreadIds.length === 0) return;
+
+    if (!repositories.operations) {
+      if (isDemoMode) {
+        setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+      } else {
+        setFeedback({
+          kind: 'warning',
+          message: 'La lecture des notifications n’est pas encore reliée à un stockage persistant. Aucun changement n’a été enregistré.',
+        });
+      }
+      return;
     }
-  }, [notifications, repositories]);
+
+    try {
+      await repositories.operations.markNotificationsRead(unreadIds);
+      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    } catch {
+      setFeedback({
+        kind: 'error',
+        message: 'Impossible d’enregistrer la lecture des notifications. Leur état a été conservé.',
+      });
+    }
+  }, [notifications, repositories, isDemoMode, setFeedback]);
 
   const markNotificationRead = useCallback(
-    (id: string) => {
-      setNotifications((prev) =>
-        prev.map((item) => (item.id === id ? { ...item, read: true } : item))
-      );
-      if (repositories.operations) {
-        void repositories.operations.markNotificationsRead([id]).catch(() => {});
+    async (id: string) => {
+      const notification = notifications.find((item) => item.id === id);
+      if (!notification || notification.read) return;
+
+      if (!repositories.operations) {
+        if (isDemoMode) {
+          setNotifications((prev) =>
+            prev.map((item) => (item.id === id ? { ...item, read: true } : item))
+          );
+        } else {
+          setFeedback({
+            kind: 'warning',
+            message: 'La lecture des notifications n’est pas encore reliée à un stockage persistant. Aucun changement n’a été enregistré.',
+          });
+        }
+        return;
+      }
+
+      try {
+        await repositories.operations.markNotificationsRead([id]);
+        setNotifications((prev) =>
+          prev.map((item) => (item.id === id ? { ...item, read: true } : item))
+        );
+      } catch {
+        setFeedback({
+          kind: 'error',
+          message: 'Impossible d’enregistrer la lecture de cette notification. Son état a été conservé.',
+        });
       }
     },
-    [repositories]
+    [notifications, repositories, isDemoMode, setFeedback]
   );
 
   const initialBootstrapLoading =
