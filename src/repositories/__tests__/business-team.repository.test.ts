@@ -50,7 +50,7 @@ test('authenticated team repository maps members, activity roles, overrides and 
   assert.equal(data.members[0].role, 'Accountant');
   assert.equal(data.members[0].status, 'Actif');
   assert.equal(data.members[0].activityAssignments?.[0].role, 'manager');
-  assert.deepEqual(data.members[0].customDeniedModules.sort(), ['Comptes', 'Rapports', 'Transactions'].filter((x) => x !== 'Comptes').sort());
+  assert.deepEqual(data.members[0].customDeniedModules.sort(), ['Rapports', 'Transactions'].sort());
   assert.equal(data.invitations[0].email, 'new@example.com');
   assert.equal(data.invitations[0].activityAssignments[0].activityId, 'activity-1');
 });
