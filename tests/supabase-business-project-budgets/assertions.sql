@@ -186,6 +186,11 @@ begin
   exception when sqlstate '42501' then null;
   end;
   perform set_config('request.jwt.claim.sub','20000000-0000-0000-0000-000000000001',true);
+  if position('budgets.read' in pg_get_functiondef('public.list_business_project_budgets(uuid)'::regprocedure))=0
+    or position('budgets.manage' in pg_get_functiondef('public.upsert_business_project_budget(uuid,uuid,uuid,text,text,text,text,jsonb,uuid)'::regprocedure))=0
+    or position('budgets.manage' in pg_get_functiondef('public.set_business_expense_project_budget(uuid,uuid,uuid,uuid)'::regprocedure))=0 then
+    raise exception 'Project budget RPCs must use dedicated budgets.read/budgets.manage permissions';
+  end if;
   if has_function_privilege('anon','public.list_business_project_budgets(uuid)','EXECUTE')
     or has_function_privilege('anon','public.upsert_business_project_budget(uuid,uuid,uuid,text,text,text,text,jsonb,uuid)','EXECUTE')
     or has_function_privilege('anon','public.set_business_expense_project_budget(uuid,uuid,uuid,uuid)','EXECUTE') then
