@@ -1134,10 +1134,24 @@ export function useWorkspaceController(
       let projectBudgetError: string | null = null;
       try {
         const spaces = await repositories.spaces.getBusinessSpaces();
-        const projectBudgetPages = await Promise.all(
+        const projectBudgetResults = await Promise.allSettled(
           spaces.map((space) => repositories.projectBudgets.load(space.id))
         );
         if (epoch !== sessionEpochRef.current) return { ok: false, error: null };
+        const projectBudgetPages: ProjectBudget[][] = [];
+        for (const result of projectBudgetResults) {
+          if (result.status === 'fulfilled') {
+            projectBudgetPages.push(result.value);
+            continue;
+          }
+          const appError = normalizeAppError(
+            result.reason,
+            'Impossible de charger les budgets projets professionnels.'
+          );
+          if (appError.code !== 'FORBIDDEN' && projectBudgetError === null) {
+            projectBudgetError = appError.message;
+          }
+        }
         setProjectBudgets(projectBudgetPages.flat());
       } catch (error: unknown) {
         if (epoch !== sessionEpochRef.current) return { ok: false, error: null };
