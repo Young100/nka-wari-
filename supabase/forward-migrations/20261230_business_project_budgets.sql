@@ -177,6 +177,8 @@ begin
     or jsonb_array_length(target_lines) not between 1 and 100 then
     raise exception 'Invalid project budget payload' using errcode='22023';
   end if;
+  if not app_private.has_permission('transactions.create',target_workspace_id,target_activity_id)
+    then raise exception 'Missing transactions.create permission' using errcode='42501'; end if;
   request_fingerprint:=md5(concat_ws('|',coalesce(target_budget_id::text,''),clean_title,
     coalesce(target_client_name,''),target_currency,target_status,target_lines::text));
   perform pg_advisory_xact_lock(hashtextextended(target_workspace_id::text||':'||target_idempotency_key::text,0));
