@@ -2786,6 +2786,172 @@ export function useWorkspaceController(
     return result;
   }, [businessSpaces, recurringExpenses, repositories]);
 
+  const refreshTeamForWorkspace = useCallback(async (workspaceId: string): Promise<string | null> => {
+    try {
+      const data = await repositories.team.load(workspaceId);
+      setTeamMembers((current) => [
+        ...current.filter((member) => member.businessSpaceId !== workspaceId),
+        ...data.members,
+      ]);
+      setTeamInvitations((current) => [
+        ...current.filter((invitation) => invitation.businessSpaceId !== workspaceId),
+        ...data.invitations,
+      ]);
+      setTeamErrorsByWorkspace((current) => {
+        const next = { ...current };
+        delete next[workspaceId];
+        return next;
+      });
+      return null;
+    } catch (error: unknown) {
+      const message = normalizeAppError(error, 'L’action a été enregistrée, mais le répertoire des collaborateurs n’a pas pu être actualisé.').message;
+      setTeamErrorsByWorkspace((current) => ({ ...current, [workspaceId]: message }));
+      return message;
+    }
+  }, [repositories.team]);
+
+  const findTeamMember = useCallback((workspaceId: string, userId: string) => {
+    const member = teamMembers.find((item) =>
+      item.businessSpaceId === workspaceId && (item.userId ?? item.id) === userId
+    );
+    if (!member) throw new AppError('Collaborateur introuvable dans cet espace.', { code: 'NOT_FOUND' });
+    return member;
+  }, [teamMembers]);
+
+  const handleCreateBusinessWorkspaceInvitation = useCallback(async (
+    input: CreateBusinessWorkspaceInvitationInput
+  ): Promise<CreateBusinessWorkspaceInvitationResult> => {
+    try {
+      const business = assertAccessibleBusinessWorkspace(businessSpaces, input.workspaceId);
+      const activityAssignments = input.activityAssignments.map((assignment) => {
+        const activityId = assertValidActivityIdForWorkspace(business, assignment.activityId);
+        if (!activityId) throw new AppError('Sélectionnez une activité valide pour chaque accès.', { code: 'VALIDATION' });
+        return { activityId, role: assignment.role };
+      });
+      const result = await repositories.team.createInvitation({
+        ...input,
+        workspaceId: business.id,
+        email: input.email.trim().toLowerCase(),
+        activityAssignments,
+      });
+      const refreshWarning = await refreshTeamForWorkspace(business.id);
+      setFeedback({
+        kind: refreshWarning || !result.emailSent ? 'error' : 'success',
+        message: refreshWarning
+          ? 'Invitation créée. Le lien reste disponible, mais la liste des invitations n’a pas pu être actualisée.'
+          : result.emailSent
+            ? 'Invitation créée et envoyée par e-mail.'
+            : 'Invitation créée, mais aucun e-mail n’a été envoyé. Copiez le lien d’invitation pour le transmettre au collaborateur.',
+      });
+      return result;
+    } catch (error: unknown) {
+      const appError = normalizeAppError(error, 'Impossible de créer cette invitation.');
+      setFeedback({ kind: 'error', message: appError.message });
+      throw appError;
+    }
+  }, [businessSpaces, refreshTeamForWorkspace, repositories.team]);
+
+  const handleRevokeBusinessWorkspaceInvitation = useCallback(async (workspaceId: string, invitationId: string) => {
+    try {
+      const business = assertAccessibleBusinessWorkspace(businessSpaces, workspaceId);
+      if (!teamInvitations.some((item) => item.businessSpaceId === business.id && item.id === invitationId && item.status === 'pending')) {
+        throw new AppError('Cette invitation n’est plus en attente.', { code: 'NOT_FOUND' });
+      }
+      await repositories.team.revokeInvitation(business.id, invitationId);
+      const refreshWarning = await refreshTeamForWorkspace(business.id);
+      setFeedback({
+        kind: refreshWarning ? 'error' : 'success',
+        message: refreshWarning ? 'Invitation révoquée. Rechargez la liste pour actualiser son état.' : 'Invitation révoquée.',
+      });
+    } catch (error: unknown) {
+      const appError = normalizeAppError(error, 'Impossible de révoquer cette invitation.');
+      setFeedback({ kind: 'error', message: appError.message });
+      throw appError;
+    }
+  }, [businessSpaces, refreshTeamForWorkspace, repositories.team, teamInvitations]);
+
+  const handleSetBusinessWorkspaceMemberStatus = useCallback(async (
+    workspaceId: string, userId: string, status: 'active' | 'suspended'
+  ) => {
+    try {
+      const business = assertAccessibleBusinessWorkspace(businessSpaces, workspaceId);
+      findTeamMember(business.id, userId);
+      await repositories.team.setMemberStatus(business.id, userId, status);
+      const refreshWarning = await refreshTeamForWorkspace(business.id);
+      setFeedback({
+        kind: refreshWarning ? 'error' : 'success',
+        message: refreshWarning ? 'Statut du collaborateur modifié. Actualisez le répertoire pour vérifier.' : status === 'suspended' ? 'Accès du collaborateur suspendu.' : 'Accès du collaborateur réactivé.',
+      });
+    } catch (error: unknown) {
+      const appError = normalizeAppError(error, 'Impossible de modifier le statut de ce collaborateur.');
+      setFeedback({ kind: 'error', message: appError.message });
+      throw appError;
+    }
+  }, [businessSpaces, findTeamMember, refreshTeamForWorkspace, repositories.team]);
+
+  const handleSetBusinessWorkspaceMemberRole = useCallback(async (
+    workspaceId: string, userId: string, role: Exclude<WorkspaceMemberRole, 'owner'>
+  ) => {
+    try {
+      const business = assertAccessibleBusinessWorkspace(businessSpaces, workspaceId);
+      findTeamMember(business.id, userId);
+      await repositories.team.setMemberRole(business.id, userId, role);
+      const refreshWarning = await refreshTeamForWorkspace(business.id);
+      setFeedback({
+        kind: refreshWarning ? 'error' : 'success',
+        message: refreshWarning ? 'Rôle modifié. Actualisez le répertoire pour vérifier.' : 'Rôle du collaborateur modifié.',
+      });
+    } catch (error: unknown) {
+      const appError = normalizeAppError(error, 'Impossible de modifier le rôle de ce collaborateur.');
+      setFeedback({ kind: 'error', message: appError.message });
+      throw appError;
+    }
+  }, [businessSpaces, findTeamMember, refreshTeamForWorkspace, repositories.team]);
+
+  const handleSetBusinessActivityMemberRole = useCallback(async (
+    workspaceId: string, userId: string, activityId: string, role: ActivityMemberRole | null
+  ) => {
+    try {
+      const business = assertAccessibleBusinessWorkspace(businessSpaces, workspaceId);
+      findTeamMember(business.id, userId);
+      const validActivityId = assertValidActivityIdForWorkspace(business, activityId);
+      if (!validActivityId) throw new AppError('Cette activité n’appartient pas à cet espace professionnel.', { code: 'VALIDATION' });
+      await repositories.team.setActivityRole(business.id, userId, validActivityId, role);
+      const refreshWarning = await refreshTeamForWorkspace(business.id);
+      setFeedback({
+        kind: refreshWarning ? 'error' : 'success',
+        message: refreshWarning ? 'Accès à l’activité modifié. Actualisez le répertoire pour vérifier.' : 'Accès à l’activité mis à jour.',
+      });
+    } catch (error: unknown) {
+      const appError = normalizeAppError(error, 'Impossible de modifier cet accès à une activité.');
+      setFeedback({ kind: 'error', message: appError.message });
+      throw appError;
+    }
+  }, [businessSpaces, findTeamMember, refreshTeamForWorkspace, repositories.team]);
+
+  const handleSetBusinessMemberPermissionOverrides = useCallback(async (
+    workspaceId: string, userId: string, activityId: string | null, overrides: Record<string, boolean>
+  ) => {
+    try {
+      const business = assertAccessibleBusinessWorkspace(businessSpaces, workspaceId);
+      findTeamMember(business.id, userId);
+      const validActivityId = activityId === null ? null : assertValidActivityIdForWorkspace(business, activityId);
+      if (activityId !== null && !validActivityId) {
+        throw new AppError('Cette activité n’appartient pas à cet espace professionnel.', { code: 'VALIDATION' });
+      }
+      await repositories.team.setPermissionOverrides(business.id, userId, validActivityId, overrides);
+      const refreshWarning = await refreshTeamForWorkspace(business.id);
+      setFeedback({
+        kind: refreshWarning ? 'error' : 'success',
+        message: refreshWarning ? 'Permissions modifiées. Actualisez le répertoire pour vérifier.' : 'Permissions personnalisées enregistrées.',
+      });
+    } catch (error: unknown) {
+      const appError = normalizeAppError(error, 'Impossible d’enregistrer ces permissions personnalisées.');
+      setFeedback({ kind: 'error', message: appError.message });
+      throw appError;
+    }
+  }, [businessSpaces, findTeamMember, refreshTeamForWorkspace, repositories.team]);
+
   const handleAddBusinessExpense = useCallback(
     async (payload: {
       workspaceId: string;
@@ -3045,7 +3211,9 @@ export function useWorkspaceController(
     markNotificationRead,
     syncProviders: isDemoMode ? DEMO_SYNC_PROVIDERS : [],
     taxCalendar: isDemoMode ? DEMO_TAX_CALENDAR : [],
-    team: isDemoMode ? DEMO_TEAM : [],
+    team: teamMembers,
+    teamInvitations,
+    teamErrorsByWorkspace,
     subscriptions: isDemoMode ? DEMO_SUBSCRIPTIONS : [],
 
     // Mutations & Action states
@@ -3085,6 +3253,12 @@ export function useWorkspaceController(
     handleAssignExpenseToProjectBudget,
     handleUpsertRecurringExpense,
     handleRecordRecurringExpense,
+    handleCreateBusinessWorkspaceInvitation,
+    handleRevokeBusinessWorkspaceInvitation,
+    handleSetBusinessWorkspaceMemberStatus,
+    handleSetBusinessWorkspaceMemberRole,
+    handleSetBusinessActivityMemberRole,
+    handleSetBusinessMemberPermissionOverrides,
     handlePayBusinessExpense,
     handleCancelBusinessExpense,
     handleApproveReminder,
