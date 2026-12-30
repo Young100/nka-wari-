@@ -1348,7 +1348,7 @@ export function useWorkspaceController(
         return { ok: false, error: appErr.message };
       }
     },
-    [repositories, setModuleLoading]
+    [loadTeamModule, repositories, setModuleLoading]
   );
 
   const loadCloudData = useCallback(
