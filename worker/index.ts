@@ -1229,7 +1229,7 @@ async function getPersonalOperations(request: Request, env: Env): Promise<Respon
   try {
     const [budgets, goals] = await Promise.all([
       supabaseRequest<JsonRecord[]>(config, auth.token, "personal_budgets", {
-        select: "id,workspace_id,name,category,allocated,currency,period,period_kind,rollover,alert_threshold,created_at",
+        select: "id,workspace_id,name,category,allocated,currency,period,period_kind,rollover,alert_threshold,alert_thresholds,created_at",
         workspace_id: "eq." + workspaceId, order: "created_at.desc", limit: "500",
       }),
       supabaseRequest<JsonRecord[]>(config, auth.token, "personal_savings_goals", {
@@ -1307,15 +1307,18 @@ async function createPersonalBudget(request: Request, env: Env): Promise<Respons
   const periodKind = body.periodKind;
   const amount = validMoney(body.allocated, currency);
   const threshold = body.alertThreshold;
+  const thresholds = Array.isArray(body.alertThresholds) ? body.alertThresholds.map(String) : [String(threshold)];
   if (!category || category.length > 80 || name.length > 120 || !period || period.length > 60
     || !amount || !["XOF","EUR","USD"].includes(currency)
     || !["Semaine","Mois","Année"].includes(String(periodKind))
-    || ![50,80,100].includes(Number(threshold))) return json({ error: "INVALID_BUDGET_FIELDS" }, 400);
+    || ![50,80,100].includes(Number(threshold)) || thresholds.length < 1 || thresholds.length > 4
+    || thresholds.some((value) => !["50","80","100","OVER"].includes(value))
+    || new Set(thresholds).size !== thresholds.length) return json({ error: "INVALID_BUDGET_FIELDS" }, 400);
   try {
     const rows = await personalRestMutation(config, auth.token, "personal_budgets", "POST", {
       workspace_id: body.workspaceId, name: name || null, category, allocated: String(amount),
       currency, period, period_kind: periodKind, rollover: Boolean(body.rollover),
-      alert_threshold: Number(threshold),
+      alert_threshold: Number(threshold), alert_thresholds: thresholds,
     });
     if (!rows[0]) return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
     return json({ ...rows[0], spent: 0 }, 201);
