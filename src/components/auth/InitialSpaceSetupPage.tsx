@@ -19,6 +19,8 @@ import { getBusinessModulePath, ROUTES } from '../../routes/routes.config.ts';
 import { validateWithZod } from '../../schemas/common.schema.ts';
 import {
   BUSINESS_LEGAL_FORMS,
+  BUSINESS_SECTORS,
+  CUSTOM_BUSINESS_SECTOR,
   createBusinessSpaceSchema,
   createPersonalSpaceSchema,
   DEFAULT_BUSINESS_SECTOR,
@@ -111,9 +113,12 @@ export const InitialSpaceSetupPage: React.FC = () => {
   const [rccmNumber, setRccmNumber] = useState('');
   const [activityName, setActivityName] = useState('');
   const [sector, setSector] = useState<string>(DEFAULT_BUSINESS_SECTOR);
+  const [customSector, setCustomSector] = useState('');
   const [bizFieldErrors, setBizFieldErrors] = useState<ValidationFieldErrors>({});
   const [bizError, setBizError] = useState<string | null>(null);
   const [submittingBiz, setSubmittingBiz] = useState(false);
+  const businessSubmissionInFlightRef = useRef(false);
+  const businessRequestIdRef = useRef<string | null>(null);
 
   // Garde la destination cible dès la réussite de la création pour éviter toute
   // redirection concurrente pendant la mise à jour du contexte.
@@ -244,7 +249,8 @@ export const InitialSpaceSetupPage: React.FC = () => {
 
   const handleSubmitBusiness = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (submittingBiz) return;
+    if (businessSubmissionInFlightRef.current) return;
+    businessSubmissionInFlightRef.current = true;
 
     setBizError(null);
     setBizFieldErrors({});
@@ -255,14 +261,17 @@ export const InitialSpaceSetupPage: React.FC = () => {
       ifuNumber,
       rccmNumber,
       activityName,
-      sector,
+      sector: sector === CUSTOM_BUSINESS_SECTOR ? customSector : sector,
     });
     if (!validation.ok) {
       setBizFieldErrors(validation.fieldErrors);
       setBizError(validation.message);
+      businessSubmissionInFlightRef.current = false;
       return;
     }
 
+    const requestId = businessRequestIdRef.current ?? crypto.randomUUID();
+    businessRequestIdRef.current = requestId;
     setSubmittingBiz(true);
     try {
       const created = await handleCreateBusiness({
@@ -272,7 +281,9 @@ export const InitialSpaceSetupPage: React.FC = () => {
         rccmNumber: validation.data.rccmNumber ?? '',
         activityName: validation.data.activityName,
         sector: validation.data.sector,
+        requestId,
       });
+      businessRequestIdRef.current = null;
       const destination = getBusinessModulePath(created.id, 'overview');
       createdDestinationRef.current = destination;
       navigate(destination, { replace: true });
@@ -283,6 +294,7 @@ export const InitialSpaceSetupPage: React.FC = () => {
       );
       setBizError(appErr.message);
     } finally {
+      businessSubmissionInFlightRef.current = false;
       setSubmittingBiz(false);
     }
   };
@@ -770,20 +782,48 @@ export const InitialSpaceSetupPage: React.FC = () => {
                           disabled={submittingBiz}
                         />
 
-                        <AuthField
-                          label="Secteur d’activité"
-                          name="sector"
-                          type="text"
-                          required
-                          placeholder="Ex. Commerce & Distribution"
-                          value={sector}
-                          onChange={(event) => {
-                            setSector(event.target.value);
-                            clearBizFieldError('sector');
-                          }}
-                          error={bizFieldErrors.sector}
-                          disabled={submittingBiz}
-                        />
+                        <div className="space-y-1.5">
+                          <label htmlFor="sector" className="block text-sm font-semibold text-[#172A3A] dark:text-[#E7EDF4]">
+                            Secteur d’activité <span className="text-[#B9314F]">*</span>
+                          </label>
+                          <select
+                            id="sector"
+                            name="sector"
+                            required
+                            value={sector}
+                            onChange={(event) => {
+                              setSector(event.target.value);
+                              clearBizFieldError('sector');
+                            }}
+                            disabled={submittingBiz}
+                            className={selectClass}
+                          >
+                            {BUSINESS_SECTORS.map((item) => (
+                              <option key={item} value={item}>{item}</option>
+                            ))}
+                          </select>
+                          {sector === CUSTOM_BUSINESS_SECTOR && (
+                            <AuthField
+                              label="Précisez votre secteur"
+                              name="customSector"
+                              type="text"
+                              required
+                              placeholder="Saisissez votre secteur d’activité"
+                              value={customSector}
+                              onChange={(event) => {
+                                setCustomSector(event.target.value);
+                                clearBizFieldError('sector');
+                              }}
+                              error={bizFieldErrors.sector}
+                              disabled={submittingBiz}
+                            />
+                          )}
+                          {sector !== CUSTOM_BUSINESS_SECTOR && bizFieldErrors.sector && (
+                            <p role="alert" className="text-xs font-medium text-[#B9314F] dark:text-[#F07891]">
+                              {bizFieldErrors.sector}
+                            </p>
+                          )}
+                        </div>
                       </div>
 
                       <AuthField

@@ -150,6 +150,7 @@ export interface CreateBusinessSpaceDto {
   rccmNumber?: string | null;
   activityName: string;
   sector: string;
+  requestId?: string;
 }
 
 export interface CreateActivityDto {

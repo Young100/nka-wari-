@@ -168,11 +168,11 @@ async function getSpacesOverview(request: Request, env: Env): Promise<Response> 
     diagnosticStage = "workspace_data_queries";
     const [workspaces, activities, accounts, balances, profiles] = await Promise.all([
       supabaseRequest<JsonRecord[]>(config, token, "workspaces", {
-        select: "id,type,owner_user_id,name,status,created_at,updated_at",
+        select: "id,type,owner_user_id,name,legal_form,ifu_number,rccm_number,status,created_at,updated_at",
         id: ids, status: "eq.active", order: "created_at.asc",
       }),
       supabaseRequest<JsonRecord[]>(config, token, "business_activities", {
-        select: "id,workspace_id,workspace_type,name,description,status,created_at",
+        select: "id,workspace_id,workspace_type,code,name,description,sector,status,created_at",
         workspace_id: ids, workspace_type: "eq.business", status: "eq.active",
         order: "created_at.asc",
       }),
@@ -204,10 +204,9 @@ async function getSpacesOverview(request: Request, env: Env): Promise<Response> 
       .map((space) => ({
         id: space.id,
         name: space.name,
-        // These legal identifiers are not part of the current hosted schema.
-        legalForm: null,
-        ifuNumber: null,
-        rccmNumber: null,
+        legalForm: space.legal_form ?? null,
+        ifuNumber: space.ifu_number ?? null,
+        rccmNumber: space.rccm_number ?? null,
         primaryCurrency: "XOF",
         countryCode: "BF",
         activities: activities
@@ -215,9 +214,9 @@ async function getSpacesOverview(request: Request, env: Env): Promise<Response> 
           .map((activity) => ({
             id: activity.id,
             businessSpaceId: activity.workspace_id,
-            code: null,
+            code: activity.code ?? null,
             name: activity.name,
-            sector: activity.description,
+            sector: activity.sector ?? activity.description,
             isActive: activity.status === "active",
           })),
       }));
@@ -520,6 +519,95 @@ async function createPersonalSpace(request: Request, env: Env): Promise<Response
   }
 }
 
+
+async function createBusinessWorkspace(request: Request, env: Env): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+
+  const auth = request.headers.get("Authorization") ?? "";
+  const match = /^Bearer\\s+(\\S+)$/i.exec(auth);
+  if (!match || match[1].length > 16_384) {
+    return json({ error: "UNAUTHORIZED", message: "Authentification requise." }, 401);
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "INVALID_REQUEST", message: "Corps JSON invalide." }, 400);
+  }
+
+  if (!isRecord(body)) return json({ error: "INVALID_REQUEST" }, 400);
+  const requestId = typeof body.requestId === "string" ? body.requestId : "";
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  const legalForm = typeof body.legalForm === "string" ? body.legalForm.trim() : "";
+  const ifuNumber = typeof body.ifuNumber === "string" ? body.ifuNumber.trim() : "";
+  const rccmNumber = typeof body.rccmNumber === "string" ? body.rccmNumber.trim() : "";
+  const activityName = typeof body.activityName === "string" ? body.activityName.trim() : "";
+  const sector = typeof body.sector === "string" ? body.sector.trim() : "";
+
+  if (!UUID_PATTERN.test(requestId)) return json({ error: "INVALID_REQUEST_ID" }, 400);
+  if (!name || name.length > 120 || !legalForm || legalForm.length > 80
+    || ifuNumber.length > 60 || rccmNumber.length > 60
+    || !activityName || activityName.length > 120 || !sector || sector.length > 120) {
+    return json({ error: "INVALID_BUSINESS_SPACE_FIELDS" }, 400);
+  }
+
+  try {
+    const response = await fetch(new URL("/rest/v1/rpc/create_business_workspace", config.url), {
+      method: "POST",
+      cache: "no-store",
+      redirect: "manual",
+      signal: AbortSignal.timeout(8_000),
+      headers: {
+        apikey: config.key,
+        Authorization: `Bearer ${match[1]}`,
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        p_request_id: requestId,
+        p_name: name,
+        p_legal_form: legalForm,
+        p_ifu_number: ifuNumber || null,
+        p_rccm_number: rccmNumber || null,
+        p_activity_name: activityName,
+        p_sector: sector,
+      }),
+    });
+
+    if (!response.ok) {
+      let code: string | null = null;
+      try {
+        const payload: unknown = await response.json();
+        if (isRecord(payload) && typeof payload.code === "string") code = payload.code;
+      } catch {
+        // Keep diagnostics limited to the HTTP status and PostgreSQL code.
+      }
+      if (response.status === 401 || response.status === 403) {
+        return json({ error: "FORBIDDEN", message: "La création de l’espace professionnel a été refusée." }, 403);
+      }
+      return json({
+        error: "BUSINESS_SPACE_CREATE_FAILED",
+        upstreamStatus: response.status,
+        upstreamCode: code,
+        message: "Supabase n’a pas pu créer l’espace professionnel.",
+      }, 503);
+    }
+
+    const result: unknown = await response.json();
+    if (!isRecord(result) || typeof result.id !== "string"
+      || !Array.isArray(result.activities) || result.activities.length < 1) {
+      return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
+    }
+    return json(result, 201);
+  } catch (error) {
+    return json({
+      error: "BUSINESS_SPACE_CREATE_UNAVAILABLE",
+      diagnostic: error instanceof Error ? error.name : "UNKNOWN_ERROR",
+    }, 503);
+  }
+}
 
 async function createLedgerAccount(request: Request, env: Env): Promise<Response> {
   const config = readConfig(env);
@@ -1144,6 +1232,10 @@ const worker = {
 
     if (pathname === "/api/spaces/personal" && request.method === "POST") {
       return createPersonalSpace(request, env);
+    }
+
+    if (pathname === "/api/spaces/business" && request.method === "POST") {
+      return createBusinessWorkspace(request, env);
     }
 
     if (pathname === "/api" || pathname.startsWith("/api/")) {

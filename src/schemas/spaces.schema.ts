@@ -23,7 +23,31 @@ export const BUSINESS_LEGAL_FORMS = [
   'Association / ONG',
 ] as const;
 
-export const DEFAULT_BUSINESS_SECTOR = 'Commerce & Distribution';
+export const BUSINESS_SECTORS = [
+  'Agriculture, pêche & foresterie',
+  'Élevage & activités animales',
+  'Agroalimentaire & transformation',
+  'Commerce & distribution',
+  'Artisanat & métiers',
+  'Industrie & fabrication',
+  'Bâtiment, travaux publics & immobilier',
+  'Transport, logistique & livraison',
+  'Restauration & métiers de bouche',
+  'Hôtellerie, tourisme & loisirs',
+  'Santé & action sociale',
+  'Éducation & formation',
+  'Services professionnels & conseil',
+  'Services administratifs & nettoyage',
+  'Informatique, numérique & télécommunications',
+  'Banque, assurance & services financiers',
+  'Médias, communication & création',
+  'Énergie, eau & environnement',
+  'Culture, sport & divertissement',
+  'Autre — saisir manuellement',
+] as const;
+
+export const CUSTOM_BUSINESS_SECTOR = 'Autre — saisir manuellement';
+export const DEFAULT_BUSINESS_SECTOR = 'Commerce & distribution';
 
 export const ACTIVITY_CODE_VALIDATION_MESSAGE =
   'Code activité invalide : utilisez 2 à 16 caractères alphanumériques majuscules et tirets (ex. ACT-01, ACT-SOL), sans tiret aux extrémités ni valeurs réservées (ACT-0, ACT-00, ACT-000, ACT-1 à ACT-9).';
@@ -42,6 +66,7 @@ export const createPersonalSpaceSchema = z.object({
 });
 
 export const createBusinessSpaceSchema = z.object({
+  requestId: z.string().uuid('Identifiant de requête invalide.').optional(),
   name: requiredTrimmedString('Veuillez saisir le nom de votre entreprise.', 120),
   legalForm: requiredTrimmedString('Veuillez sélectionner une forme juridique.', 80),
   ifuNumber: nullableTrimmedString(60),
