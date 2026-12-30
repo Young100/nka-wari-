@@ -68,7 +68,6 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
   onUpsertSupplier,
   onArchiveSupplier,
   scopedRecurring,
-  businessSpaceId,
   onUpsertRecurringExpense,
   onRecordRecurringExpense,
   scopedProjectBudgets,
