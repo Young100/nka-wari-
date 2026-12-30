@@ -624,7 +624,6 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
           onUpsertSupplier={onUpsertBusinessSupplier}
           onArchiveSupplier={(supplierId) => onArchiveBusinessSupplier(business.id, supplierId)}
           scopedRecurring={scopedRecurring}
-          businessSpaceId={business.id}
           onUpsertRecurringExpense={onUpsertRecurringExpense}
           onRecordRecurringExpense={onRecordRecurringExpense}
           scopedProjectBudgets={scopedProjectBudgets}
