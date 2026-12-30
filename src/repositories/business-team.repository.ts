@@ -205,6 +205,7 @@ export class AuthenticatedBusinessTeamRepository implements BusinessTeamReposito
         invite: asRecord(raw.capabilities).invite === true,
         suspend: asRecord(raw.capabilities).suspend === true,
         managePermissions: asRecord(raw.capabilities).manage_permissions === true,
+        manageAdministrators: asRecord(raw.capabilities).manage_administrators === true,
       },
     };
   }
@@ -296,7 +297,7 @@ export class DemoBusinessTeamRepository implements BusinessTeamRepository {
     return {
       members: this.members.filter((member) => member.businessSpaceId === workspaceId).map((member) => ({ ...member })),
       invitations: this.invitations.filter((invitation) => invitation.businessSpaceId === workspaceId).map((invitation) => ({ ...invitation })),
-      capabilities: { invite: true, suspend: true, managePermissions: true },
+      capabilities: { invite: true, suspend: true, managePermissions: true, manageAdministrators: true },
     };
   }
 
