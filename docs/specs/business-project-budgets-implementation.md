@@ -64,7 +64,7 @@ Routes authentifiées prévues :
 
 Les contrôles d’autorisation s’appuient sur les permissions existantes de l’activité :
 - lecture : `transactions.read` / permission de lecture métier équivalente validée dans le schéma courant ;
-- création/modification de budget et rattachement : permission d’écriture métier appropriée, à confirmer sur le contrat des permissions existantes avant codage.
+- création/modification de budget et rattachement : permission existante `transactions.create` sur l’activité correspondante.
 Aucune confiance accordée au workspace ou à l’activité fournis par le navigateur sans vérification serveur.
 
 ## Sécurité PostgreSQL
@@ -73,7 +73,7 @@ Aucune confiance accordée au workspace ou à l’activité fournis par le navig
 - RPC `SECURITY DEFINER` avec `SET search_path TO ''`, vérification de `auth.uid()`, du workspace business actif, de l’appartenance de l’activité et des permissions.
 - Pas de fonction publique permettant de contourner l’isolation entre workspaces.
 - Les lectures agrégées respectent aussi les permissions par activité.
-- Les opérations multi-lignes et les changements de rattachement sont atomiques.
+- La création/modification d’un budget et chaque changement de rattachement sont atomiques dans leur RPC. Le rattachement facultatif du formulaire de dépense est un second appel, séparé de la création initiale de la dépense.
 - Les clés d’idempotence sont obligatoires pour les créations susceptibles d’être rejouées.
 
 ## Interface
@@ -84,7 +84,7 @@ Aucune confiance accordée au workspace ou à l’activité fournis par le navig
 - Afficher alloué, engagé/réalisé, disponible et taux de consommation.
 - Ne jamais mélanger les activités lorsque le filtre « Toutes les activités » est actif ; les budgets restent identifiés par leur activité.
 - En mode authentifié, aucun succès optimiste : rafraîchir après confirmation serveur et afficher une erreur explicite si la persistance échoue.
-- En mode DEMO, conserver les données et interactions de démonstration sans les mélanger aux repositories authentifiés.
+- En mode DEMO, conserver les interactions locales de démonstration sans les mélanger aux repositories authentifiés.
 
 ## Tests obligatoires avant toute proposition de fusion
 
@@ -92,8 +92,8 @@ Aucune confiance accordée au workspace ou à l’activité fournis par le navig
 2. Dépenses historiques inchangées et non rattachées après migration.
 3. Création, modification et archivage de budgets/lignes.
 4. Rejet d’une ligne d’une autre activité, d’un autre workspace ou d’une autre devise.
-5. Isolation entre deux workspaces et entre deux utilisateurs.
-6. Contrôle des permissions lecture/écriture et privilèges Data API.
+5. Rejet explicite des rattachements inter-workspaces, inter-activités et inter-devises ; vérification des privilèges Data API et des appels anonymes.
+6. Contrôle des permissions `transactions.read` / `transactions.create` dans le contrat serveur ; l’authentification et les permissions effectives doivent également être vérifiées sur un environnement Supabase de test avant migration de production.
 7. Réalisé calculé à partir des dépenses non annulées, y compris engagées et payables.
 8. Disponibilité négative en cas de dépassement, agrégats XOF/EUR/USD indépendants.
 9. Rejeu idempotent sans double création ni double rattachement.
