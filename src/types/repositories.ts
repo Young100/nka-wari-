@@ -177,6 +177,14 @@ export interface OperationsRepository {
   markNotificationsRead(notificationIds: string[]): Promise<void>;
 }
 
+export interface PersonalOperationsRepository {
+  loadPersonalSnapshot(): Promise<{ budgets: BudgetItem[]; savingsGoals: SavingsGoal[] }>;
+  addBudget(budget: Omit<BudgetItem, 'id' | 'spent'>): Promise<BudgetItem>;
+  addSavingsGoal(goal: Omit<SavingsGoal, 'id' | 'currentAmount' | 'contributions'>, initialCurrentAmount: number): Promise<SavingsGoal>;
+  addSavingsContribution(goalId: string, amount: number, note: string): Promise<SavingsContribution>;
+  switchSavingsMode(goalId: string, nextMode: 'VIRTUAL_ENVELOPE' | 'LINKED_ACCOUNT', linkedAccountId?: string, linkedAccountName?: string): Promise<void>;
+}
+
 export interface WorkspaceRepositories {
   readonly mode: DataSourceMode;
   readonly spaces: SpacesRepository;
@@ -184,6 +192,7 @@ export interface WorkspaceRepositories {
   readonly ledger: LedgerRepository;
   readonly expenses: BusinessExpensesRepository;
   readonly operations?: OperationsRepository;
+  readonly personalOperations?: PersonalOperationsRepository;
 }
 
 export interface DemoWorkspaceStore {

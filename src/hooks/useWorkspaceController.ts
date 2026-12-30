@@ -1129,6 +1129,48 @@ export function useWorkspaceController(
 
   const loadOperationsModule = useCallback(
     async (epoch: number): Promise<{ ok: boolean; error: string | null }> => {
+      if (repositories.personalOperations) {
+        setModuleLoading(['budgets', 'savings']);
+        const [personalResult, expensesResult] = await Promise.allSettled([
+          repositories.personalOperations.loadPersonalSnapshot(),
+          repositories.expenses.loadBusinessExpenses(),
+        ]);
+        if (epoch !== sessionEpochRef.current) return { ok: false, error: null };
+        const now = Date.now();
+        let firstError: string | null = null;
+        if (personalResult.status === 'fulfilled') {
+          setBudgets(personalResult.value.budgets);
+          setSavingsGoals(personalResult.value.savingsGoals);
+          setModuleStates((prev) => ({
+            ...prev,
+            budgets: { status: 'ready', error: null, retryable: true, updatedAt: now },
+            savings: { status: 'ready', error: null, retryable: true, updatedAt: now },
+          }));
+        } else {
+          const appErr = normalizeAppError(personalResult.reason, 'Impossible de charger les budgets et objectifs d’épargne.');
+          firstError = appErr.message;
+          setModuleStates((prev) => ({
+            ...prev,
+            budgets: { status: 'error', error: appErr.message, retryable: appErr.retryable, updatedAt: prev.budgets.updatedAt },
+            savings: { status: 'error', error: appErr.message, retryable: appErr.retryable, updatedAt: prev.savings.updatedAt },
+          }));
+        }
+        if (expensesResult.status === 'fulfilled') {
+          setExpenses(expensesResult.value);
+          setModuleStates((prev) => ({
+            ...prev,
+            businessOps: { status: 'ready', error: null, retryable: true, updatedAt: now },
+          }));
+        } else {
+          const appErr = normalizeAppError(expensesResult.reason, 'Impossible de charger les dépenses professionnelles.');
+          firstError = firstError ?? appErr.message;
+          setModuleStates((prev) => ({
+            ...prev,
+            businessOps: { status: 'error', error: appErr.message, retryable: appErr.retryable, updatedAt: prev.businessOps.updatedAt },
+          }));
+        }
+        return { ok: personalResult.status === 'fulfilled' && expensesResult.status === 'fulfilled', error: firstError };
+      }
       if (!repositories.operations) {
         try {
           const loadedExpenses = await repositories.expenses.loadBusinessExpenses();
@@ -1916,8 +1958,8 @@ export function useWorkspaceController(
 
   const handleAddBudget = useCallback(
     async (budget: Omit<BudgetItem, 'id' | 'spent'>) => {
-      const created: BudgetItem = repositories.operations
-        ? await repositories.operations.addBudget(budget)
+      const created: BudgetItem = repositories.personalOperations
+        ? await repositories.personalOperations.addBudget(budget)
         : {
             ...budget,
             id: createTechnicalId('bud'),
@@ -1945,8 +1987,8 @@ export function useWorkspaceController(
         ...goal,
         linkedAccountName: linkedAcc?.name ?? goal.linkedAccountName,
       };
-      const created: SavingsGoal = repositories.operations
-        ? await repositories.operations.addSavingsGoal(goalWithLinked, initialAmount)
+      const created: SavingsGoal = repositories.personalOperations
+        ? await repositories.personalOperations.addSavingsGoal(goalWithLinked, initialAmount)
         : {
             ...goalWithLinked,
             id: createTechnicalId('sav'),
@@ -1964,8 +2006,8 @@ export function useWorkspaceController(
 
   const handleAddSavingsContribution = useCallback(
     async (goalId: string, amount: number, note: string) => {
-      if (repositories.operations) {
-        const contrib = await repositories.operations.addSavingsContribution(
+      if (repositories.personalOperations) {
+        const contrib = await repositories.personalOperations.addSavingsContribution(
           goalId,
           amount,
           note
@@ -2018,8 +2060,8 @@ export function useWorkspaceController(
       const linkedAcc = accountId
         ? accounts.find((a) => a.id === accountId)
         : undefined;
-      if (repositories.operations) {
-        await repositories.operations.switchSavingsMode(
+      if (repositories.personalOperations) {
+        await repositories.personalOperations.switchSavingsMode(
           goalId,
           nextMode,
           linkedAcc?.id,
@@ -2036,6 +2078,9 @@ export function useWorkspaceController(
               nextMode === 'LINKED_ACCOUNT' ? linkedAcc?.id : undefined,
             linkedAccountName:
               nextMode === 'LINKED_ACCOUNT' ? linkedAcc?.name : undefined,
+            currentAmount: nextMode === 'LINKED_ACCOUNT'
+              ? Math.max(0, linkedAcc?.computedBalance ?? 0)
+              : (g.contributions ?? []).reduce((total, contribution) => total + contribution.amount, 0),
           };
         })
       );

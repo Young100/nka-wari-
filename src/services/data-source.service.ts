@@ -1,3 +1,4 @@
+import { AuthenticatedPersonalOperationsRepository } from '../repositories/personal-operations.repository.ts';
 import {
   AuthenticatedAccountsRepository,
   DemoAccountsRepository,
@@ -143,9 +144,11 @@ export function createWorkspaceRepositories(
   }
 
   const api = createApiService(options.getAuthToken);
+  const spaces = new AuthenticatedSpacesRepository(api);
   return {
     mode: 'AUTHENTICATED',
-    spaces: new AuthenticatedSpacesRepository(api),
+    spaces,
+    personalOperations: new AuthenticatedPersonalOperationsRepository(api, async () => (await spaces.getPersonalSpace())?.id ?? null),
     accounts: new AuthenticatedAccountsRepository(api),
     ledger: new AuthenticatedLedgerRepository(api),
     expenses: new AuthenticatedBusinessExpensesRepository(api),

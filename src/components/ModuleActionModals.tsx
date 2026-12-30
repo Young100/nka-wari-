@@ -123,12 +123,20 @@ export const BudgetModal: React.FC<{
         category: validation.data.category,
         allocated: validation.data.allocated,
         currency: 'XOF',
-        period:
-          validation.data.periodKind === 'Mois'
-            ? 'Décembre 2026'
-            : validation.data.periodKind === 'Semaine'
-            ? 'Semaine en cours'
-            : 'Année 2026',
+        period: (() => {
+          const now = new Date();
+          if (validation.data.periodKind === 'Mois') {
+            const label = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric' }).format(now);
+            return label.charAt(0).toLocaleUpperCase('fr-FR') + label.slice(1);
+          }
+          if (validation.data.periodKind === 'Semaine') {
+            const monday = new Date(now);
+            monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+            const label = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' }).format(monday);
+            return `Semaine du ${label}`;
+          }
+          return `Année ${now.getFullYear()}`;
+        })(),
         periodKind: validation.data.periodKind,
         spaceScope: defaultScope,
         rollover: validation.data.rollover,
@@ -301,6 +309,15 @@ export const BudgetModal: React.FC<{
 /* =========================================================
    2. Savings Goal Modal (Enveloppe virtuelle vs Compte réel, Page 19-22)
    ========================================================= */
+function getDefaultSavingsTargetDate(): string {
+  const target = new Date();
+  target.setMonth(target.getMonth() + 6);
+  const year = target.getFullYear();
+  const month = String(target.getMonth() + 1).padStart(2, '0');
+  const day = String(target.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export const SavingsGoalModal: React.FC<{
   open: boolean;
   onClose: () => void;
@@ -320,7 +337,7 @@ export const SavingsGoalModal: React.FC<{
   const [mode, setMode] = useState<'VIRTUAL_ENVELOPE' | 'LINKED_ACCOUNT'>('VIRTUAL_ENVELOPE');
   const [title, setTitle] = useState('');
   const [targetAmount, setTargetAmount] = useState('');
-  const [targetDate, setTargetDate] = useState('2027-06-30');
+  const [targetDate, setTargetDate] = useState(getDefaultSavingsTargetDate());
   const [linkedAccountId, setLinkedAccountId] = useState(accounts[0]?.id ?? '');
   const [fieldErrors, setFieldErrors] = useState<ValidationFieldErrors>({});
 
@@ -338,7 +355,7 @@ export const SavingsGoalModal: React.FC<{
     setMode('VIRTUAL_ENVELOPE');
     setTitle('');
     setTargetAmount('');
-    setTargetDate('2027-06-30');
+    setTargetDate(getDefaultSavingsTargetDate());
     setLinkedAccountId(accountsRef.current[0]?.id ?? '');
   }, [open, clearError]);
 
