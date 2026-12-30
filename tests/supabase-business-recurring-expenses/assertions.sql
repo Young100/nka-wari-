@@ -78,6 +78,12 @@ begin
     raise exception 'Monthly month-end recurrence did not preserve the month-end schedule';
   end if;
 
+  execute $allow_permission_stub$
+    create or replace function app_private.has_permission(target_permission text,target_workspace_id uuid,target_activity_id uuid default null)
+    returns boolean language sql stable security definer set search_path to ''
+    as $fn$ select (select auth.uid()) is not null $fn$
+  $allow_permission_stub$;
+
   begin
     perform public.upsert_business_recurring_expense(
       other_workspace,other_activity,v_template_id,'Loyer bureau','SCI Test','Loyers & charges',
