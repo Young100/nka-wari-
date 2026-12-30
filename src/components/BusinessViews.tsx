@@ -722,7 +722,6 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
           onSetMemberRole={onSetBusinessWorkspaceMemberRole}
           onSetActivityRole={onSetBusinessActivityMemberRole}
           onSetPermissionOverrides={onSetBusinessMemberPermissionOverrides}
-          moduleStates={moduleStates}
           onRetryModule={onRetryModule}
         />
       )}
