@@ -78,6 +78,27 @@ begin
     raise exception 'Monthly month-end recurrence did not preserve the month-end schedule';
   end if;
 
+  begin
+    perform public.upsert_business_recurring_expense(
+      other_workspace,other_activity,v_template_id,'Loyer bureau','SCI Test','Loyers & charges',
+      125000,'XOF','Mensuel',
+      (select next_due_date from public.business_recurring_expenses where id=v_template_id),
+      'active','50000000-0000-0000-0000-000000000004'
+    );
+    raise exception 'A recurring template with history unexpectedly moved across workspaces';
+  exception when sqlstate '42501' then null;
+  end;
+  begin
+    perform public.upsert_business_recurring_expense(
+      workspace,other_activity,v_template_id,'Loyer bureau','SCI Test','Loyers & charges',
+      125000,'XOF','Mensuel',
+      (select next_due_date from public.business_recurring_expenses where id=v_template_id),
+      'active','50000000-0000-0000-0000-000000000005'
+    );
+    raise exception 'A recurring template with history unexpectedly moved across activities';
+  exception when sqlstate '23514' then null;
+  end;
+
   -- A paused model remains visible but cannot create an expense.
   perform public.upsert_business_recurring_expense(
     workspace,activity,v_template_id,'Loyer bureau','SCI Test','Loyers & charges',
