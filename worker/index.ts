@@ -1233,7 +1233,7 @@ async function getPersonalOperations(request: Request, env: Env): Promise<Respon
         workspace_id: "eq." + workspaceId, order: "created_at.desc", limit: "500",
       }),
       supabaseRequest<JsonRecord[]>(config, auth.token, "personal_savings_goals", {
-        select: "id,workspace_id,title,mode,linked_account_id,target_amount,current_amount,currency,target_date,created_at",
+        select: "id,workspace_id,title,mode,linked_account_id,linked_account_name,target_amount,current_amount,currency,target_date,created_at",
         workspace_id: "eq." + workspaceId, order: "created_at.desc", limit: "500",
       }),
     ]);
@@ -1344,6 +1344,7 @@ async function createPersonalSavingsGoal(request: Request, env: Env): Promise<Re
     || (mode === "VIRTUAL_ENVELOPE" && linkedAccountId !== null)) return json({ error: "INVALID_SAVINGS_FIELDS" }, 400);
   try {
     let currentAmount = 0;
+    let accountsName = "";
     if (mode === "VIRTUAL_ENVELOPE") {
       const contributions = await supabaseRequest<JsonRecord[]>(config, auth.token, "personal_savings_contributions", {
         select: "amount", goal_id: "eq." + goalId, limit: "2000",
@@ -1351,7 +1352,7 @@ async function createPersonalSavingsGoal(request: Request, env: Env): Promise<Re
       currentAmount = contributions.reduce((total, item) => total + Number(item.amount ?? 0), 0);
     } else {
       const accounts = await supabaseRequest<JsonRecord[]>(config, auth.token, "financial_accounts", {
-        select: "id,currency", id: "eq." + linkedAccountId, workspace_id: "eq." + body.workspaceId,
+        select: "id,name,currency", id: "eq." + linkedAccountId, workspace_id: "eq." + body.workspaceId,
         workspace_type: "eq.personal", limit: "1",
       });
       if (!accounts.length) return json({ error: "LINKED_ACCOUNT_NOT_FOUND" }, 404);
@@ -1363,6 +1364,7 @@ async function createPersonalSavingsGoal(request: Request, env: Env): Promise<Re
     }
     const rows = await personalRestMutation(config, auth.token, "personal_savings_goals", "POST", {
       workspace_id: body.workspaceId, title, mode, linked_account_id: linkedAccountId,
+      linked_account_name: mode === "LINKED_ACCOUNT" ? String((await supabaseRequest<JsonRecord[]>(config, auth.token, "financial_accounts", { select: "name", id: "eq." + linkedAccountId, workspace_id: "eq." + body.workspaceId, workspace_type: "eq.personal", limit: "1" }))[0]?.name ?? "") : null,
       target_amount: String(target), current_amount: String(currentAmount),
       currency, target_date: targetDate,
     });
@@ -1413,10 +1415,11 @@ async function updatePersonalSavingsMode(request: Request, env: Env, goalId: str
     let currentAmount = 0;
     if (mode === "LINKED_ACCOUNT") {
       const accounts = await supabaseRequest<JsonRecord[]>(config, auth.token, "financial_accounts", {
-        select: "id,currency", id: "eq." + linkedAccountId, workspace_id: "eq." + goal.workspace_id,
+        select: "id,name,currency", id: "eq." + linkedAccountId, workspace_id: "eq." + goal.workspace_id,
         workspace_type: "eq.personal", limit: "1",
       });
       if (!accounts.length) return json({ error: "LINKED_ACCOUNT_NOT_FOUND" }, 404);
+      accountsName = String(accounts[0].name ?? "");
       const existing = await supabaseRequest<JsonRecord[]>(config, auth.token, "personal_savings_goals", {
         select: "currency", id: "eq." + goalId, limit: "1",
       });
@@ -1427,7 +1430,9 @@ async function updatePersonalSavingsMode(request: Request, env: Env, goalId: str
       currentAmount = Number(balances[0]?.balance ?? 0);
     }
     const rows = await personalRestMutation(config, auth.token, "personal_savings_goals", "PATCH", {
-      mode, linked_account_id: linkedAccountId, current_amount: String(currentAmount),
+      mode, linked_account_id: linkedAccountId,
+      linked_account_name: mode === "LINKED_ACCOUNT" ? String(accountsName ?? "") : null,
+      current_amount: String(currentAmount),
     }, { id: "eq." + goalId });
     if (!rows[0]) return json({ error: "SAVINGS_GOAL_NOT_FOUND" }, 404);
     return json(rows[0]);
