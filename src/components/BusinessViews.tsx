@@ -33,6 +33,7 @@ import type { ModalKind } from './SpaceModals.tsx';
 import type { BusinessSupplier, UpsertBusinessSupplierInput } from '../repositories/business-suppliers.repository.ts';
 import type { UpsertProjectBudgetInput } from '../repositories/business-project-budgets.repository.ts';
 import type { RecordRecurringExpenseResult, UpsertRecurringExpenseInput } from '../repositories/business-recurring-expenses.repository.ts';
+import type { CreateBusinessWorkspaceInvitationInput, CreateBusinessWorkspaceInvitationResult } from '../repositories/business-team.repository.ts';
 import {
   EmptyState,
   ModuleErrorState,
