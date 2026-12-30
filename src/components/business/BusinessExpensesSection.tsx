@@ -326,7 +326,7 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
                           </td>
                           <td className="py-3 px-4 min-w-[220px]">
                             {(() => {
-                              const options = scopedProjectBudgets.filter((budget) => budget.activityId === e.activityId && budget.currency === e.currency && budget.status !== 'archived');
+                              const options = scopedProjectBudgets.filter((budget) => budget.activityId === e.activityId && budget.currency === e.currency && (budget.status !== 'archived' || budget.id === e.projectBudgetId));
                               const selection = expenseBudgetSelections[e.id] ?? { budgetId: e.projectBudgetId ?? '', lineId: e.projectBudgetLineId ?? '' };
                               const selectedBudget = options.find((budget) => budget.id === selection.budgetId);
                               const alreadySaved = (selection.budgetId || null) === (e.projectBudgetId ?? null) && (selection.lineId || null) === (e.projectBudgetLineId ?? null);
