@@ -20,6 +20,10 @@ import type {
   SupplierProfile,
   TaxCalendarItem,
   TeamMember,
+  BusinessWorkspaceInvitation,
+  BusinessTeamCapabilities,
+  ActivityMemberRole,
+  WorkspaceMemberRole,
   TransactionChannel,
   TransactionEntry,
 } from '../shared/types.ts';
