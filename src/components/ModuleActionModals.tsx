@@ -1668,6 +1668,21 @@ export const BusinessExpenseModal: React.FC<{
       return;
     }
 
+    if (expenseCurrency === 'XOF' && !Number.isInteger(validation.data.amount)) {
+      setError('Les montants en FCFA doivent être des nombres entiers.');
+      return;
+    }
+    if (expenseCurrency !== 'XOF' && Math.abs(validation.data.amount * 100 - Math.round(validation.data.amount * 100)) > 0.000001) {
+      setError('Les montants en EUR ou USD doivent être limités à deux décimales.');
+      return;
+    }
+    if (stage !== 'Dette fournisseur' && !accounts.some((account) =>
+      account.id === accountId && account.status !== 'ARCHIVÉ' && account.currency === expenseCurrency
+    )) {
+      setError('Sélectionnez un compte actif dans la devise de cette dépense.');
+      return;
+    }
+
     const payloadFingerprint = JSON.stringify({ ...validation.data, currency: expenseCurrency, accountId: stage === 'Dette fournisseur' ? null : accountId, projectBudgetId: projectBudgetId || null, projectBudgetLineId: projectBudgetLineId || null });
     if (idempotencyAttemptRef.current.fingerprint !== payloadFingerprint || !idempotencyAttemptRef.current.key) {
       idempotencyAttemptRef.current = { fingerprint: payloadFingerprint, key: crypto.randomUUID() };
