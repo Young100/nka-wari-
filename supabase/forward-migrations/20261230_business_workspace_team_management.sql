@@ -188,7 +188,7 @@ begin
   if actor_role<>'owner' and exists(
     select 1 from public.business_workspace_invitations i
     where i.workspace_id=target_workspace_id and i.email=clean_email
-      and i.status='pending' and i.role='admin'
+      and i.status='pending' and i.role='admin' and i.expires_at>now()
   ) then
     raise exception 'Only the workspace owner can replace an administrator invitation' using errcode='42501';
   end if;
