@@ -43,6 +43,7 @@ import {
 } from './AuthFormPrimitives.tsx';
 import { AuthTransitionScreen } from './AuthTransitionScreen.tsx';
 import {
+  getPendingInvitationPath,
   resolveAuthenticatedHomePath,
   resolvePostAuthDestination,
 } from '../../utils/space-routing.ts';
