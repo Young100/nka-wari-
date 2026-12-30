@@ -243,7 +243,12 @@ begin
   end if;
   select * into contribution_row from public.personal_savings_contributions
   where goal_id = goal_row.id and request_id = target_request_id;
-  if found then return contribution_row; end if;
+  if found then
+    if contribution_row.amount <> target_amount or contribution_row.note <> clean_note then
+      raise exception using errcode = '23505', message = 'SAVINGS_CONTRIBUTION_IDEMPOTENCY_CONFLICT';
+    end if;
+    return contribution_row;
+  end if;
   if goal_row.currency = 'XOF' and target_amount <> trunc(target_amount) then
     raise exception using errcode = '22023', message = 'XOF_AMOUNT_MUST_BE_INTEGER';
   end if;
