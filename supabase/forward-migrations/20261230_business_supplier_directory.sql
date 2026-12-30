@@ -114,7 +114,7 @@ begin
           where ep.expense_id = e.id and ep.currency = e.currency
         ) p on true
         where e.supplier_id = s.id and e.workspace_id = s.workspace_id
-          and e.status <> 'cancelled'
+          and e.status in ('payable','paid')
         group by e.currency
       ) totals
     ), '[]'::jsonb)
