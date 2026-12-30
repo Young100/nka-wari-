@@ -30,7 +30,7 @@ begin
   v_template_id := (template_result->>'id')::uuid;
   template_replay := (public.upsert_business_recurring_expense(
     workspace,activity,null,'Loyer bureau','SCI Test','Loyers & charges',
-    125000,'XOF','Mensuel',due_date,'active',
+    125000,'XOF','Mensuel',v_due_date,'active',
     '50000000-0000-0000-0000-000000000001'
   )->>'id')::uuid;
   if v_template_id is null or v_template_id<>template_replay then
