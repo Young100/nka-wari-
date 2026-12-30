@@ -38,6 +38,17 @@ Les chemins non implémentés retombent sur `API_ENDPOINT_NOT_IMPLEMENTED` (501)
 
 Dans `loadOperationsModule`, le chemin authentifié charge le snapshot personnel et les dépenses professionnelles. Il ne charge pas de snapshot CRM/facturation, faute de repository métier authentifié. Les états des contacts, devis, factures et paiements ne sont donc pas alimentés depuis une source persistante.
 
+### Modules visibles mais sans données authentifiées persistantes
+
+Le contrôleur réserve plusieurs ensembles de données à la démonstration et les renvoie vides en mode authentifié lorsqu’aucun repository dédié n’existe. Cela concerne notamment :
+- budgets de projet ;
+- fournisseurs et dépenses récurrentes ;
+- calendrier fiscal et équipe ;
+- abonnements et statuts de synchronisation ;
+- CRM, devis, factures, encaissements et journaux de relance.
+
+Ces écrans ne doivent pas être interprétés comme des modules métier prêts pour une exploitation réelle. Leur disponibilité doit être clairement distinguée du socle financier déjà persistant.
+
 ### Socle déjà présent
 
 - La création d’espace professionnel est câblée dans le Worker.
