@@ -6,16 +6,16 @@ declare
  first_result jsonb;
  replay_result jsonb;
  second_result jsonb;
- workspace_id uuid;
- activity_id uuid;
+ v_workspace_id uuid;
+ v_activity_id uuid;
 begin
  first_result := public.create_business_workspace(
   '20000000-0000-0000-0000-000000000001',
   'Atelier test', 'Entreprise Individuelle', 'IFU-TEST', 'RCCM-TEST',
   'Fabrication de meubles', 'Artisanat & métiers'
  );
- workspace_id := (first_result->>'id')::uuid;
- activity_id := (first_result->'activities'->0->>'id')::uuid;
+ v_workspace_id := (first_result->>'id')::uuid;
+ v_activity_id := (first_result->'activities'->0->>'id')::uuid;
 
  if first_result->>'name' <> 'Atelier test'
   or first_result->>'legalForm' <> 'Entreprise Individuelle'
@@ -25,17 +25,17 @@ begin
   raise exception 'Business workspace response did not preserve submitted fields';
  end if;
 
- if (select count(*) from public.workspace_members
-   where workspace_id=workspace_id and user_id=auth.uid()
+ if (select count(*) from public.workspace_members wm
+   where wm.workspace_id=v_workspace_id and wm.user_id=auth.uid()
     and role='owner' and status='active') <> 1 then
   raise exception 'Owner membership trigger did not provision the business owner';
  end if;
- if (select count(*) from public.business_activities where id=activity_id
-   and workspace_id=workspace_id and code='ACT-01') <> 1 then
+ if (select count(*) from public.business_activities where id=v_activity_id
+   and workspace_id=v_workspace_id and code='ACT-01') <> 1 then
   raise exception 'Initial business activity was not created correctly';
  end if;
- if (select count(*) from public.financial_accounts where workspace_id=workspace_id
-   and activity_id=activity_id and account_type='cash' and currency='XOF') <> 1 then
+ if (select count(*) from public.financial_accounts where workspace_id=v_workspace_id
+   and activity_id=v_activity_id and account_type='cash' and currency='XOF') <> 1 then
   raise exception 'Initial XOF cash account was not created';
  end if;
 
