@@ -116,7 +116,7 @@ const createDefaultModuleMap = (status: AsyncModuleStatus = 'idle'): ModuleLoadM
   businessOps: { status, error: null, retryable: true, updatedAt: null },
 });
 
-function ensurePersistentBusinessOperations(mode: 'DEMO' | 'AUTHENTICATED', operationsAvailable: boolean): void {
+export function ensurePersistentBusinessOperations(mode: 'DEMO' | 'AUTHENTICATED', operationsAvailable: boolean): void {
   if (mode === 'AUTHENTICATED' && !operationsAvailable) {
     throw new AppError(
       'Cette opération commerciale n’est pas encore reliée à un stockage persistant. Aucune donnée n’a été enregistrée. Les fonctions déjà disponibles restent accessibles.',
