@@ -102,7 +102,7 @@ begin
     'accounting.read','accounting.manage','accounting.export','reports.read','reports.export',
     'collaborators.read','collaborators.invite','collaborators.suspend','collaborators.permissions.manage',
     'activity.settings.read','activity.settings.manage','workspace.settings.read','workspace.settings.manage',
-    'subscriptions.manage','tax.read','tax.prepare','tax.export'
+    'tax.read','tax.prepare','tax.export'
   ]::text[]) then return false; end if;
 
   select wm.role,wm.permission_overrides into workspace_role,workspace_overrides
