@@ -55,7 +55,7 @@ begin
   if expense_id is null or expense_id<>replay_expense_id then
     raise exception 'Recurring expense occurrence replay created a different expense';
   end if;
-  if (select count(*) from public.business_recurring_expense_occurrences where template_id=template_id)<>1 then
+  if (select count(*) from public.business_recurring_expense_occurrences o where o.template_id=template_id)<>1 then
     raise exception 'Recurring occurrence was duplicated';
   end if;
   if not exists(select 1 from public.business_expenses e
