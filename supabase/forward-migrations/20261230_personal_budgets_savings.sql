@@ -182,7 +182,7 @@ returns public.personal_savings_contributions
 language plpgsql
 security invoker
 set search_path = ''
-as $contribution$$
+as $contribution$
 declare
   goal_row public.personal_savings_goals;
   contribution_row public.personal_savings_contributions;
@@ -220,7 +220,7 @@ begin
 
   return contribution_row;
 end;
-$$;
+$contribution$;
 
 revoke all on function public.add_personal_savings_contribution(uuid,numeric,text) from public, anon;
 grant execute on function public.add_personal_savings_contribution(uuid,numeric,text) to authenticated;
