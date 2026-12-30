@@ -2648,6 +2648,67 @@ export function useWorkspaceController(
     setFeedback({ kind: 'success', message: 'Rattachement budgétaire enregistré.' });
   }, [businessSpaces, expenses, isDemoMode, repositories]);
 
+  const handleUpsertRecurringExpense = useCallback(async (input: UpsertRecurringExpenseInput) => {
+    try {
+      const business = assertAccessibleBusinessWorkspace(businessSpaces, input.workspaceId);
+      const activityId = assertValidActivityIdForWorkspace(business, input.activityId);
+      if (!activityId) throw new AppError('Sélectionnez une activité valide pour cette charge récurrente.', { code: 'VALIDATION' });
+      const saved = await repositories.recurringExpenses.upsert({ ...input, activityId });
+      setRecurringExpenses((current) => [
+        ...(saved.status === 'archived' ? [] : [saved]),
+        ...current.filter((item) => item.id !== saved.id),
+      ]);
+      setFeedback({
+        kind: 'success',
+        message: saved.status === 'archived' ? 'Charge récurrente archivée.' : 'Modèle de charge récurrente enregistré.',
+      });
+      return saved;
+    } catch (error: unknown) {
+      const appError = normalizeAppError(error, 'Impossible d’enregistrer ce modèle de charge récurrente.');
+      setFeedback({ kind: 'error', message: appError.message });
+      throw appError;
+    }
+  }, [businessSpaces, repositories.recurringExpenses]);
+
+  const handleRecordRecurringExpense = useCallback(async (templateId: string) => {
+    const template = recurringExpenses.find((item) => item.id === templateId);
+    if (!template) throw new AppError('Modèle de charge récurrente introuvable.', { code: 'NOT_FOUND' });
+    const business = assertAccessibleBusinessWorkspace(businessSpaces, template.businessSpaceId);
+    const activityId = assertValidActivityIdForWorkspace(business, template.activityId);
+    if (activityId !== template.activityId) {
+      throw new AppError('Cette charge récurrente ne correspond plus à une activité accessible.', { code: 'VALIDATION' });
+    }
+    if (template.status !== 'active') {
+      throw new AppError('Cette charge récurrente est suspendue ou archivée.', { code: 'VALIDATION' });
+    }
+
+    const result = await repositories.recurringExpenses.recordDue(template, crypto.randomUUID());
+    const [templateRefresh, expenseRefresh] = await Promise.allSettled([
+      repositories.recurringExpenses.load(template.businessSpaceId),
+      repositories.expenses.loadBusinessExpenses(),
+    ]);
+    if (templateRefresh.status === 'fulfilled') {
+      setRecurringExpenses((current) => [
+        ...current.filter((item) => item.businessSpaceId !== template.businessSpaceId),
+        ...templateRefresh.value,
+      ]);
+    } else {
+      setRecurringExpenses((current) => current.map((item) => item.id === template.id
+        ? { ...item, nextDueDate: result.nextDueDate, lastExpenseId: result.expenseId, lastRecordedAt: new Date().toISOString() }
+        : item));
+    }
+    if (expenseRefresh.status === 'fulfilled') setExpenses(expenseRefresh.value);
+
+    const refreshWarning = expenseRefresh.status === 'rejected' || templateRefresh.status === 'rejected';
+    setFeedback({
+      kind: refreshWarning ? 'error' : 'success',
+      message: refreshWarning
+        ? 'L’échéance a bien été enregistrée comme dette fournisseur, sans débit automatique. L’actualisation des données a échoué ; rechargez le module avant une nouvelle action.'
+        : `Échéance du ${result.dueDate} enregistrée comme dette fournisseur. Aucun compte n’a été débité.`,
+    });
+    return result;
+  }, [businessSpaces, recurringExpenses, repositories]);
+
   const handleAddBusinessExpense = useCallback(
     async (payload: {
       workspaceId: string;
@@ -2945,6 +3006,8 @@ export function useWorkspaceController(
     handleArchiveBusinessSupplier,
     handleUpsertProjectBudget,
     handleAssignExpenseToProjectBudget,
+    handleUpsertRecurringExpense,
+    handleRecordRecurringExpense,
     handlePayBusinessExpense,
     handleCancelBusinessExpense,
     handleApproveReminder,
