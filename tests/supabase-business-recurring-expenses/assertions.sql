@@ -5,7 +5,7 @@ declare
   activity uuid := '40000000-0000-0000-0000-000000000001';
   other_workspace uuid := '30000000-0000-0000-0000-000000000002';
   other_activity uuid := '40000000-0000-0000-0000-000000000002';
-  due_date date := (date_trunc('month',current_date)::date - 1);
+  v_due_date date := (date_trunc('month',current_date)::date - 1);
   v_template_id uuid;
   template_replay uuid;
   expense_id uuid;
@@ -24,7 +24,7 @@ begin
 
   template_result := public.upsert_business_recurring_expense(
     workspace,activity,null,'Loyer bureau','SCI Test','Loyers & charges',
-    125000,'XOF','Mensuel',due_date,'active',
+    125000,'XOF','Mensuel',v_due_date,'active',
     '50000000-0000-0000-0000-000000000001'
   );
   v_template_id := (template_result->>'id')::uuid;
@@ -60,7 +60,7 @@ begin
   if not exists(select 1 from public.business_expenses e
     where e.id=expense_id and e.workspace_id=workspace and e.activity_id=activity
       and e.status='payable' and e.requested_status='payable'
-      and e.amount=125000 and e.currency='XOF' and e.due_date=due_date) then
+      and e.amount=125000 and e.currency='XOF' and e.due_date=v_due_date) then
     raise exception 'A recurring occurrence must create one payable expense with the template values';
   end if;
   if exists(select 1 from public.transactions) or exists(select 1 from public.transaction_entries) then
