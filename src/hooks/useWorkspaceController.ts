@@ -2720,7 +2720,7 @@ export function useWorkspaceController(
         message: `La dépense « ${payload.label} » (${payload.stage}) a bien été enregistrée.`,
       });
     },
-    [businessSpaces, repositories]
+    [businessSpaces, isDemoMode, repositories]
   );
 
   const handlePayBusinessExpense = useCallback(
