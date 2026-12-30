@@ -1,5 +1,6 @@
 import type { ApiService } from '../services/api.service.ts';
 import { AppError } from '../utils/errors.ts';
+import type { SupplierProfile } from '../shared/types.ts';
 
 export interface BusinessSupplierBalance {
   currency: 'XOF' | 'EUR' | 'USD';
@@ -140,7 +141,30 @@ export class AuthenticatedBusinessSuppliersRepository implements BusinessSupplie
 }
 
 export class DemoBusinessSuppliersRepository implements BusinessSuppliersRepository {
-  private suppliers: BusinessSupplier[] = [];
+  private suppliers: BusinessSupplier[];
+
+  constructor(initial: SupplierProfile[] = []) {
+    const now = new Date().toISOString();
+    this.suppliers = initial.map((supplier) => ({
+      id: supplier.id,
+      businessSpaceId: supplier.businessSpaceId,
+      name: supplier.name,
+      category: supplier.category || null,
+      phone: supplier.phone || null,
+      email: null,
+      city: supplier.city || null,
+      notes: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      balances: [{
+        currency: supplier.currency,
+        totalAmount: supplier.totalAmount,
+        paidAmount: supplier.paidAmount,
+        remainingAmount: Math.max(0, supplier.totalAmount - supplier.paidAmount),
+      }],
+    }));
+  }
 
   async load(businessSpaceId: string): Promise<BusinessSupplier[]> {
     return this.suppliers.filter((supplier) => supplier.businessSpaceId === businessSpaceId && !supplier.archivedAt)
