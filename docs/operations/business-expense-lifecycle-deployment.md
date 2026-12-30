@@ -1,16 +1,17 @@
 # Déploiement contrôlé — cycle des dépenses professionnelles
 
-> Statut au 30 décembre 2026 : préparation uniquement. Ce document n'autorise ni l'application de la migration, ni la fusion de la PR, ni le déploiement Cloudflare.
+> Statut mis à jour le 30 décembre 2026 : migration appliquée et contrôlée sur Supabase production. La fusion de la PR et le déploiement Cloudflare restent des actions distinctes, non autorisées par ce document.
 
 ## 1. État de production vérifié en lecture seule
 
 Projet Supabase `nka wari` — ref `mpsbzyiewkfanjmisogt` :
 - PostgreSQL `17.12.0.002`, projet `ACTIVE_HEALTHY`.
-- 35 migrations enregistrées; dernière version `20261229173516` (`transfer_receipt_reference_codes`).
-- 11 tables de base dans `public`.
-- Les objets `public.business_suppliers`, `public.business_expenses`, `public.business_expense_payments` et les trois RPC de dépenses sont absents.
-- Les fonctions existantes `app_private.get_account_reserved_outgoing(uuid)` et `app_private.guard_transfer_overdraft()` existent déjà et sont utilisées par deux triggers : `guard_interspace_transfer_overdraft` et `zz_guard_internal_transfer_overdraft`.
-- Le projet n'a reçu aucune modification de cette migration.
+- PostgreSQL `17.12`; projet `ACTIVE_HEALTHY`.
+- 36 migrations enregistrées; dernière version `20261230015436` (`business_expense_lifecycle`).
+- Les tables `business_suppliers`, `business_expenses`, `business_expense_payments` et les RPC `create_business_expense`, `pay_business_expense`, `cancel_business_expense` sont présentes.
+- RLS est activé sur les trois tables; les appels de création/paiement sont refusés à `anon` et accordés à `authenticated`.
+- La fonction de réservation et la protection des comptes sont présentes; les triggers de protection des transferts internes et interespaces sont préservés.
+- Contrôle post-migration : les trois tables contiennent zéro ligne; aucune dépense, aucun paiement et aucune transaction financière n'ont été créés par la migration.
 
 La migration candidate est `supabase/forward-migrations/20261229_business_expense_lifecycle.sql`. Elle est volontairement séparée de `supabase/migrations/`, car les corps de toute la chaîne historique n'ont pas été récupérés et reconstruits de manière canonique.
 
@@ -73,15 +74,16 @@ select
 
 Attendu au préflight actuel : PostgreSQL 17.x, trois tables de dépenses absentes, deux fonctions existantes présentes, 35 migrations et version maximale `20261229173516`. Si une valeur diffère, arrêter et réconcilier l'état avant toute écriture.
 
-## 4. Ordre de livraison — après autorisation explicite
+## 4. État de livraison et étapes restantes
 
-1. Vérifier que la sauvegarde de l'étape 2 est terminée, lisible et copiée en lieu sûr.
-2. Vérifier que la PR #58 cible toujours `release/mvp-preview`, que le commit applicatif est celui testé et que les contrôles CI requis sont verts.
-3. Appliquer le SQL exact de `20261229_business_expense_lifecycle.sql` au projet `mpsbzyiewkfanjmisogt` via une migration enregistrée (pas un collage manuel non tracé dans SQL Editor). Utiliser le nom `business_expense_lifecycle`. Ne pas rejouer les migrations historiques `0002` à `0007`, déjà enregistrées en production.
-4. Vérifier immédiatement les objets, RLS, politiques, privilèges, triggers et l'entrée de migration avant de déployer le client.
-5. Fusionner la PR #58, puis déployer le Worker/frontend seulement après confirmation des contrôles post-migration.
-6. Faire les smoke tests sans créer de fausses transactions financières dans les comptes réels. Tout test d'écriture doit utiliser un espace de test dédié et une autorisation distincte.
-7. Surveiller les erreurs Postgres/Worker et vérifier que le solde disponible et les transferts existants restent corrects.
+1. Sauvegarde logique complète créée le 30-12-2026, archive lisible par `pg_restore --list`, schéma exporté; les deux fichiers ont été copiés dans `Download/Nka-Wari-Backups/` et les SHA-256 des copies correspondent aux originaux. Une restauration complète de répétition n'a toutefois pas été effectuée.
+2. Migration `business_expense_lifecycle` appliquée via migration enregistrée Supabase le 30-12-2026; version enregistrée `20261230015436`.
+3. Contrôles post-migration réussis : trois tables et trois RPC présentes, RLS activé, `anon` sans EXECUTE sur les RPC de création/paiement, `authenticated` autorisé, triggers de protection existants préservés, tables métier encore vides.
+4. PR #58 cible `release/mvp-preview`; le dernier état consulté est ouvert, en brouillon, mergeable, branche head `fix/business-expense-lifecycle-supabase`. La validation applicative CI #151 est verte sur le commit applicatif `da1f1fb423d2b33b665b6bc5628b065f1e9b8782`; les derniers commits documentaires n'ont pas relancé ce workflow.
+5. Le bot Cloudflare a signalé un déploiement de **preview PR** pour le commit `3eb309af28b8322b3dc39f1b7e3d314a91d6e0a7`. Ce n'est pas un déploiement de production.
+6. Après revue finale de la PR et confirmation de la base cible, fusionner la PR #58. Le déploiement Cloudflare de production reste une opération séparée et nécessite une autorisation distincte.
+7. Effectuer les smoke tests fonctionnels dans un espace de test dédié, sans créer de fausses transactions dans les comptes réels. Tout test d'écriture en production nécessite une autorisation distincte.
+8. Surveiller les erreurs Postgres/Worker et vérifier que le solde disponible et les transferts existants restent corrects.
 
 ## 5. Vérification post-migration — lecture seule
 
@@ -156,4 +158,4 @@ Leaked-password protection remains a separate Auth configuration improvement. Re
 
 ## 8. Explicit release gates
 
-No production migration, PR merge, or Cloudflare deployment is authorized by this runbook alone. Each is a separate release action and must be explicitly approved.
+The production database migration was explicitly authorized and applied on 2026-12-30. The PR merge and Cloudflare production deployment remain separate actions and require their own explicit approval. The Cloudflare PR preview noted above is not production.
