@@ -2867,6 +2867,8 @@ export function useWorkspaceController(
     handleAddBusinessExpense,
     handleUpsertBusinessSupplier,
     handleArchiveBusinessSupplier,
+    handleUpsertProjectBudget,
+    handleAssignExpenseToProjectBudget,
     handlePayBusinessExpense,
     handleCancelBusinessExpense,
     handleApproveReminder,
