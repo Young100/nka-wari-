@@ -1129,6 +1129,18 @@ export function useWorkspaceController(
 
   const loadOperationsModule = useCallback(
     async (epoch: number): Promise<{ ok: boolean; error: string | null }> => {
+      let projectBudgetError: string | null = null;
+      try {
+        const spaces = await repositories.spaces.getBusinessSpaces();
+        const projectBudgetPages = await Promise.all(
+          spaces.map((space) => repositories.projectBudgets.load(space.id))
+        );
+        if (epoch !== sessionEpochRef.current) return { ok: false, error: null };
+        setProjectBudgets(projectBudgetPages.flat());
+      } catch (error: unknown) {
+        if (epoch !== sessionEpochRef.current) return { ok: false, error: null };
+        projectBudgetError = normalizeAppError(error, 'Impossible de charger les budgets projets professionnels.').message;
+      }
       if (repositories.personalOperations) {
         setModuleLoading(['budgets', 'savings']);
         const [personalResult, expensesResult] = await Promise.allSettled([
@@ -1169,7 +1181,7 @@ export function useWorkspaceController(
             businessOps: { status: 'error', error: appErr.message, retryable: appErr.retryable, updatedAt: prev.businessOps.updatedAt },
           }));
         }
-        return { ok: personalResult.status === 'fulfilled' && expensesResult.status === 'fulfilled', error: firstError };
+        return { ok: personalResult.status === 'fulfilled' && expensesResult.status === 'fulfilled' && !projectBudgetError, error: firstError ?? projectBudgetError };
       }
       if (!repositories.operations) {
         try {
