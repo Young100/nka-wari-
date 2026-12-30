@@ -63,8 +63,8 @@ Routes authentifiées prévues :
 - L’ajout d’un rattachement à une dépense se fait dans le flux de création de dépense existant ; le changement ultérieur doit être une action dédiée et autorisée, journalisable et idempotente.
 
 Les contrôles d’autorisation s’appuient sur les permissions existantes de l’activité :
-- lecture : `transactions.read` / permission de lecture métier équivalente validée dans le schéma courant ;
-- création/modification de budget et rattachement : permission existante `transactions.create` sur l’activité correspondante.
+- lecture : `budgets.read` ;
+- création/modification de budget et rattachement : permission existante `budgets.manage` sur l’activité correspondante.
 Aucune confiance accordée au workspace ou à l’activité fournis par le navigateur sans vérification serveur.
 
 ## Sécurité PostgreSQL
@@ -93,7 +93,7 @@ Aucune confiance accordée au workspace ou à l’activité fournis par le navig
 3. Création, modification et archivage de budgets/lignes.
 4. Rejet d’une ligne d’une autre activité, d’un autre workspace ou d’une autre devise.
 5. Rejet explicite des rattachements inter-workspaces, inter-activités et inter-devises ; vérification des privilèges Data API et des appels anonymes.
-6. Contrôle des permissions `transactions.read` / `transactions.create` dans le contrat serveur ; l’authentification et les permissions effectives doivent également être vérifiées sur un environnement Supabase de test avant migration de production.
+6. Contrôle des permissions `budgets.read` / `budgets.manage` dans le contrat serveur ; l’authentification et les permissions effectives doivent également être vérifiées sur un environnement Supabase de test avant migration de production.
 7. Réalisé calculé à partir des dépenses non annulées, y compris engagées et payables.
 8. Disponibilité négative en cas de dépassement, agrégats XOF/EUR/USD indépendants.
 9. Rejeu idempotent sans double création ni double rattachement.
