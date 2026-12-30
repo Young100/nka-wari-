@@ -160,7 +160,7 @@ language plpgsql security definer
 set search_path to ''
 as $$
 declare actor_id uuid := (select auth.uid());
-declare budget_id uuid;
+declare v_budget_id uuid;
 declare line jsonb;
 declare line_id uuid;
 declare clean_title text := btrim(coalesce(target_title,''));
@@ -205,17 +205,17 @@ begin
     ) values (
       target_workspace_id,'business',target_activity_id,clean_title,
       nullif(btrim(coalesce(target_client_name,'')),''),target_currency,target_status,actor_id
-    ) returning id into budget_id;
+    ) returning id into v_budget_id;
   else
-    select id into budget_id from public.business_project_budgets
+    select id into v_budget_id from public.business_project_budgets
       where id=target_budget_id and workspace_id=target_workspace_id
         and activity_id=target_activity_id and currency=target_currency
       for update;
-    if budget_id is null then raise exception 'Project budget not found' using errcode='P0002'; end if;
+    if v_budget_id is null then raise exception 'Project budget not found' using errcode='P0002'; end if;
     update public.business_project_budgets set
       title=clean_title,client_name=nullif(btrim(coalesce(target_client_name,'')),''),
       status=target_status,updated_at=now()
-      where id=budget_id;
+      where id=v_budget_id;
   end if;
 
   for line in select value from jsonb_array_elements(target_lines)
@@ -230,7 +230,7 @@ begin
     if line_id is null then
       insert into public.business_project_budget_lines(
         budget_id,workspace_id,activity_id,currency,label,allocated_amount,sort_order
-      ) values (budget_id,target_workspace_id,target_activity_id,target_currency,
+      ) values (v_budget_id,target_workspace_id,target_activity_id,target_currency,
         btrim(line->>'label'),(line->>'allocated_amount')::numeric,
         coalesce((line->>'sort_order')::integer,line_count))
       returning id into line_id;
@@ -248,7 +248,7 @@ begin
 
   -- Delete omitted lines only when they have no linked expenses. FK RESTRICT is the final guard.
   delete from public.business_project_budget_lines l
-  where l.budget_id=budget_id
+  where l.budget_id=v_budget_id
     and not exists (
       select 1 from jsonb_array_elements(target_lines) j
       where nullif(j->>'id','')::uuid=l.id
@@ -256,7 +256,7 @@ begin
     and not exists(select 1 from public.business_expenses e where e.project_budget_line_id=l.id);
 
   update public.business_project_budgets set updated_at=now() where id=budget_id;
-  return jsonb_build_object('id',budget_id,'saved',true);
+  return jsonb_build_object('id',v_budget_id,'saved',true);
 end;
 $$;
 
