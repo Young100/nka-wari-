@@ -147,6 +147,8 @@ interface BusinessViewsProps {
     channel: TransactionChannel;
     accountId?: string | null;
     idempotencyKey: string;
+    projectBudgetId?: string | null;
+    projectBudgetLineId?: string | null;
   }) => Promise<void> | void;
   onPayBusinessExpense: (expenseId: string, accountId: string, amount: number) => Promise<void> | void;
   onCancelBusinessExpense: (expenseId: string) => Promise<void> | void;
@@ -774,6 +776,8 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
         onClose={() => setExpenseModalOpen(false)}
         accounts={scopedAccounts}
         currency={business?.primaryCurrency ?? 'XOF'}
+        activityId={defaultActivityId}
+        projectBudgets={scopedProjectBudgets}
         onSave={onAddBusinessExpense}
       />
     </div>
