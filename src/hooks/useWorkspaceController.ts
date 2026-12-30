@@ -45,6 +45,7 @@ import type {
   TransactionEntry,
   TeamMember,
   BusinessWorkspaceInvitation,
+  BusinessTeamCapabilities,
   WorkspaceMemberRole,
   ActivityMemberRole,
 } from '../shared/types.ts';
@@ -826,6 +827,7 @@ export function useWorkspaceController(
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
   const [teamInvitations, setTeamInvitations] = useState<BusinessWorkspaceInvitation[]>([]);
   const [teamErrorsByWorkspace, setTeamErrorsByWorkspace] = useState<Record<string, string>>({});
+  const [teamCapabilitiesByWorkspace, setTeamCapabilitiesByWorkspace] = useState<Record<string, BusinessTeamCapabilities>>({});
   const [reminderLogs, setReminderLogs] = useState<ReminderLogEntry[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
 
@@ -916,6 +918,7 @@ export function useWorkspaceController(
     setTeamMembers([]);
     setTeamInvitations([]);
     setTeamErrorsByWorkspace({});
+    setTeamCapabilitiesByWorkspace({});
     setReminderLogs([]);
     setNotifications([]);
   }, []);
@@ -963,6 +966,7 @@ export function useWorkspaceController(
     setTeamMembers(DEMO_TEAM);
     setTeamInvitations([]);
     setTeamErrorsByWorkspace({});
+    setTeamCapabilitiesByWorkspace(Object.fromEntries(businessSpaces.map((space) => [space.id, { invite: true, suspend: true, managePermissions: true }])));
     setReminderLogs(DEMO_REMINDER_LOGS);
     setNotifications(DEMO_NOTIFICATIONS);
     setModuleStates({
@@ -1156,12 +1160,14 @@ export function useWorkspaceController(
         if (epoch !== sessionEpochRef.current) return { ok: false, error: null };
         const members: TeamMember[] = [];
         const invitations: BusinessWorkspaceInvitation[] = [];
+        const capabilities: Record<string, BusinessTeamCapabilities> = {};
         const errors: Record<string, string> = {};
         results.forEach((result, index) => {
           const workspaceId = spaces[index]?.id;
           if (result.status === 'fulfilled') {
             members.push(...result.value.members);
             invitations.push(...result.value.invitations);
+            if (workspaceId) capabilities[workspaceId] = result.value.capabilities;
           } else if (workspaceId) {
             errors[workspaceId] = normalizeAppError(
               result.reason,
@@ -1174,6 +1180,7 @@ export function useWorkspaceController(
         setTeamMembers(members);
         setTeamInvitations(invitations);
         setTeamErrorsByWorkspace(errors);
+        setTeamCapabilitiesByWorkspace(capabilities);
         setModuleStates((prev) => ({
           ...prev,
           team: {
@@ -1190,6 +1197,7 @@ export function useWorkspaceController(
         setTeamMembers([]);
         setTeamInvitations([]);
         setTeamErrorsByWorkspace({});
+        setTeamCapabilitiesByWorkspace({});
         setModuleStates((prev) => ({
           ...prev,
           team: { status: 'error', error: appErr.message, retryable: appErr.retryable, updatedAt: prev.team.updatedAt },
@@ -2797,6 +2805,7 @@ export function useWorkspaceController(
         ...current.filter((invitation) => invitation.businessSpaceId !== workspaceId),
         ...data.invitations,
       ]);
+      setTeamCapabilitiesByWorkspace((current) => ({ ...current, [workspaceId]: data.capabilities }));
       setTeamErrorsByWorkspace((current) => {
         const next = { ...current };
         delete next[workspaceId];
@@ -3214,6 +3223,7 @@ export function useWorkspaceController(
     team: teamMembers,
     teamInvitations,
     teamErrorsByWorkspace,
+    teamCapabilitiesByWorkspace,
     subscriptions: isDemoMode ? DEMO_SUBSCRIPTIONS : [],
 
     // Mutations & Action states
