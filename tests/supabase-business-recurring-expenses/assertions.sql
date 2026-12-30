@@ -105,6 +105,42 @@ begin
   exception when sqlstate '23514' then null;
   end;
 
+  -- A non-month-end day anchor must survive February clamping and pause/resume edits.
+  template_result := public.upsert_business_recurring_expense(
+    workspace,activity,null,'Licence logicielle','Editeur Test','Logiciels',
+    1000,'XOF','Mensuel','2024-01-30'::date,'active',
+    '50000000-0000-0000-0000-000000000006'
+  );
+  v_template_id := (template_result->>'id')::uuid;
+  perform public.record_business_recurring_expense(
+    v_template_id,'2024-01-30'::date,'60000000-0000-0000-0000-000000000006'
+  );
+  if (select next_due_date from public.business_recurring_expenses where id=v_template_id)<>'2024-02-29'::date
+    or (select schedule_day from public.business_recurring_expenses where id=v_template_id)<>30
+    or (select is_month_end from public.business_recurring_expenses where id=v_template_id) then
+    raise exception 'Monthly day-30 anchor was not preserved after February clamping';
+  end if;
+  perform public.upsert_business_recurring_expense(
+    workspace,activity,v_template_id,'Licence logicielle','Editeur Test','Logiciels',
+    1000,'XOF','Mensuel','2024-02-29'::date,'paused',
+    '50000000-0000-0000-0000-000000000007'
+  );
+  perform public.upsert_business_recurring_expense(
+    workspace,activity,v_template_id,'Licence logicielle','Editeur Test','Logiciels',
+    1000,'XOF','Mensuel','2024-02-29'::date,'active',
+    '50000000-0000-0000-0000-000000000008'
+  );
+  if (select schedule_day from public.business_recurring_expenses where id=v_template_id)<>30
+    or (select is_month_end from public.business_recurring_expenses where id=v_template_id) then
+    raise exception 'Pause/resume changed the original recurrence calendar anchor';
+  end if;
+  perform public.record_business_recurring_expense(
+    v_template_id,'2024-02-29'::date,'60000000-0000-0000-0000-000000000007'
+  );
+  if (select next_due_date from public.business_recurring_expenses where id=v_template_id)<>'2024-03-30'::date then
+    raise exception 'Monthly day-30 recurrence drifted after pause/resume';
+  end if;
+
   -- A paused model remains visible but cannot create an expense.
   perform public.upsert_business_recurring_expense(
     workspace,activity,v_template_id,'Loyer bureau','SCI Test','Loyers & charges',
