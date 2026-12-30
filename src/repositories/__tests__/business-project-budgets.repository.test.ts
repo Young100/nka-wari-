@@ -58,6 +58,34 @@ test('authenticated project budget upsert re-reads the saved record before repor
   assert.equal((calls[0].options.body as { idempotencyKey: string }).idempotencyKey, 'request-1');
 });
 
+test('project budget creation reuses its hashed durable idempotency key after a lost response', async () => {
+  const storage = makeStorage();
+  const receivedKeys: string[] = [];
+  let firstAttempt = true;
+  const api = {
+    request: async (_path: string, options: { body?: { idempotencyKey: string } }) => {
+      receivedKeys.push(options.body!.idempotencyKey);
+      if (firstAttempt) {
+        firstAttempt = false;
+        throw new Error('network response lost');
+      }
+      return { id: 'budget-1' };
+    },
+    get: async () => [rawBudget],
+  } as unknown as ApiService;
+  const repository = new AuthenticatedBusinessProjectBudgetsRepository(api, storage);
+  const input = {
+    workspaceId: 'business-1', activityId: 'activity-1', title: 'Projet Alpha',
+    currency: 'XOF' as const, lines: [{ id: 'line-1', label: 'Matières premières', allocatedAmount: 100000 }],
+  };
+  await assert.rejects(repository.upsert(input), /network response lost/);
+  assert.equal(storage.values.size, 1);
+  await repository.upsert(input);
+  assert.equal(receivedKeys.length, 2);
+  assert.equal(receivedKeys[0], receivedKeys[1]);
+  assert.equal(storage.values.size, 0);
+});
+
 test('expense assignment uses the dedicated authenticated endpoint', async () => {
   let received: { path: string; body: unknown } | null = null;
   const api = {
