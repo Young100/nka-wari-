@@ -1121,7 +1121,7 @@ async function createBusinessExpense(request: Request, env: Env): Promise<Respon
       target_payment_account_id: paymentAccountId,
     });
     if (!isRecord(result) || typeof result.expense_id !== "string") return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
-    return json(result, budgetId !== null || result.idempotent_replay === true ? 200 : 201);
+    return json(result, 201);
   } catch (error) {
     return expenseError(error);
   }
@@ -1618,7 +1618,7 @@ async function upsertBusinessProjectBudget(request: Request, env: Env, budgetId:
       target_idempotency_key: body.idempotencyKey,
     });
     if (!isRecord(result) || typeof result.id !== "string") return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
-    return json(result, result.idempotent_replay === true ? 200 : 201);
+    return json(result, budgetId !== null || result.idempotent_replay === true ? 200 : 201);
   } catch (error) { return expenseError(error); }
 }
 
