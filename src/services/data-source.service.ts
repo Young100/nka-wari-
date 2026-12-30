@@ -141,7 +141,7 @@ export function createWorkspaceRepositories(
       accounts: new DemoAccountsRepository(store),
       ledger: new DemoLedgerRepository(store),
       expenses: new DemoBusinessExpensesRepository(store),
-      suppliers: new DemoBusinessSuppliersRepository(),
+      suppliers: new DemoBusinessSuppliersRepository(DEMO_SUPPLIERS),
     };
   }
 
