@@ -2761,12 +2761,28 @@ export function useWorkspaceController(
 
   const handleCancelBusinessExpense = useCallback(
     async (expenseId: string) => {
+      const affectedExpense = expenses.find((expense) => expense.id === expenseId);
       await repositories.expenses.cancelBusinessExpense(expenseId);
-      const refreshed = await repositories.expenses.loadBusinessExpenses();
-      setExpenses(refreshed);
+      const refreshedExpenses = await repositories.expenses.loadBusinessExpenses();
+      setExpenses(refreshedExpenses);
+      if (affectedExpense?.projectBudgetId) {
+        try {
+          const refreshedBudgets = await repositories.projectBudgets.load(affectedExpense.businessSpaceId);
+          setProjectBudgets((current) => [
+            ...current.filter((budget) => budget.businessSpaceId !== affectedExpense.businessSpaceId),
+            ...refreshedBudgets,
+          ]);
+        } catch {
+          setFeedback({
+            kind: 'warning',
+            message: 'La dépense a été annulée, mais les totaux du budget projet n’ont pas pu être actualisés.',
+          });
+          return;
+        }
+      }
       setFeedback({ kind: 'success', message: 'La dépense a été annulée et sa réservation éventuelle a été libérée.' });
     },
-    [repositories]
+    [expenses, repositories]
   );
 
   const handleApproveReminder = useCallback(
