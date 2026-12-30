@@ -32,7 +32,7 @@ create table if not exists public.business_project_budget_lines (
   allocated_amount numeric(20,4) not null check (allocated_amount > 0),
   constraint business_project_budget_lines_currency_precision_check
     check ((currency='XOF' and allocated_amount=trunc(allocated_amount))
-      or (currency<>'XOF' and allocated_amount=round(allocated_amount,2)),
+      or (currency<>'XOF' and allocated_amount=round(allocated_amount,2))),
   sort_order integer not null default 0,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
