@@ -1376,10 +1376,12 @@ async function addPersonalSavingsContribution(request: Request, env: Env, goalId
   if (!isRecord(body)) return json({ error: "INVALID_REQUEST" }, 400);
   const amount = Number(body.amount);
   const note = typeof body.note === "string" ? body.note.trim() : "Versement d’épargne";
+  const requestId = validUuid(body.requestId) ? body.requestId : null;
+  if (!requestId) return json({ error: "INVALID_REQUEST_ID" }, 400);
   if (!Number.isFinite(amount) || amount <= 0 || amount > 9_999_999_999_999_999.99 || note.length > 240) return json({ error: "INVALID_CONTRIBUTION_FIELDS" }, 400);
   try {
     const result = await supabaseRpc(config, auth.token, "add_personal_savings_contribution", {
-      target_goal_id: goalId, target_amount: String(amount), target_note: note || "Versement d’épargne",
+      target_goal_id: goalId, target_amount: String(amount), target_note: note || "Versement d’épargne", target_request_id: requestId,
     });
     if (!isRecord(result) || typeof result.id !== "string") return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
     return json(result, 201);
