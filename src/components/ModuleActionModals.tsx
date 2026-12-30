@@ -132,7 +132,7 @@ export const BudgetModal: React.FC<{
           if (validation.data.periodKind === 'Semaine') {
             const monday = new Date(now);
             monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-            const label = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: 'long' }).format(monday);
+            const label = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' }).format(monday);
             return `Semaine du ${label}`;
           }
           return `Année ${now.getFullYear()}`;
