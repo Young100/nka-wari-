@@ -2845,7 +2845,7 @@ export function useWorkspaceController(
       });
       const refreshWarning = await refreshTeamForWorkspace(business.id);
       setFeedback({
-        kind: refreshWarning || !result.emailSent ? 'error' : 'success',
+        kind: refreshWarning ? 'error' : result.emailSent ? 'success' : 'warning',
         message: refreshWarning
           ? 'Invitation créée. Le lien reste disponible, mais la liste des invitations n’a pas pu être actualisée.'
           : result.emailSent
