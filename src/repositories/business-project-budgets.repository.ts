@@ -75,6 +75,7 @@ function mapBudget(row: RawBudget): ProjectBudget {
     clientName: row.client_name ?? '',
     totalAllocated: lines.reduce((sum, line) => sum + line.allocated, 0),
     currency: row.currency,
+    status: row.status,
     lines,
   };
 }
