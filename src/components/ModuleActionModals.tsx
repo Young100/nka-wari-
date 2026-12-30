@@ -281,26 +281,6 @@ export const BudgetModal: React.FC<{
             />
             <span>Reporter le solde restant à la fin de la période</span>
           </label>
-          {activityId && projectBudgets.some((budget) => budget.activityId === activityId && budget.currency === currency && budget.status !== 'archived') && (
-            <div className="space-y-2 rounded-lg border border-[#E4E7EC] dark:border-[#29384A] p-3">
-              <p className="text-xs font-semibold text-[#172A3A] dark:text-[#F8FAFC]">Rattacher à un projet (facultatif)</p>
-              <select value={projectBudgetId} disabled={submitting}
-                onChange={(event) => { setProjectBudgetId(event.target.value); setProjectBudgetLineId(''); }}
-                className={inputClass}>
-                <option value="">Aucun projet</option>
-                {projectBudgets.filter((budget) => budget.activityId === activityId && budget.currency === currency && budget.status !== 'archived')
-                  .map((budget) => <option key={budget.id} value={budget.id}>{budget.title}</option>)}
-              </select>
-              {projectBudgetId && (
-                <select value={projectBudgetLineId} disabled={submitting} onChange={(event) => setProjectBudgetLineId(event.target.value)} className={inputClass}>
-                  <option value="">Choisir une ligne budgétaire</option>
-                  {(projectBudgets.find((budget) => budget.id === projectBudgetId)?.lines ?? [])
-                    .map((line) => <option key={line.id} value={line.id}>{line.label}</option>)}
-                </select>
-              )}
-              <p className="text-[10px] text-[#667085]">Le rattachement ne crée aucune écriture supplémentaire. Le réalisé est calculé depuis le montant total de la dépense.</p>
-            </div>
-          )}
           <div className="flex justify-end gap-2 pt-3 border-t border-[#E4E7EC] dark:border-[#29384A]">
             <button
               type="button"
@@ -1824,6 +1804,26 @@ export const BusinessExpenseModal: React.FC<{
               {accounts.filter((account) => account.status !== 'ARCHIVÉ' && account.currency === currency).length === 0 && (
                 <p className="mt-1 text-[11px] text-[#B9314F]">Aucun compte actif disponible dans cette activité.</p>
               )}
+            </div>
+          )}
+          {activityId && projectBudgets.some((budget) => budget.activityId === activityId && budget.currency === currency && budget.status !== 'archived') && (
+            <div className="space-y-2 rounded-lg border border-[#E4E7EC] dark:border-[#29384A] p-3">
+              <p className="text-xs font-semibold text-[#172A3A] dark:text-[#F8FAFC]">Rattacher à un projet (facultatif)</p>
+              <select value={projectBudgetId} disabled={submitting}
+                onChange={(event) => { setProjectBudgetId(event.target.value); setProjectBudgetLineId(''); }}
+                className={inputClass}>
+                <option value="">Aucun projet</option>
+                {projectBudgets.filter((budget) => budget.activityId === activityId && budget.currency === currency && budget.status !== 'archived')
+                  .map((budget) => <option key={budget.id} value={budget.id}>{budget.title}</option>)}
+              </select>
+              {projectBudgetId && (
+                <select value={projectBudgetLineId} disabled={submitting} onChange={(event) => setProjectBudgetLineId(event.target.value)} className={inputClass}>
+                  <option value="">Choisir une ligne budgétaire</option>
+                  {(projectBudgets.find((budget) => budget.id === projectBudgetId)?.lines ?? [])
+                    .map((line) => <option key={line.id} value={line.id}>{line.label}</option>)}
+                </select>
+              )}
+              <p className="text-[10px] text-[#667085]">Le rattachement ne crée aucune écriture supplémentaire. Le réalisé est calculé depuis le montant total de la dépense.</p>
             </div>
           )}
           <div className="flex justify-end gap-2 pt-3 border-t border-[#E4E7EC] dark:border-[#29384A]">
