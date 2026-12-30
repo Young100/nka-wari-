@@ -310,6 +310,9 @@ begin
   if target_budget_id is null or target_line_id is null then
     raise exception 'Budget and line must both be provided' using errcode='22023';
   end if;
+  if expense_row.status='cancelled' then
+    raise exception 'Cancelled expenses cannot be assigned to a project budget' using errcode='23514';
+  end if;
   select * into budget_row from public.business_project_budgets
     where id=target_budget_id and workspace_id=expense_row.workspace_id
       and activity_id=expense_row.activity_id and currency=expense_row.currency
