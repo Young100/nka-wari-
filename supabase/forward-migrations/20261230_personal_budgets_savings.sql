@@ -177,8 +177,10 @@ revoke all on table public.personal_budgets from public, anon, authenticated, se
 revoke all on table public.personal_savings_goals from anon, authenticated, service_role;
 revoke all on table public.personal_savings_contributions from anon, authenticated, service_role;
 
-grant select, insert, update, delete on public.personal_budgets to authenticated;
-grant select, insert, update, delete on public.personal_savings_goals to authenticated;
+grant select, insert on public.personal_budgets to authenticated;
+grant select, insert on public.personal_savings_goals to authenticated;
+grant update (mode, linked_account_id, linked_account_name, current_amount, updated_at)
+  on public.personal_savings_goals to authenticated;
 grant select, insert on public.personal_savings_contributions to authenticated;
 
 create or replace function public.apply_personal_savings_contribution()
