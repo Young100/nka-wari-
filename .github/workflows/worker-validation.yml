@@ -67,6 +67,9 @@ jobs:
       - name: Test business expense lifecycle repository
         run: npm run test:expenses
 
+      - name: Test personal operations repository
+        run: npm run test:personal-operations
+
       - name: Test business expense SQL migration on isolated PostgreSQL
         env:
           PGPASSWORD: postgres
