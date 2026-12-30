@@ -115,7 +115,7 @@ begin
   if actor_id is null then raise exception 'Authentication required' using errcode='42501'; end if;
   if not exists(select 1 from public.workspaces w
     where w.id=target_workspace_id and w.type='business' and w.status='active')
-    or not app_private.has_permission('transactions.read',target_workspace_id,null) then
+    or not app_private.has_permission('budgets.read',target_workspace_id,null) then
     raise exception 'Business workspace is not accessible' using errcode='42501';
   end if;
 
@@ -143,7 +143,7 @@ begin
   into result
   from public.business_project_budgets b
   where b.workspace_id=target_workspace_id
-    and app_private.has_permission('transactions.read',b.workspace_id,b.activity_id);
+    and app_private.has_permission('budgets.read',b.workspace_id,b.activity_id);
   return result;
 end;
 $$;
@@ -184,7 +184,7 @@ begin
     or jsonb_array_length(target_lines) not between 1 and 100 then
     raise exception 'Invalid project budget payload' using errcode='22023';
   end if;
-  if not app_private.has_permission('transactions.create',target_workspace_id,target_activity_id)
+  if not app_private.has_permission('budgets.manage',target_workspace_id,target_activity_id)
     then raise exception 'Missing transactions.create permission' using errcode='42501'; end if;
   request_fingerprint:=md5(concat_ws('|',coalesce(target_budget_id::text,''),clean_title,
     coalesce(target_client_name,''),target_currency,target_status,target_lines::text));
@@ -287,7 +287,7 @@ begin
   if target_idempotency_key is null then raise exception 'Idempotency key required' using errcode='22023'; end if;
   select * into expense_row from public.business_expenses where id=target_expense_id for update;
   if not found then raise exception 'Business expense not found' using errcode='P0002'; end if;
-  if not app_private.has_permission('transactions.create',expense_row.workspace_id,expense_row.activity_id)
+  if not app_private.has_permission('budgets.manage',expense_row.workspace_id,expense_row.activity_id)
     then raise exception 'Missing transactions.create permission' using errcode='42501'; end if;
 
   request_fingerprint:=md5(concat_ws('|',target_expense_id::text,
