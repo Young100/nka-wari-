@@ -47,6 +47,9 @@ begin
 
   insert into public.business_activities(id, workspace_id, status)
   values (activity_id, '20000000-0000-0000-0000-000000000001', 'active');
+  insert into public.financial_accounts(id,workspace_id,workspace_type,activity_id,currency)
+  values('50000000-0000-4000-8000-000000000001','20000000-0000-0000-0000-000000000001',
+    'business',activity_id,'XOF');
 
   insert into public.business_expenses(
     workspace_id, workspace_type, activity_id, label, supplier_name, supplier_id,
@@ -56,7 +59,10 @@ begin
     ('20000000-0000-0000-0000-000000000001', 'business', activity_id, 'Achat XOF', 'Atelier Test SARL', supplier_id,
      'Services', 'MANUAL', 12000, 'XOF', 'payable', 'payable', null, null, gen_random_uuid(), '10000000-0000-0000-0000-000000000001'),
     ('20000000-0000-0000-0000-000000000001', 'business', activity_id, 'Achat EUR', 'Atelier Test SARL', supplier_id,
-     'Services', 'MANUAL', 25, 'EUR', 'payable', 'payable', null, null, gen_random_uuid(), '10000000-0000-0000-0000-000000000001');
+     'Services', 'MANUAL', 25, 'EUR', 'payable', 'payable', null, null, gen_random_uuid(), '10000000-0000-0000-0000-000000000001'),
+    ('20000000-0000-0000-0000-000000000001', 'business', activity_id, 'Engagement non dû', 'Atelier Test SARL', supplier_id,
+     'Services', 'MANUAL', 9000, 'XOF', 'committed', 'committed',
+     '50000000-0000-4000-8000-000000000001', null, gen_random_uuid(), '10000000-0000-0000-0000-000000000001');
 
   listed := public.list_business_suppliers('20000000-0000-0000-0000-000000000001');
   if not exists (
