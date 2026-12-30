@@ -136,3 +136,27 @@ La PR #66 (`fix/business-expense-pagination`) supprime la troncature silencieuse
 ### Conclusion
 
 Le parcours de configuration initiale et la création professionnelle sont cohérents avec la règle « un seul espace initial », et les contrôles de navigation ne substituent pas silencieusement un autre workspace. La PR #66 traite la limite de pagination. Les fonctionnalités métier CRM/facturation, gestion autonome des fournisseurs, budgets projet, dépenses récurrentes, calendrier fiscal, équipe et abonnements restent des chantiers distincts de persistance; ils ne doivent pas être présentés comme enregistrés tant que leur repository authentifié n'existe pas.
+
+
+## Quatrième passe — vérification des modules encore en attente
+
+Revue des composants d'interface professionnels et de leurs points d'entrée dans `BusinessViews`.
+
+- **Fournisseurs :** la liste affichée est une projection calculée depuis les dépenses et leurs paiements, regroupée par identifiant fournisseur et devise. Elle n'est pas un référentiel fournisseur CRUD indépendant. Cela évite un solde fournisseur maintenu en double, mais ne permet pas encore de gérer les coordonnées, catégories ou fiches fournisseurs autonomes.
+- **Charges récurrentes :** la sous-section reçoit une collection distincte, mais aucun repository authentifié ni action de création/modification n'est raccordé. Elle ne doit pas être considérée comme un échéancier persistant.
+- **Budgets projet :** les données sont utilisées comme projections dans les rapports/trésorerie, mais aucun stockage authentifié n'est raccordé.
+- **Calendrier fiscal :** l'interface indique explicitement un calendrier indicatif et que le dépôt fiscal reste externe. Les échéances ne sont pas présentées comme une déclaration ou un dépôt fiscal automatisé.
+- **Collaborateurs :** l'écran affiche les membres déjà rattachés et un état vide. Aucun parcours d'invitation ou de modification de permissions n'est raccordé à un repository authentifié dans ce flux.
+- **Abonnements :** l'écran est une consultation des informations disponibles et affiche un état vide si aucun abonnement n'est chargé; aucun achat ou changement de formule n'est déclenché depuis ce composant.
+- **Rapports :** les indicateurs de trésorerie sont calculés depuis les comptes et écritures chargés. Ils ne constituent pas une persistance indépendante.
+
+### Priorisation proposée pour la suite
+
+1. Référentiel fournisseurs autonome, en réutilisant les fournisseurs déjà créés par le cycle des dépenses et en ajoutant les coordonnées seulement après définition du modèle et des règles de confidentialité.
+2. Budgets de projet, car ils complètent le pilotage financier déjà affiché dans les rapports.
+3. Charges récurrentes, avec génération contrôlée d'une dépense réelle (jamais de débit automatique sans validation explicite).
+4. Collaborateurs/invitations, en s'appuyant sur le modèle de membres et permissions existant.
+5. Abonnements et intégrations de synchronisation, après définition des contrats de service.
+6. Calendrier fiscal : conserver le caractère indicatif et valider les échéances avec les sources officielles avant toute automatisation.
+
+Ces modules exigent des contrats de données et, pour plusieurs d'entre eux, des migrations SQL. Le présent audit ne modifie pas le schéma et n'autorise pas l'application de migrations en production.
