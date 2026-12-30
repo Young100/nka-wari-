@@ -75,8 +75,10 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
   const [supplierDraft, setSupplierDraft] = useState({ name: '', category: '', phone: '', email: '', city: '', notes: '' });
   const [supplierFormOpen, setSupplierFormOpen] = useState(false);
   const [supplierSaving, setSupplierSaving] = useState(false);
+  const [supplierError, setSupplierError] = useState<string | null>(null);
 
   const openSupplierForm = (supplier?: BusinessSupplier) => {
+    setSupplierError(null);
     setSupplierEditingId(supplier?.id ?? null);
     setSupplierDraft({
       name: supplier?.name ?? '', category: supplier?.category ?? '', phone: supplier?.phone ?? '',
@@ -94,6 +96,8 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
       setSupplierFormOpen(false);
       setSupplierEditingId(null);
       setSupplierDraft({ name: '', category: '', phone: '', email: '', city: '', notes: '' });
+    } catch (error: unknown) {
+      setSupplierError(error instanceof Error ? error.message : 'Impossible d’enregistrer cette fiche fournisseur.');
     } finally {
       setSupplierSaving(false);
     }
@@ -320,6 +324,8 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
                   <Plus className="h-3.5 w-3.5" /> Nouveau fournisseur
                 </button>
               </div>
+
+              {supplierError && <p role="alert" className="rounded-lg bg-[#B9314F]/10 px-3 py-2 text-xs text-[#B9314F]">{supplierError}</p>}
 
               {supplierFormOpen && (
                 <form onSubmit={(event) => void saveSupplier(event)}
