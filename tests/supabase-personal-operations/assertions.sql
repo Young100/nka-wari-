@@ -17,8 +17,8 @@ insert into public.financial_accounts(id,workspace_id,workspace_type,name,curren
 set role authenticated;
 select set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000001',false);
 
-insert into public.personal_budgets(workspace_id,name,category,allocated,currency,period,period_kind,alert_thresholds)
-values ('20000000-0000-0000-0000-000000000001','Courses','Alimentation',50000,'XOF','Décembre 2026','Mois',array['50','80','100','OVER']);
+insert into public.personal_budgets(workspace_id,name,category,allocated,currency,period,period_start,period_kind,alert_thresholds)
+values ('20000000-0000-0000-0000-000000000001','Courses','Alimentation',50000,'XOF','Décembre 2026','2026-12-01','Mois',array['50','80','100','OVER']);
 
 do $personal_scope_test$
 begin
@@ -26,20 +26,20 @@ begin
     raise exception 'Authenticated user cannot read their personal budget';
   end if;
   begin
-    insert into public.personal_budgets(workspace_id,category,allocated,currency,period,period_kind)
-    values ('20000000-0000-0000-0000-000000000002','Business',10000,'XOF','Décembre 2026','Mois');
+    insert into public.personal_budgets(workspace_id,category,allocated,currency,period,period_start,period_kind)
+    values ('20000000-0000-0000-0000-000000000002','Business',10000,'XOF','Décembre 2026','2026-12-01','Mois');
     raise exception 'Business workspace accepted a personal budget';
   exception when insufficient_privilege then null;
   end;
   begin
-    insert into public.personal_budgets(workspace_id,category,allocated,currency,period,period_kind)
-    values ('20000000-0000-0000-0000-000000000003','Other user',10000,'XOF','Décembre 2026','Mois');
+    insert into public.personal_budgets(workspace_id,category,allocated,currency,period,period_start,period_kind)
+    values ('20000000-0000-0000-0000-000000000003','Other user',10000,'XOF','Décembre 2026','2026-12-01','Mois');
     raise exception 'Cross-user workspace accepted a personal budget';
   exception when insufficient_privilege then null;
   end;
   begin
-    insert into public.personal_budgets(workspace_id,category,allocated,currency,period,period_kind)
-    values ('20000000-0000-0000-0000-000000000001','Invalid precision',100.25,'XOF','Décembre 2026','Mois');
+    insert into public.personal_budgets(workspace_id,category,allocated,currency,period,period_start,period_kind)
+    values ('20000000-0000-0000-0000-000000000001','Invalid precision',100.25,'XOF','Décembre 2026','2026-12-01','Mois');
     raise exception 'XOF budget accepted decimal amount';
   exception when check_violation then null;
   end;
