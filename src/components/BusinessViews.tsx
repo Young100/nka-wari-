@@ -118,6 +118,7 @@ interface BusinessViewsProps {
   teamError?: string | null;
   teamLoading?: boolean;
   teamCapabilities?: BusinessTeamCapabilities | null;
+  currentUserId?: string | null;
   subscriptions: SubscriptionPlan[];
   hideBalances: boolean;
   onToggleHideBalances: () => void;
@@ -195,6 +196,7 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
   teamError,
   teamLoading,
   teamCapabilities,
+  currentUserId,
   subscriptions,
   hideBalances,
   onToggleHideBalances,
@@ -713,6 +715,7 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
           teamError={teamError ?? null}
           teamLoading={Boolean(teamLoading)}
           capabilities={teamCapabilities ?? null}
+          currentUserId={currentUserId ?? null}
           onCreateInvitation={onCreateBusinessWorkspaceInvitation}
           onRevokeInvitation={onRevokeBusinessWorkspaceInvitation}
           onSetMemberStatus={onSetBusinessWorkspaceMemberStatus}
