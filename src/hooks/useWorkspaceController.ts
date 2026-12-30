@@ -67,6 +67,7 @@ import {
 } from '../schemas/transactions.schema.ts';
 import { AppError, normalizeAppError } from '../utils/errors.ts';
 import type { BusinessSupplier, UpsertBusinessSupplierInput } from '../repositories/business-suppliers.repository.ts';
+import type { UpsertProjectBudgetInput } from '../repositories/business-project-budgets.repository.ts';
 import { buildMonthlyEvolutionFromTransactions, formatMoney } from '../utils/format.ts';
 import { createTechnicalId } from '../utils/ids.ts';
 import { isValidBusinessReference } from '../utils/references.ts';
@@ -2579,6 +2580,48 @@ export function useWorkspaceController(
       throw appError;
     }
   }, [businessSpaces, repositories.suppliers]);
+
+  const handleUpsertProjectBudget = useCallback(async (input: UpsertProjectBudgetInput) => {
+    try {
+      const business = assertAccessibleBusinessWorkspace(businessSpaces, input.workspaceId);
+      const activityId = assertValidActivityIdForWorkspace(business, input.activityId);
+      if (!activityId) throw new AppError('Sélectionnez une activité valide pour ce budget.', { code: 'VALIDATION' });
+      const saved = await repositories.projectBudgets.upsert({ ...input, activityId });
+      setProjectBudgets((current) => [
+        saved,
+        ...current.filter((budget) => budget.id !== saved.id),
+      ]);
+      setFeedback({ kind: 'success', message: 'Budget projet enregistré.' });
+      return saved;
+    } catch (error: unknown) {
+      const appError = normalizeAppError(error, 'Impossible d’enregistrer le budget projet.');
+      setFeedback({ kind: 'error', message: appError.message });
+      throw appError;
+    }
+  }, [businessSpaces, repositories.projectBudgets]);
+
+  const handleAssignExpenseToProjectBudget = useCallback(async (
+    expenseId: string, budgetId: string | null, lineId: string | null
+  ) => {
+    const expense = expenses.find((item) => item.id === expenseId);
+    if (!expense) throw new AppError('Dépense introuvable.', { code: 'NOT_FOUND' });
+    if (!businessSpaces.some((space) => space.id === expense.businessSpaceId)) {
+      throw new AppError('Espace professionnel inaccessible.', { code: 'VALIDATION' });
+    }
+    await repositories.projectBudgets.assignExpense({
+      expenseId, budgetId, lineId, idempotencyKey: crypto.randomUUID(),
+    });
+    const [refreshedExpenses, refreshedBudgets] = await Promise.all([
+      repositories.expenses.loadBusinessExpenses(),
+      repositories.projectBudgets.load(expense.businessSpaceId),
+    ]);
+    setExpenses(refreshedExpenses);
+    setProjectBudgets((current) => [
+      ...current.filter((budget) => budget.businessSpaceId !== expense.businessSpaceId),
+      ...refreshedBudgets,
+    ]);
+    setFeedback({ kind: 'success', message: 'Rattachement budgétaire enregistré.' });
+  }, [businessSpaces, expenses, repositories]);
 
   const handleAddBusinessExpense = useCallback(
     async (payload: {
