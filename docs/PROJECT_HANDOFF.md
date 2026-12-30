@@ -252,7 +252,7 @@ Les consignes de travail à respecter sont les suivantes :
 
 | Date | Mise à jour |
 |---|---|
-| 2026-12-30 | Dossier de passation créé puis enrichi ; PR #71 : correction TypeScript (`e649df8`), CI a ensuite révélé des UUID de fixtures non conformes dans le test SQL équipe, corrigés sans toucher à la validation métier (`d60a0b5`) ; nouvelle CI en attente. |
+| 2026-12-30 | Dossier de passation créé puis enrichi ; PR #71 : correction TypeScript (`e649df8`), UUID de fixtures SQL non conformes corrigés (`d60a0b5`). La CI #477 a ensuite révélé une assertion de suspension exécutée sous le JWT du propriétaire au lieu du membre suspendu : le contrôle `has_permission` évalue le sujet JWT courant, le test était donc mal construit. Assertion corrigée en basculant le sujet sur l'invité suspendu, puis retour au propriétaire pour la réactivation. Commit `710d7e6`; CI #479 déclenchée et en attente. Aucun changement à la logique de production pour ce correctif de test. |
 
 ---
 
