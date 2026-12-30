@@ -12,12 +12,14 @@ create table if not exists public.personal_budgets (
   period_kind text not null check (period_kind in ('Semaine','Mois','Année')),
   rollover boolean not null default false,
   alert_threshold integer not null default 80 check (alert_threshold in (50,80,100)),
+  alert_thresholds text[] not null default array['50','80','100','OVER'],
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   constraint personal_budgets_name_length check (name is null or char_length(btrim(name)) between 1 and 120),
   constraint personal_budgets_category_length check (char_length(btrim(category)) between 1 and 80),
   constraint personal_budgets_period_length check (char_length(btrim(period)) between 1 and 60),
-  constraint personal_budgets_xof_integer check (currency <> 'XOF' or allocated = trunc(allocated))
+  constraint personal_budgets_xof_integer check (currency <> 'XOF' or allocated = trunc(allocated)),
+  constraint personal_budgets_alert_thresholds_check check (alert_thresholds <@ array['50','80','100','OVER']::text[] and cardinality(alert_thresholds) between 1 and 4)
 );
 
 create table if not exists public.personal_savings_goals (
