@@ -1,7 +1,9 @@
-name: Cloudflare Workers build
+name: Cloudflare Workers production deployment
 
 on:
   pull_request:
+    branches:
+      - release/mvp-preview
     paths:
       - "src/**"
       - "worker/**"
@@ -14,7 +16,7 @@ on:
       - ".github/workflows/cloudflare-workers.yml"
   push:
     branches:
-      - main
+      - release/mvp-preview
     paths:
       - "src/**"
       - "worker/**"
@@ -25,9 +27,18 @@ on:
       - "vite.config.ts"
       - "wrangler.jsonc"
       - ".github/workflows/cloudflare-workers.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nka-wari-cloudflare-production
+  cancel-in-progress: false
 
 jobs:
-  build:
+  validate:
+    name: Validate and build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -45,8 +56,36 @@ jobs:
       - name: PDF regression tests
         run: bun run test:pdf
 
+      - name: Business expense regression tests
+        run: bun run test:expenses
+
       - name: Build Vite assets
         run: bun run build
 
       - name: Validate and bundle Worker
         run: bunx wrangler deploy --dry-run
+
+  deploy:
+    name: Deploy production Worker
+    runs-on: ubuntu-latest
+    needs: validate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/mvp-preview' || github.event_name == 'workflow_dispatch'
+    environment: production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build Vite assets
+        run: bun run build
+
+      - name: Deploy Cloudflare Worker
+        run: bunx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
