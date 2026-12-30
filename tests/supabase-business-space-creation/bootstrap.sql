@@ -1,5 +1,7 @@
-create role authenticated;
-create role anon;
+do $ begin
+ if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated; end if;
+ if not exists(select 1 from pg_roles where rolname='anon') then create role anon; end if;
+end $;
 create schema auth;
 create schema app_private;
 
