@@ -1,5 +1,6 @@
 name: Worker validation
 # Expense lifecycle changes are covered by the same frontend and Worker validation gate.
+# Business-space creation SQL and form changes are part of the same validation gate.
 # Run after expense lifecycle type-safety corrections.
 
 on:
