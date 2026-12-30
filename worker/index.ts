@@ -1334,29 +1334,23 @@ async function createPersonalSavingsGoal(request: Request, env: Env): Promise<Re
   const currency = typeof body.currency === "string" ? body.currency.toUpperCase() : "XOF";
   const mode = body.mode === "LINKED_ACCOUNT" ? "LINKED_ACCOUNT" : body.mode === "VIRTUAL_ENVELOPE" ? "VIRTUAL_ENVELOPE" : "";
   const target = validMoney(body.targetAmount, currency);
-  const initial = body.initialCurrentAmount === undefined ? 0 : Number(body.initialCurrentAmount);
   const targetDate = typeof body.targetDate === "string" ? body.targetDate : "";
   const linkedAccountId = body.linkedAccountId === null ? null : body.linkedAccountId;
   if (!title || title.length > 120 || !mode || !target || !["XOF","EUR","USD"].includes(currency)
-    || !Number.isFinite(initial) || initial < 0 || (currency === "XOF" && !Number.isInteger(initial))
     || !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)
     || (mode === "LINKED_ACCOUNT" && !validUuid(linkedAccountId))
     || (mode === "VIRTUAL_ENVELOPE" && linkedAccountId !== null)) return json({ error: "INVALID_SAVINGS_FIELDS" }, 400);
   try {
     let currentAmount = 0;
-    let accountsName = "";
-    if (mode === "VIRTUAL_ENVELOPE") {
-      const contributions = await supabaseRequest<JsonRecord[]>(config, auth.token, "personal_savings_contributions", {
-        select: "amount", goal_id: "eq." + goalId, limit: "2000",
-      });
-      currentAmount = contributions.reduce((total, item) => total + Number(item.amount ?? 0), 0);
-    } else {
+    let linkedAccountName: string | null = null;
+    if (mode === "LINKED_ACCOUNT") {
       const accounts = await supabaseRequest<JsonRecord[]>(config, auth.token, "financial_accounts", {
         select: "id,name,currency", id: "eq." + linkedAccountId, workspace_id: "eq." + body.workspaceId,
         workspace_type: "eq.personal", limit: "1",
       });
       if (!accounts.length) return json({ error: "LINKED_ACCOUNT_NOT_FOUND" }, 404);
       if (accounts[0].currency !== currency) return json({ error: "LINKED_ACCOUNT_CURRENCY_MISMATCH" }, 400);
+      linkedAccountName = String(accounts[0].name ?? "");
       const balances = await supabaseRequest<JsonRecord[]>(config, auth.token, "account_balances", {
         select: "balance", financial_account_id: "eq." + linkedAccountId, limit: "1",
       });
@@ -1364,15 +1358,13 @@ async function createPersonalSavingsGoal(request: Request, env: Env): Promise<Re
     }
     const rows = await personalRestMutation(config, auth.token, "personal_savings_goals", "POST", {
       workspace_id: body.workspaceId, title, mode, linked_account_id: linkedAccountId,
-      linked_account_name: mode === "LINKED_ACCOUNT" ? String((await supabaseRequest<JsonRecord[]>(config, auth.token, "financial_accounts", { select: "name", id: "eq." + linkedAccountId, workspace_id: "eq." + body.workspaceId, workspace_type: "eq.personal", limit: "1" }))[0]?.name ?? "") : null,
-      target_amount: String(target), current_amount: String(currentAmount),
-      currency, target_date: targetDate,
+      linked_account_name: linkedAccountName, target_amount: String(target),
+      current_amount: String(currentAmount), currency, target_date: targetDate,
     });
     if (!rows[0]) return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
     return json(rows[0], 201);
   } catch (error) { return personalOperationError(error); }
 }
-
 async function addPersonalSavingsContribution(request: Request, env: Env, goalId: string): Promise<Response> {
   const config = readConfig(env);
   if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
@@ -1408,37 +1400,38 @@ async function updatePersonalSavingsMode(request: Request, env: Env, goalId: str
   if (mode === "LINKED_ACCOUNT" && !validUuid(linkedAccountId)) return json({ error: "INVALID_LINKED_ACCOUNT" }, 400);
   try {
     const goals = await supabaseRequest<JsonRecord[]>(config, auth.token, "personal_savings_goals", {
-      select: "id,workspace_id", id: "eq." + goalId, limit: "1",
+      select: "id,workspace_id,currency", id: "eq." + goalId, limit: "1",
     });
     const goal = goals[0];
     if (!goal || typeof goal.workspace_id !== "string") return json({ error: "SAVINGS_GOAL_NOT_FOUND" }, 404);
     let currentAmount = 0;
-    if (mode === "LINKED_ACCOUNT") {
+    let linkedAccountName: string | null = null;
+    if (mode === "VIRTUAL_ENVELOPE") {
+      const contributions = await supabaseRequest<JsonRecord[]>(config, auth.token, "personal_savings_contributions", {
+        select: "amount", goal_id: "eq." + goalId, limit: "2000",
+      });
+      currentAmount = contributions.reduce((total, item) => total + Number(item.amount ?? 0), 0);
+    } else {
       const accounts = await supabaseRequest<JsonRecord[]>(config, auth.token, "financial_accounts", {
         select: "id,name,currency", id: "eq." + linkedAccountId, workspace_id: "eq." + goal.workspace_id,
         workspace_type: "eq.personal", limit: "1",
       });
       if (!accounts.length) return json({ error: "LINKED_ACCOUNT_NOT_FOUND" }, 404);
-      accountsName = String(accounts[0].name ?? "");
-      const existing = await supabaseRequest<JsonRecord[]>(config, auth.token, "personal_savings_goals", {
-        select: "currency", id: "eq." + goalId, limit: "1",
-      });
-      if (accounts[0].currency !== existing[0]?.currency) return json({ error: "LINKED_ACCOUNT_CURRENCY_MISMATCH" }, 400);
+      if (accounts[0].currency !== goal.currency) return json({ error: "LINKED_ACCOUNT_CURRENCY_MISMATCH" }, 400);
+      linkedAccountName = String(accounts[0].name ?? "");
       const balances = await supabaseRequest<JsonRecord[]>(config, auth.token, "account_balances", {
         select: "balance", financial_account_id: "eq." + linkedAccountId, limit: "1",
       });
       currentAmount = Number(balances[0]?.balance ?? 0);
     }
     const rows = await personalRestMutation(config, auth.token, "personal_savings_goals", "PATCH", {
-      mode, linked_account_id: linkedAccountId,
-      linked_account_name: mode === "LINKED_ACCOUNT" ? String(accountsName ?? "") : null,
+      mode, linked_account_id: linkedAccountId, linked_account_name: linkedAccountName,
       current_amount: String(currentAmount),
     }, { id: "eq." + goalId });
     if (!rows[0]) return json({ error: "SAVINGS_GOAL_NOT_FOUND" }, 404);
     return json(rows[0]);
   } catch (error) { return personalOperationError(error); }
 }
-
 function getPublicConfig(env: Env): Response {
   const config = readConfig(env);
   if (!config) {
