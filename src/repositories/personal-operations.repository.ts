@@ -20,6 +20,7 @@ function toBudget(row: Record<string, unknown>): BudgetItem {
     spaceScope: 'PERSONAL',
     rollover: Boolean(row.rollover),
     alertThreshold: row.alert_threshold === 50 || row.alert_threshold === 100 ? row.alert_threshold : 80,
+    alertThresholds: Array.isArray(row.alert_thresholds) ? row.alert_thresholds.map(String).filter((value): value is '50' | '80' | '100' | 'OVER' => ['50','80','100','OVER'].includes(value)) : undefined,
   };
 }
 
@@ -90,6 +91,7 @@ export class AuthenticatedPersonalOperationsRepository {
       periodKind: input.periodKind ?? 'Mois',
       rollover: Boolean(input.rollover),
       alertThreshold: input.alertThreshold,
+      alertThresholds: input.alertThresholds ?? [50, 80, 100, 'OVER'],
     }, 'Impossible d’enregistrer ce budget.');
     return toBudget(row);
   }
