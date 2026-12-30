@@ -114,3 +114,26 @@ test('demo project budget updates cannot edit another workspace or reuse another
     title: 'Projet Alpha', currency: 'XOF', lines: [{ id: 'foreign-line', label: 'Test', allocatedAmount: 1 }],
   }), /Ligne budgétaire introuvable/);
 });
+
+test('demo expense allocation updates the derived project budget amount and detaches cleanly', async () => {
+  const initial: ProjectBudget[] = [{
+    id: 'budget-1', businessSpaceId: 'business-1', activityId: 'activity-1',
+    title: 'Projet Alpha', clientName: '', totalAllocated: 100000, currency: 'XOF',
+    lines: [{ id: 'line-1', label: 'Matières premières', allocated: 100000, spent: 0 }],
+  }];
+  const repository = new DemoBusinessProjectBudgetsRepository(initial);
+  const base = {
+    expenseId: 'expense-1', workspaceId: 'business-1', activityId: 'activity-1',
+    currency: 'XOF' as const, amount: 30000, idempotencyKey: '71000000-0000-4000-8000-000000000003',
+    previousBudgetId: null, previousLineId: null,
+  };
+  await repository.assignExpense({ ...base, budgetId: 'budget-1', lineId: 'line-1' });
+  let budgets = await repository.load('business-1');
+  assert.equal(budgets[0].lines[0].spent, 30000);
+  await repository.assignExpense({
+    ...base, budgetId: null, lineId: null,
+    previousBudgetId: 'budget-1', previousLineId: 'line-1',
+  });
+  budgets = await repository.load('business-1');
+  assert.equal(budgets[0].lines[0].spent, 0);
+});
