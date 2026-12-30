@@ -58,7 +58,7 @@ export function resolveAuthenticatedHomePath(spaces: UserSpacesSummary): string 
 export function getPendingInvitationPath(): string | null {
   if (typeof window === 'undefined') return null;
   try {
-    const value = window.localStorage.getItem(PENDING_INVITATION_PATH_KEY);
+    const value = window.sessionStorage.getItem(PENDING_INVITATION_PATH_KEY);
     if (!isSafeAppRedirectPath(value)) return null;
     const pathname = value.split('?')[0]?.split('#')[0] ?? value;
     const query = value.split('?')[1]?.split('#')[0] ?? '';
