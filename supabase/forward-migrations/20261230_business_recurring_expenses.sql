@@ -175,7 +175,7 @@ declare
   clean_supplier text := btrim(coalesce(target_supplier_name,''));
   clean_category text := btrim(coalesce(target_category,''));
   request_fingerprint text;
-  template_id uuid;
+  v_template_id uuid;
 begin
   if actor_id is null then raise exception 'Authentication required' using errcode='42501'; end if;
   if target_idempotency_key is null then raise exception 'Idempotency key required' using errcode='22023'; end if;
@@ -248,11 +248,11 @@ begin
     returning * into template_row;
   end if;
 
-  template_id:=template_row.id;
+  v_template_id:=template_row.id;
   insert into public.business_recurring_expense_requests(
     workspace_id,template_id,idempotency_key,request_fingerprint
-  ) values(target_workspace_id,template_id,target_idempotency_key,request_fingerprint);
-  return jsonb_build_object('id',template_id,'idempotent_replay',false);
+  ) values(target_workspace_id,v_template_id,target_idempotency_key,request_fingerprint);
+  return jsonb_build_object('id',v_template_id,'idempotent_replay',false);
 end;
 $$;
 
@@ -267,10 +267,10 @@ declare
   actor_id uuid := (select auth.uid());
   template_row public.business_recurring_expenses%rowtype;
   prior_occurrence public.business_recurring_expense_occurrences%rowtype;
-  expense_result jsonb;
-  created_expense_id uuid;
-  current_due_date date;
-  next_due_date date;
+  v_expense_result jsonb;
+  v_created_expense_id uuid;
+  v_current_due_date date;
+  v_next_due_date date;
 begin
   if actor_id is null then raise exception 'Authentication required' using errcode='42501'; end if;
   if target_idempotency_key is null then raise exception 'Idempotency key required' using errcode='22023'; end if;
@@ -301,35 +301,35 @@ begin
     raise exception 'This recurring expense is not due yet' using errcode='22023';
   end if;
 
-  current_due_date:=template_row.next_due_date;
-  next_due_date:=app_private.advance_business_recurring_due_date(
-    current_due_date,template_row.cadence,template_row.schedule_day,
+  v_current_due_date:=template_row.next_due_date;
+  v_next_due_date:=app_private.advance_business_recurring_due_date(
+    v_current_due_date,template_row.cadence,template_row.schedule_day,
     template_row.schedule_month,template_row.is_month_end
   );
 
-  expense_result:=public.create_business_expense(
+  v_expense_result:=public.create_business_expense(
     template_row.workspace_id,template_row.activity_id,template_row.label,
     template_row.supplier_name,template_row.category,'MANUAL',template_row.amount,
-    template_row.currency,'payable',null,current_due_date,target_idempotency_key,null
+    template_row.currency,'payable',null,v_current_due_date,target_idempotency_key,null
   );
-  created_expense_id:=(expense_result->>'expense_id')::uuid;
+  v_created_expense_id:=(v_expense_result->>'expense_id')::uuid;
 
   insert into public.business_recurring_expense_occurrences(
     workspace_id,activity_id,template_id,due_date,expense_id,idempotency_key,created_by
   ) values(
     template_row.workspace_id,template_row.activity_id,template_row.id,current_due_date,
-    created_expense_id,target_idempotency_key,actor_id
+    v_created_expense_id,target_idempotency_key,actor_id
   );
 
   update public.business_recurring_expenses set
-    next_due_date=next_due_date,last_recorded_at=now(),
-    last_expense_id=created_expense_id,updated_at=now()
+    next_due_date=v_next_due_date,last_recorded_at=now(),
+    last_expense_id=v_created_expense_id,updated_at=now()
   where id=template_row.id;
 
   return jsonb_build_object(
     'template_id',template_row.id,'expense_id',created_expense_id,
-    'due_date',current_due_date,'next_due_date',next_due_date,
-    'idempotent_replay',coalesce((expense_result->>'idempotent_replay')::boolean,false)
+    'due_date',v_current_due_date,'next_due_date',v_next_due_date,
+    'idempotent_replay',coalesce((v_expense_result->>'idempotent_replay')::boolean,false)
   );
 end;
 $$;
