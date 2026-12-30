@@ -8,9 +8,9 @@ declare
   owner_two_id uuid := '20000000-0000-0000-0000-000000000006';
   v_workspace_id uuid := '30000000-0000-0000-0000-000000000001';
   other_workspace_id uuid := '30000000-0000-0000-0000-000000000002';
-  activity_one uuid := '40000000-0000-0000-0000-000000000001';
-  activity_two uuid := '40000000-0000-0000-0000-000000000002';
-  other_activity uuid := '40000000-0000-0000-0000-000000000003';
+  activity_one uuid := '40000000-0000-4000-8000-000000000001';
+  activity_two uuid := '40000000-0000-4000-8000-000000000002';
+  other_activity uuid := '40000000-0000-4000-8000-000000000003';
   first_invitation uuid;
   invitation_id uuid;
   admin_invitation uuid;
