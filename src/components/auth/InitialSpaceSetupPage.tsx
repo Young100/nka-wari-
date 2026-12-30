@@ -19,6 +19,8 @@ import { getBusinessModulePath, ROUTES } from '../../routes/routes.config.ts';
 import { validateWithZod } from '../../schemas/common.schema.ts';
 import {
   BUSINESS_LEGAL_FORMS,
+  BUSINESS_SECTORS,
+  CUSTOM_BUSINESS_SECTOR,
   createBusinessSpaceSchema,
   createPersonalSpaceSchema,
   DEFAULT_BUSINESS_SECTOR,
@@ -111,6 +113,7 @@ export const InitialSpaceSetupPage: React.FC = () => {
   const [rccmNumber, setRccmNumber] = useState('');
   const [activityName, setActivityName] = useState('');
   const [sector, setSector] = useState<string>(DEFAULT_BUSINESS_SECTOR);
+  const [customSector, setCustomSector] = useState('');
   const [bizFieldErrors, setBizFieldErrors] = useState<ValidationFieldErrors>({});
   const [bizError, setBizError] = useState<string | null>(null);
   const [submittingBiz, setSubmittingBiz] = useState(false);
@@ -255,7 +258,7 @@ export const InitialSpaceSetupPage: React.FC = () => {
       ifuNumber,
       rccmNumber,
       activityName,
-      sector,
+      sector: sector === CUSTOM_BUSINESS_SECTOR ? customSector : sector,
     });
     if (!validation.ok) {
       setBizFieldErrors(validation.fieldErrors);
@@ -770,20 +773,48 @@ export const InitialSpaceSetupPage: React.FC = () => {
                           disabled={submittingBiz}
                         />
 
-                        <AuthField
-                          label="Secteur d’activité"
-                          name="sector"
-                          type="text"
-                          required
-                          placeholder="Ex. Commerce & Distribution"
-                          value={sector}
-                          onChange={(event) => {
-                            setSector(event.target.value);
-                            clearBizFieldError('sector');
-                          }}
-                          error={bizFieldErrors.sector}
-                          disabled={submittingBiz}
-                        />
+                        <div className="space-y-1.5">
+                          <label htmlFor="sector" className="block text-sm font-semibold text-[#172A3A] dark:text-[#E7EDF4]">
+                            Secteur d’activité <span className="text-[#B9314F]">*</span>
+                          </label>
+                          <select
+                            id="sector"
+                            name="sector"
+                            required
+                            value={sector}
+                            onChange={(event) => {
+                              setSector(event.target.value);
+                              clearBizFieldError('sector');
+                            }}
+                            disabled={submittingBiz}
+                            className={selectClass}
+                          >
+                            {BUSINESS_SECTORS.map((item) => (
+                              <option key={item} value={item}>{item}</option>
+                            ))}
+                          </select>
+                          {sector === CUSTOM_BUSINESS_SECTOR && (
+                            <AuthField
+                              label="Précisez votre secteur"
+                              name="customSector"
+                              type="text"
+                              required
+                              placeholder="Saisissez votre secteur d’activité"
+                              value={customSector}
+                              onChange={(event) => {
+                                setCustomSector(event.target.value);
+                                clearBizFieldError('sector');
+                              }}
+                              error={bizFieldErrors.sector}
+                              disabled={submittingBiz}
+                            />
+                          )}
+                          {sector !== CUSTOM_BUSINESS_SECTOR && bizFieldErrors.sector && (
+                            <p role="alert" className="text-xs font-medium text-[#B9314F] dark:text-[#F07891]">
+                              {bizFieldErrors.sector}
+                            </p>
+                          )}
+                        </div>
                       </div>
 
                       <AuthField
