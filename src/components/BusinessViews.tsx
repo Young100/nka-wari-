@@ -17,6 +17,7 @@ import type {
   RecurringExpenseTemplate,
   ReminderLogEntry,
   SubscriptionPlan,
+  SupplierProfile,
   TaxCalendarItem,
   TeamMember,
   TransactionChannel,
@@ -288,6 +289,32 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
     [suppliers, business]
   );
 
+  // L'aperçu conserve ses indicateurs historiques, calculés depuis les dépenses.
+  const overviewSupplierProfiles = useMemo(() => {
+    const grouped = new Map<string, SupplierProfile>();
+    for (const expense of workspaceExpenses) {
+      if (expense.stage === 'Engagée' || expense.stage === 'Prévue') continue;
+      const identity = expense.supplierId || `legacy:${expense.businessSpaceId}:${expense.vendor.trim().toLowerCase()}`;
+      const key = `${identity}:${expense.currency}`;
+      const existing = grouped.get(key);
+      const paid = expense.paidAmount ?? 0;
+      if (existing) {
+        existing.totalAmount += expense.amount;
+        existing.paidAmount += paid;
+        if (expense.dueDate && (!existing.dueDate || expense.dueDate < existing.dueDate)) existing.dueDate = expense.dueDate;
+      } else {
+        grouped.set(key, {
+          id: key, businessSpaceId: expense.businessSpaceId, name: expense.vendor,
+          category: expense.category, phone: '', city: '', invoiceRef: '',
+          totalAmount: expense.amount, paidAmount: paid, dueDate: expense.dueDate ?? '',
+          currency: expense.currency,
+        });
+      }
+    }
+    return [...grouped.values()].sort((left, right) =>
+      (right.totalAmount - right.paidAmount) - (left.totalAmount - left.paidAmount));
+  }, [workspaceExpenses]);
+
   const scopedRecurring = useMemo(
     () => filterScopedRecurringExpenses(recurringExpenses, business?.id),
     [recurringExpenses, business]
@@ -423,7 +450,7 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
           scopedTransactions={scopedTransactions}
           scopedInvoices={scopedInvoices}
           scopedQuotes={scopedQuotes}
-          scopedSuppliers={scopedSuppliers}
+          scopedSuppliers={overviewSupplierProfiles}
           evolutionData={evolutionData}
           treasuryXof={treasuryXof}
           collectedCashXof={collectedCashXof}
