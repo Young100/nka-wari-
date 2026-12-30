@@ -90,7 +90,15 @@ begin
   from public.business_workspace_invitations i
   where i.workspace_id=target_workspace_id and i.status in ('pending','expired');
 
-  return jsonb_build_object('members',members_json,'invitations',invitations_json);
+  return jsonb_build_object(
+    'members',members_json,
+    'invitations',invitations_json,
+    'capabilities',jsonb_build_object(
+      'invite',app_private.has_permission('collaborators.invite',target_workspace_id,null),
+      'suspend',app_private.has_permission('collaborators.suspend',target_workspace_id,null),
+      'manage_permissions',app_private.has_permission('collaborators.permissions.manage',target_workspace_id,null)
+    )
+  );
 end;
 $$;
 
@@ -324,7 +332,7 @@ begin
   select wm.role,wm.status into target_role,old_status from public.workspace_members wm
   where wm.workspace_id=target_workspace_id and wm.user_id=target_user_id for update;
   if not found then raise exception 'Target workspace member not found' using errcode='P0002'; end if;
-  if target_role='owner' or (actor_role='admin' and target_role='admin') then
+  if target_role='owner' or (target_role='admin' and actor_role<>'owner') then
     raise exception 'This workspace member cannot be changed by your role' using errcode='42501';
   end if;
   update public.workspace_members set status=target_status,updated_at=now()
@@ -363,7 +371,7 @@ begin
   select wm.role into old_role from public.workspace_members wm
   where wm.workspace_id=target_workspace_id and wm.user_id=target_user_id for update;
   if not found then raise exception 'Target workspace member not found' using errcode='P0002'; end if;
-  if old_role='owner' or (actor_role='admin' and old_role='admin') then
+  if old_role='owner' or (old_role='admin' and actor_role<>'owner') then
     raise exception 'This workspace role cannot be changed by your role' using errcode='42501';
   end if;
   if target_role='admin' and actor_role<>'owner' then
