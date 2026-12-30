@@ -491,7 +491,7 @@ declare
     'accounting.read','accounting.manage','accounting.export','reports.read','reports.export',
     'collaborators.read','collaborators.invite','collaborators.suspend','collaborators.permissions.manage',
     'activity.settings.read','activity.settings.manage','workspace.settings.read','workspace.settings.manage',
-    'subscriptions.manage','tax.read','tax.prepare','tax.export'
+    'tax.read','tax.prepare','tax.export'
   ]::text[];
 begin
   if actor_id is null then raise exception 'Authentication required' using errcode='42501'; end if;
