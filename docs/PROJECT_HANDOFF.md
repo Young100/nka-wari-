@@ -252,7 +252,7 @@ Les consignes de travail à respecter sont les suivantes :
 
 | Date | Mise à jour |
 |---|---|
-| 2026-12-30 | Dossier de passation créé puis enrichi ; PR #71 : correction TypeScript (`e649df8`), UUID de fixtures SQL non conformes corrigés (`d60a0b5`). La CI #477 a ensuite révélé une assertion de suspension exécutée sous le JWT du propriétaire au lieu du membre suspendu : le contrôle `has_permission` évalue le sujet JWT courant, le test était donc mal construit. Assertion corrigée en basculant le sujet sur l'invité suspendu, puis retour au propriétaire pour la réactivation. Commit `710d7e6`; CI #479 déclenchée et en attente. Aucun changement à la logique de production pour ce correctif de test. |
+| 2026-12-30 | Dossier de passation créé puis enrichi ; PR #71 : correction TypeScript (`e649df8`), UUID de fixtures SQL non conformes corrigés (`d60a0b5`). CI #477 : assertion de suspension exécutée sous le JWT du propriétaire au lieu du membre suspendu ; corrigée dans `710d7e6`. CI #479 : la suspension passe désormais, mais les assertions de rôle/permissions étaient elles aussi évaluées sous le JWT du propriétaire ; corrigées en exécutant chaque vérification effective sous le sujet du membre cible, puis en revenant au propriétaire pour les mutations administratives. Commit `3ae3411`; nouvelle CI déclenchée. Aucun changement à la logique de production pour ces corrections de contexte JWT dans les tests. |
 
 ---
 
