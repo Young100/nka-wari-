@@ -33,6 +33,7 @@ import type { BusinessExpensesRepository } from '../repositories/business-expens
 import type { BusinessSuppliersRepository } from '../repositories/business-suppliers.repository.ts';
 import type { BusinessProjectBudgetsRepository } from '../repositories/business-project-budgets.repository.ts';
 import type { BusinessRecurringExpensesRepository } from '../repositories/business-recurring-expenses.repository.ts';
+import type { BusinessTeamRepository } from '../repositories/business-team.repository.ts';
 import type {
   AppNotification,
   BudgetItem,
@@ -197,6 +198,7 @@ export interface WorkspaceRepositories {
   readonly suppliers: BusinessSuppliersRepository;
   readonly projectBudgets: BusinessProjectBudgetsRepository;
   readonly recurringExpenses: BusinessRecurringExpensesRepository;
+  readonly team: BusinessTeamRepository;
   readonly operations?: OperationsRepository;
   readonly personalOperations?: PersonalOperationsRepository;
 }

@@ -43,6 +43,7 @@ import {
 } from './AuthFormPrimitives.tsx';
 import { AuthTransitionScreen } from './AuthTransitionScreen.tsx';
 import {
+  getPendingInvitationPath,
   resolveAuthenticatedHomePath,
   resolvePostAuthDestination,
 } from '../../utils/space-routing.ts';
@@ -300,7 +301,7 @@ export const WelcomePage: React.FC = () => {
     workspaceReady && (spacesStatus === 'ready' || spacesStatus === 'error');
   const postAuthTarget =
     spacesStatus === 'error'
-      ? ROUTES.ROOT
+      ? getPendingInvitationPath() ?? ROUTES.ROOT
       : resolvePostAuthDestination(location.state, { personalSpace, businessSpaces });
 
   if (authReady && !authLoading && user) {
@@ -431,7 +432,7 @@ export const LoginPage: React.FC = () => {
     workspaceReady && (spacesStatus === 'ready' || spacesStatus === 'error');
   const postAuthTarget =
     spacesStatus === 'error'
-      ? ROUTES.ROOT
+      ? getPendingInvitationPath() ?? ROUTES.ROOT
       : resolvePostAuthDestination(location.state, { personalSpace, businessSpaces });
 
   if (authReady && !authLoading && user) {
@@ -645,7 +646,7 @@ export const RegisterPage: React.FC = () => {
     workspaceReady && (spacesStatus === 'ready' || spacesStatus === 'error');
   const postAuthTarget =
     spacesStatus === 'error'
-      ? ROUTES.ROOT
+      ? getPendingInvitationPath() ?? ROUTES.ROOT
       : resolvePostAuthDestination(location.state, { personalSpace, businessSpaces });
 
   const strength = useMemo(() => evaluatePasswordStrength(password), [password]);
@@ -1028,8 +1029,8 @@ export const VerifyEmailPage: React.FC = () => {
     workspaceReady && (spacesStatus === 'ready' || spacesStatus === 'error');
   const postAuthTarget =
     spacesStatus === 'error'
-      ? ROUTES.ROOT
-      : resolveAuthenticatedHomePath({ personalSpace, businessSpaces });
+      ? getPendingInvitationPath() ?? ROUTES.ROOT
+      : resolvePostAuthDestination(location.state, { personalSpace, businessSpaces });
 
   const emailFromState = (location.state as { email?: string } | null)?.email ?? '';
   const targetEmail = (searchParams.get('email') ?? emailFromState).trim();

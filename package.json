@@ -16,7 +16,8 @@
     "test:expenses": "tsx --test src/repositories/__tests__/business-expenses.repository.test.ts",
     "test:personal-operations": "tsx --test src/repositories/__tests__/personal-operations.repository.test.ts",
     "test:business-project-budgets": "tsx --test src/repositories/__tests__/business-project-budgets.repository.test.ts",
-    "test:business-recurring-expenses": "tsx --test src/repositories/__tests__/business-recurring-expenses.repository.test.ts"
+    "test:business-recurring-expenses": "tsx --test src/repositories/__tests__/business-recurring-expenses.repository.test.ts",
+    "test:business-team": "tsx --test src/repositories/__tests__/business-team.repository.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",

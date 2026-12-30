@@ -401,6 +401,16 @@ export interface AppNotification {
 }
 
 export type TeamRole = 'Owner' | 'Admin' | 'Accountant' | 'Member';
+export type WorkspaceMemberRole = 'owner' | 'admin' | 'accountant' | 'member';
+export type ActivityMemberRole = 'manager' | 'accountant' | 'member';
+
+export interface TeamActivityAssignment {
+  activityId: string;
+  activityName: string;
+  role: ActivityMemberRole;
+  status: 'active' | 'suspended';
+  permissionOverrides: Record<string, boolean>;
+}
 
 export interface TeamMember {
   id: string;
@@ -411,6 +421,34 @@ export interface TeamMember {
   activityScope: string;
   status: 'Actif' | 'Invité' | 'Suspendu';
   customDeniedModules: string[];
+  userId?: string;
+  joinedAt?: string | null;
+  workspacePermissionOverrides?: Record<string, boolean>;
+  activityAssignments?: TeamActivityAssignment[];
+}
+
+export interface BusinessWorkspaceInvitation {
+  id: string;
+  businessSpaceId: string;
+  email: string;
+  role: Exclude<TeamRole, 'Owner'>;
+  status: 'pending' | 'expired' | 'revoked';
+  expiresAt: string;
+  invitedBy: string;
+  activityAssignments: Array<{ activityId: string; role: ActivityMemberRole }>;
+}
+
+export interface BusinessTeamCapabilities {
+  invite: boolean;
+  suspend: boolean;
+  managePermissions: boolean;
+  manageAdministrators: boolean;
+}
+
+export interface BusinessTeamData {
+  members: TeamMember[];
+  invitations: BusinessWorkspaceInvitation[];
+  capabilities: BusinessTeamCapabilities;
 }
 
 export interface SubscriptionPlan {

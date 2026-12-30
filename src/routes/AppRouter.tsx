@@ -10,6 +10,7 @@ import {
 import { Check, ChevronRight } from 'lucide-react';
 import { AssistantPanel } from '../components/AssistantPanel.tsx';
 import { AuthExperienceLayout } from '../components/auth/AuthExperienceLayout.tsx';
+import { InviteAcceptancePage } from '../pages/InviteAcceptancePage.tsx';
 import {
   ForgotPasswordPage,
   IntroPage,
@@ -261,6 +262,7 @@ export const AppRouter: React.FC = () => {
     <Routes>
       {/* Parcours d'accueil et d'authentification plein écran */}
       <Route element={<AuthExperienceLayout />}>
+        <Route path="/invite/accept" element={<InviteAcceptancePage />} />
         <Route path={ROUTES.AUTH.INTRO} element={<IntroPage />} />
         <Route path={ROUTES.AUTH.WELCOME} element={<WelcomePage />} />
         <Route path={ROUTES.AUTH.LOGIN} element={<LoginPage />} />

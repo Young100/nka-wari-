@@ -3,6 +3,9 @@ interface Env {
   SUPABASE_URL?: string;
   SUPABASE_PUBLISHABLE_KEY?: string;
   SUPABASE_ANON_KEY?: string;
+  RESEND_API_KEY?: string;
+  RESEND_FROM_EMAIL?: string;
+  APP_BASE_URL?: string;
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -1759,6 +1762,279 @@ async function recordBusinessRecurringExpense(request: Request, env: Env, templa
   } catch (error) { return expenseError(error); }
 }
 
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes).map((value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const value of bytes) binary += String.fromCharCode(value);
+  return btoa(binary).replace(/=/g, "").split("+").join("-").split("/").join("_");
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return bytesToHex(new Uint8Array(digest));
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+async function sendWorkspaceInvitationEmail(
+  env: Env,
+  recipient: string,
+  invitationUrl: string,
+  role: string
+): Promise<boolean> {
+  const apiKey = env.RESEND_API_KEY?.trim();
+  const from = env.RESEND_FROM_EMAIL?.trim();
+  if (!apiKey || !from) return false;
+  const safeUrl = escapeHtml(invitationUrl);
+  const roleLabel = role === "admin" ? "administrateur" : role === "accountant" ? "comptable" : "membre";
+  const safeRole = escapeHtml(roleLabel);
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + apiKey,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from,
+      to: [recipient],
+      subject: "Invitation à rejoindre un espace professionnel Nka Wari",
+      text: "Vous êtes invité à rejoindre un espace professionnel Nka Wari comme " + roleLabel
+        + ". Acceptez l'invitation en ouvrant ce lien : " + invitationUrl
+        + ". Ce lien expire dans 7 jours.",
+      html: "<p>Vous êtes invité à rejoindre un espace professionnel Nka Wari comme <strong>" + safeRole
+        + "</strong>.</p><p><a href=\"" + safeUrl + "\">Accepter l'invitation</a></p>"
+        + "<p>Ce lien expire dans 7 jours. Si vous n'attendiez pas cette invitation, ignorez ce message.</p>",
+    }),
+  });
+  return response.ok;
+}
+
+async function listBusinessWorkspaceTeam(request: Request, env: Env): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  const workspaceId = new URL(request.url).searchParams.get("workspaceId")?.trim() ?? "";
+  if (!validUuid(workspaceId)) return json({ error: "INVALID_WORKSPACE" }, 400);
+  try {
+    const result = await supabaseRpc(config, auth.token, "list_business_workspace_team", {
+      target_workspace_id: workspaceId,
+    });
+    if (!isRecord(result) || !Array.isArray(result.members) || !Array.isArray(result.invitations)) {
+      return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
+    }
+    return json(result);
+  } catch (error) { return expenseError(error); }
+}
+
+async function createBusinessWorkspaceInvitation(request: Request, env: Env): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  let body: unknown;
+  try { body = await request.json(); } catch {
+    return json({ error: "INVALID_REQUEST", message: "Corps JSON invalide." }, 400);
+  }
+  if (!isRecord(body)) return json({ error: "INVALID_INVITATION" }, 400);
+  const workspaceId = typeof body.workspaceId === "string" ? body.workspaceId.trim() : "";
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  const role = typeof body.role === "string" ? body.role : "";
+  const assignments = body.activityAssignments;
+  const emailParts = email.split("@");
+  const validEmail = emailParts.length === 2 && emailParts[0].length > 0
+    && emailParts[1].includes(".") && !Array.from(email).some((character) => character.charCodeAt(0) <= 32);
+  if (!validUuid(workspaceId) || !validEmail || email.length > 254
+    || !["admin", "accountant", "member"].includes(role) || !Array.isArray(assignments)
+    || assignments.length > 50) return json({ error: "INVALID_INVITATION" }, 400);
+  const activityAssignments: Array<{ activityId: string; role: string }> = [];
+  const seen = new Set<string>();
+  for (const entry of assignments) {
+    if (!isRecord(entry) || !validUuid(entry.activityId)
+      || !["manager", "accountant", "member"].includes(String(entry.role))) {
+      return json({ error: "INVALID_ACTIVITY_ASSIGNMENT" }, 400);
+    }
+    const activityId = String(entry.activityId).toLowerCase();
+    if (seen.has(activityId)) return json({ error: "DUPLICATE_ACTIVITY_ASSIGNMENT" }, 400);
+    seen.add(activityId);
+    activityAssignments.push({ activityId, role: String(entry.role) });
+  }
+  if ((role === "admin" && activityAssignments.length !== 0)
+    || (role !== "admin" && activityAssignments.length === 0)) {
+    return json({ error: "INVALID_ACTIVITY_SCOPE" }, 400);
+  }
+
+  const randomBytes = crypto.getRandomValues(new Uint8Array(32));
+  const token = bytesToBase64Url(randomBytes);
+  const tokenHash = await sha256Hex(token);
+  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  try {
+    const result = await supabaseRpc(config, auth.token, "create_business_workspace_invitation", {
+      target_workspace_id: workspaceId,
+      target_email: email,
+      target_role: role,
+      target_activity_assignments: activityAssignments.map((assignment) => ({
+        activityId: assignment.activityId,
+        role: assignment.role,
+      })),
+      target_token_hash: tokenHash,
+      target_expires_at: expiresAt,
+    });
+    if (!isRecord(result) || !validUuid(result.invitation_id)) {
+      return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
+    }
+    let baseUrl = request.url;
+    if (env.APP_BASE_URL?.trim()) {
+      try {
+        const configured = new URL(env.APP_BASE_URL.trim());
+        if (configured.protocol === "https:") baseUrl = configured.origin;
+      } catch { /* Use the current request origin when the optional app URL is invalid. */ }
+    }
+    const invitationUrl = new URL("/invite/accept", baseUrl);
+    invitationUrl.searchParams.set("token", token);
+    let emailSent = false;
+    try { emailSent = await sendWorkspaceInvitationEmail(env, email, invitationUrl.toString(), role); }
+    catch { emailSent = false; }
+    return json({
+      invitationId: result.invitation_id,
+      invitationUrl: invitationUrl.toString(),
+      emailSent,
+      expiresAt,
+    }, 201);
+  } catch (error) { return expenseError(error); }
+}
+
+async function acceptBusinessWorkspaceInvitation(request: Request, env: Env): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  let body: unknown;
+  try { body = await request.json(); } catch {
+    return json({ error: "INVALID_REQUEST", message: "Corps JSON invalide." }, 400);
+  }
+  if (!isRecord(body) || typeof body.token !== "string" || !/^[A-Za-z0-9_-]{40,64}$/.test(body.token)) {
+    return json({ error: "INVALID_INVITATION_TOKEN" }, 400);
+  }
+  try {
+    const result = await supabaseRpc(config, auth.token, "accept_business_workspace_invitation", {
+      target_token_hash: await sha256Hex(body.token),
+    });
+    if (!isRecord(result) || !validUuid(result.workspace_id)
+      || !["admin", "accountant", "member"].includes(String(result.role))) {
+      return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
+    }
+    return json(result);
+  } catch (error) { return expenseError(error); }
+}
+
+async function revokeBusinessWorkspaceInvitation(request: Request, env: Env, invitationId: string): Promise<Response> {
+  if (!validUuid(invitationId)) return json({ error: "INVALID_INVITATION_ID" }, 400);
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  let body: unknown;
+  try { body = await request.json(); } catch {
+    return json({ error: "INVALID_REQUEST", message: "Corps JSON invalide." }, 400);
+  }
+  if (!isRecord(body) || !validUuid(body.workspaceId)) return json({ error: "INVALID_WORKSPACE" }, 400);
+  try {
+    const result = await supabaseRpc(config, auth.token, "revoke_business_workspace_invitation", {
+      target_workspace_id: body.workspaceId,
+      target_invitation_id: invitationId,
+    });
+    return json(result);
+  } catch (error) { return expenseError(error); }
+}
+
+async function updateBusinessWorkspaceMember(request: Request, env: Env, userId: string, operation: "status" | "role"): Promise<Response> {
+  if (!validUuid(userId)) return json({ error: "INVALID_MEMBER_ID" }, 400);
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  let body: unknown;
+  try { body = await request.json(); } catch {
+    return json({ error: "INVALID_REQUEST", message: "Corps JSON invalide." }, 400);
+  }
+  if (!isRecord(body) || !validUuid(body.workspaceId)) return json({ error: "INVALID_WORKSPACE" }, 400);
+  const rpcName = operation === "status" ? "set_business_workspace_member_status" : "set_business_workspace_member_role";
+  const field = operation === "status" ? body.status : body.role;
+  const allowed = operation === "status" ? ["active", "suspended"] : ["admin", "accountant", "member"];
+  if (typeof field !== "string" || !allowed.includes(field)) return json({ error: "INVALID_MEMBER_UPDATE" }, 400);
+  try {
+    const result = await supabaseRpc(config, auth.token, rpcName, {
+      target_workspace_id: body.workspaceId,
+      target_user_id: userId,
+      [operation === "status" ? "target_status" : "target_role"]: field,
+    });
+    return json(result);
+  } catch (error) { return expenseError(error); }
+}
+
+async function updateBusinessActivityMemberRole(request: Request, env: Env, userId: string, activityId: string, remove: boolean): Promise<Response> {
+  if (!validUuid(userId) || !validUuid(activityId)) return json({ error: "INVALID_MEMBER_ACTIVITY" }, 400);
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  let body: unknown;
+  try { body = await request.json(); } catch {
+    return json({ error: "INVALID_REQUEST", message: "Corps JSON invalide." }, 400);
+  }
+  if (!isRecord(body) || !validUuid(body.workspaceId)) return json({ error: "INVALID_WORKSPACE" }, 400);
+  const role = remove ? null : body.role;
+  if (!remove && (typeof role !== "string" || !["manager", "accountant", "member"].includes(role))) {
+    return json({ error: "INVALID_ACTIVITY_ROLE" }, 400);
+  }
+  try {
+    const result = await supabaseRpc(config, auth.token, "set_business_activity_member_role", {
+      target_workspace_id: body.workspaceId,
+      target_user_id: userId,
+      target_activity_id: activityId,
+      target_role: role,
+    });
+    return json(result);
+  } catch (error) { return expenseError(error); }
+}
+
+async function updateBusinessMemberPermissions(request: Request, env: Env, userId: string): Promise<Response> {
+  if (!validUuid(userId)) return json({ error: "INVALID_MEMBER_ID" }, 400);
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  let body: unknown;
+  try { body = await request.json(); } catch {
+    return json({ error: "INVALID_REQUEST", message: "Corps JSON invalide." }, 400);
+  }
+  if (!isRecord(body) || !validUuid(body.workspaceId)
+    || (body.activityId !== null && body.activityId !== undefined && !validUuid(body.activityId))
+    || !isRecord(body.overrides)) return json({ error: "INVALID_PERMISSION_OVERRIDES" }, 400);
+  const overrides: Record<string, boolean> = {};
+  for (const [key, value] of Object.entries(body.overrides)) {
+    if (typeof value !== "boolean" || key.length > 100) return json({ error: "INVALID_PERMISSION_OVERRIDES" }, 400);
+    overrides[key] = value;
+  }
+  try {
+    await supabaseRpc(config, auth.token, "set_member_permission_overrides", {
+      target_workspace_id: body.workspaceId,
+      target_user_id: userId,
+      target_overrides: overrides,
+      target_activity_id: body.activityId ?? null,
+    });
+    return json({ success: true });
+  } catch (error) { return expenseError(error); }
+}
+
 function getPublicConfig(env: Env): Response {
   const config = readConfig(env);
   if (!config) {
@@ -1797,6 +2073,33 @@ const worker = {
       ? pathname.slice(supplierArchivePrefix.length, -"/archive".length) : "";
     if (validUuid(supplierArchiveId) && request.method === "POST") {
       return archiveBusinessSupplier(request, env, supplierArchiveId);
+    }
+
+
+    if (pathname === "/api/business/team" && request.method === "GET") {
+      return listBusinessWorkspaceTeam(request, env);
+    }
+    if (pathname === "/api/business/invitations" && request.method === "POST") {
+      return createBusinessWorkspaceInvitation(request, env);
+    }
+    if (pathname === "/api/business/invitations/accept" && request.method === "POST") {
+      return acceptBusinessWorkspaceInvitation(request, env);
+    }
+    const revokeInvitationMatch = /^\/api\/business\/invitations\/([0-9a-f-]{36})\/revoke$/i.exec(pathname);
+    if (revokeInvitationMatch && request.method === "POST") {
+      return revokeBusinessWorkspaceInvitation(request, env, revokeInvitationMatch[1]);
+    }
+    const memberPermissionsMatch = /^\/api\/business\/team\/([0-9a-f-]{36})\/permissions$/i.exec(pathname);
+    if (memberPermissionsMatch && request.method === "PUT") {
+      return updateBusinessMemberPermissions(request, env, memberPermissionsMatch[1]);
+    }
+    const memberActivityMatch = /^\/api\/business\/team\/([0-9a-f-]{36})\/activities\/([0-9a-f-]{36})$/i.exec(pathname);
+    if (memberActivityMatch && (request.method === "PUT" || request.method === "DELETE")) {
+      return updateBusinessActivityMemberRole(request, env, memberActivityMatch[1], memberActivityMatch[2], request.method === "DELETE");
+    }
+    const memberUpdateMatch = /^\/api\/business\/team\/([0-9a-f-]{36})\/(status|role)$/i.exec(pathname);
+    if (memberUpdateMatch && request.method === "PATCH") {
+      return updateBusinessWorkspaceMember(request, env, memberUpdateMatch[1], memberUpdateMatch[2] as "status" | "role");
     }
 
     if (pathname === "/api/business/recurring-expenses" && request.method === "GET") {

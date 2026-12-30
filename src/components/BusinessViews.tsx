@@ -20,6 +20,10 @@ import type {
   SupplierProfile,
   TaxCalendarItem,
   TeamMember,
+  BusinessWorkspaceInvitation,
+  BusinessTeamCapabilities,
+  ActivityMemberRole,
+  WorkspaceMemberRole,
   TransactionChannel,
   TransactionEntry,
 } from '../shared/types.ts';
@@ -29,6 +33,7 @@ import type { ModalKind } from './SpaceModals.tsx';
 import type { BusinessSupplier, UpsertBusinessSupplierInput } from '../repositories/business-suppliers.repository.ts';
 import type { UpsertProjectBudgetInput } from '../repositories/business-project-budgets.repository.ts';
 import type { RecordRecurringExpenseResult, UpsertRecurringExpenseInput } from '../repositories/business-recurring-expenses.repository.ts';
+import type { CreateBusinessWorkspaceInvitationInput, CreateBusinessWorkspaceInvitationResult } from '../repositories/business-team.repository.ts';
 import {
   EmptyState,
   ModuleErrorState,
@@ -114,6 +119,11 @@ interface BusinessViewsProps {
   syncProviders: AccountSyncProviderStatus[];
   evolutionData: MonthlyEvolutionPoint[];
   team: TeamMember[];
+  teamInvitations: BusinessWorkspaceInvitation[];
+  teamError?: string | null;
+  teamLoading?: boolean;
+  teamCapabilities?: BusinessTeamCapabilities | null;
+  currentUserId?: string | null;
   subscriptions: SubscriptionPlan[];
   hideBalances: boolean;
   onToggleHideBalances: () => void;
@@ -140,6 +150,12 @@ interface BusinessViewsProps {
   onAssignExpenseToProjectBudget: (expenseId: string, budgetId: string | null, lineId: string | null) => Promise<void>;
   onUpsertRecurringExpense: (input: UpsertRecurringExpenseInput) => Promise<RecurringExpenseTemplate>;
   onRecordRecurringExpense: (templateId: string) => Promise<RecordRecurringExpenseResult>;
+  onCreateBusinessWorkspaceInvitation: (input: CreateBusinessWorkspaceInvitationInput) => Promise<CreateBusinessWorkspaceInvitationResult>;
+  onRevokeBusinessWorkspaceInvitation: (workspaceId: string, invitationId: string) => Promise<void>;
+  onSetBusinessWorkspaceMemberStatus: (workspaceId: string, userId: string, status: 'active' | 'suspended') => Promise<void>;
+  onSetBusinessWorkspaceMemberRole: (workspaceId: string, userId: string, role: Exclude<WorkspaceMemberRole, 'owner'>) => Promise<void>;
+  onSetBusinessActivityMemberRole: (workspaceId: string, userId: string, activityId: string, role: ActivityMemberRole | null) => Promise<void>;
+  onSetBusinessMemberPermissionOverrides: (workspaceId: string, userId: string, activityId: string | null, overrides: Record<string, boolean>) => Promise<void>;
   onAddBusinessExpense: (payload: {
     label: string;
     vendor: string;
@@ -181,6 +197,11 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
   syncProviders,
   evolutionData,
   team,
+  teamInvitations,
+  teamError,
+  teamLoading,
+  teamCapabilities,
+  currentUserId,
   subscriptions,
   hideBalances,
   onToggleHideBalances,
@@ -201,6 +222,12 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
   onAssignExpenseToProjectBudget,
   onUpsertRecurringExpense,
   onRecordRecurringExpense,
+  onCreateBusinessWorkspaceInvitation,
+  onRevokeBusinessWorkspaceInvitation,
+  onSetBusinessWorkspaceMemberStatus,
+  onSetBusinessWorkspaceMemberRole,
+  onSetBusinessActivityMemberRole,
+  onSetBusinessMemberPermissionOverrides,
   onPayBusinessExpense,
   onCancelBusinessExpense,
   onApproveReminder,
@@ -687,8 +714,19 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
       {activeModule === 'team' && (
         <BusinessTeamSection
           businessId={business.id}
-          team={team}
-          moduleStates={moduleStates}
+          activities={business.activities ?? []}
+          team={team.filter((member) => member.businessSpaceId === business.id)}
+          invitations={teamInvitations.filter((invitation) => invitation.businessSpaceId === business.id)}
+          teamError={teamError ?? null}
+          teamLoading={Boolean(teamLoading)}
+          capabilities={teamCapabilities ?? null}
+          currentUserId={currentUserId ?? null}
+          onCreateInvitation={onCreateBusinessWorkspaceInvitation}
+          onRevokeInvitation={onRevokeBusinessWorkspaceInvitation}
+          onSetMemberStatus={onSetBusinessWorkspaceMemberStatus}
+          onSetMemberRole={onSetBusinessWorkspaceMemberRole}
+          onSetActivityRole={onSetBusinessActivityMemberRole}
+          onSetPermissionOverrides={onSetBusinessMemberPermissionOverrides}
           onRetryModule={onRetryModule}
         />
       )}
