@@ -2,6 +2,7 @@ do $business_team_test$
 declare
   owner_id uuid := '20000000-0000-0000-0000-000000000001';
   admin_id uuid := '20000000-0000-0000-0000-000000000002';
+  admin_two_id uuid := '20000000-0000-0000-0000-000000000007';
   invitee_id uuid := '20000000-0000-0000-0000-000000000003';
   other_id uuid := '20000000-0000-0000-0000-000000000004';
   unverified_id uuid := '20000000-0000-0000-0000-000000000005';
@@ -14,6 +15,7 @@ declare
   first_invitation uuid;
   invitation_id uuid;
   admin_invitation uuid;
+  owner_admin_invitation uuid;
   mismatch_invitation uuid;
   unverified_invitation uuid;
   result_json jsonb;
@@ -25,7 +27,8 @@ begin
     (invitee_id,'invitee@example.com',now()),
     (other_id,'other@example.com',now()),
     (unverified_id,'unverified@example.com',null),
-    (owner_two_id,'owner-two@example.com',now())
+    (owner_two_id,'owner-two@example.com',now()),
+    (admin_two_id,'admin-two@example.com',now())
   on conflict(id) do update set email=excluded.email,email_confirmed_at=excluded.email_confirmed_at;
 
   insert into public.workspaces(id,type,status) values
@@ -40,8 +43,12 @@ begin
   insert into public.workspace_members(workspace_id,user_id,role,status) values
     (v_workspace_id,owner_id,'owner','active'),
     (v_workspace_id,admin_id,'admin','active'),
-    (other_workspace_id,owner_two_id,'owner','active')
+    (other_workspace_id,owner_two_id,'owner','active'),
+    (v_workspace_id,admin_two_id,'admin','active')
   on conflict(workspace_id,user_id) do nothing;
+  insert into public.activity_members(activity_id,workspace_id,user_id,role,status) values
+    (activity_one,v_workspace_id,admin_two_id,'manager','active')
+  on conflict(activity_id,user_id) do nothing;
   insert into public.user_profiles(id,display_name) values
     (owner_id,'Propriétaire'),(admin_id,'Administrateur'),(invitee_id,'Invité')
   on conflict(id) do nothing;
@@ -75,13 +82,19 @@ begin
   end if;
 
   result_json:=public.list_business_workspace_team(v_workspace_id);
-  if jsonb_array_length(result_json->'members')<>2
+  if jsonb_array_length(result_json->'members')<>3
     or jsonb_array_length(result_json->'invitations')<>1
     or position('token_hash' in result_json::text)>0 then
     raise exception 'Team listing must return scoped members and safe pending invitation metadata only';
   end if;
 
-  -- An administrator may invite ordinary members, but cannot grant administrator status.
+  -- Only the owner may issue or revoke administrator invitations.
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
+  result_json:=public.create_business_workspace_invitation(
+    v_workspace_id,'pending-admin@example.com','admin','[]'::jsonb,
+    repeat('2',64),now()+interval '7 days'
+  );
+  owner_admin_invitation:=(result_json->>'invitation_id')::uuid;
   perform set_config('request.jwt.claim.sub',admin_id::text,true);
   begin
     perform public.create_business_workspace_invitation(
@@ -91,6 +104,15 @@ begin
     raise exception 'Workspace administrator unexpectedly invited another administrator';
   exception when sqlstate '42501' then null;
   end;
+  begin
+    perform public.revoke_business_workspace_invitation(v_workspace_id,owner_admin_invitation);
+    raise exception 'Workspace administrator unexpectedly revoked an administrator invitation';
+  exception when sqlstate '42501' then null;
+  end;
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
+  perform public.revoke_business_workspace_invitation(v_workspace_id,owner_admin_invitation);
+
+  perform set_config('request.jwt.claim.sub',admin_id::text,true);
   result_json:=public.create_business_workspace_invitation(
     v_workspace_id,'other@example.com','member',
     jsonb_build_array(jsonb_build_object('activityId',activity_one,'role','member')),
@@ -186,10 +208,29 @@ begin
   end if;
   perform set_config('request.jwt.claim.sub',owner_id::text,true);
 
-  -- Only the owner can grant administrator status. Admins cannot suspend the owner or modify peer admins.
+  -- Only the owner can grant administrator status or modify an existing administrator.
   perform public.set_business_workspace_member_role(v_workspace_id,invitee_id,'admin');
   perform public.set_business_workspace_member_role(v_workspace_id,invitee_id,'member');
   perform set_config('request.jwt.claim.sub',admin_id::text,true);
+  begin
+    perform public.set_business_activity_member_role(v_workspace_id,admin_two_id,activity_one,'member');
+    raise exception 'Administrator unexpectedly modified a peer administrator activity assignment';
+  exception when sqlstate '42501' then null;
+  end;
+  begin
+    perform public.set_member_permission_overrides(
+      v_workspace_id,admin_two_id,jsonb_build_object('transactions.read',false),null
+    );
+    raise exception 'Administrator unexpectedly modified peer administrator workspace permissions';
+  exception when sqlstate '42501' then null;
+  end;
+  begin
+    perform public.set_member_permission_overrides(
+      v_workspace_id,admin_two_id,jsonb_build_object('transactions.read',false),activity_one
+    );
+    raise exception 'Administrator unexpectedly modified peer administrator activity permissions';
+  exception when sqlstate '42501' then null;
+  end;
   begin
     perform public.set_business_workspace_member_role(v_workspace_id,invitee_id,'admin');
     raise exception 'Administrator unexpectedly promoted a member to administrator';
