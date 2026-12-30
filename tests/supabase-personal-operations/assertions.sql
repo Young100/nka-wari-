@@ -133,8 +133,12 @@ begin
   end if;
   if has_table_privilege('anon','public.personal_budgets','SELECT')
     or has_table_privilege('service_role','public.personal_budgets','SELECT')
-    or has_table_privilege('authenticated','public.personal_budgets','TRUNCATE') then
-    raise exception 'Personal budgets have excessive table grants';
+    or has_table_privilege('authenticated','public.personal_budgets','UPDATE,DELETE,TRUNCATE')
+    or has_table_privilege('authenticated','public.personal_savings_goals','DELETE,TRUNCATE')
+    or has_table_privilege('authenticated','public.personal_savings_contributions','UPDATE,DELETE,TRUNCATE')
+    or not has_column_privilege('authenticated','public.personal_savings_goals','mode','UPDATE')
+    or has_column_privilege('authenticated','public.personal_savings_goals','title','UPDATE') then
+    raise exception 'Personal tables have excessive or missing column grants';
   end if;
 end;
 $rpc_grants_test$;
