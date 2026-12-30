@@ -8,6 +8,7 @@ import {
   DemoLedgerRepository,
 } from '../repositories/ledger.repository.ts';
 import { AuthenticatedBusinessExpensesRepository, DemoBusinessExpensesRepository } from '../repositories/business-expenses.repository.ts';
+import { AuthenticatedBusinessSuppliersRepository, DemoBusinessSuppliersRepository } from '../repositories/business-suppliers.repository.ts';
 import {
   AuthenticatedSpacesRepository,
   DemoSpacesRepository,
@@ -140,6 +141,7 @@ export function createWorkspaceRepositories(
       accounts: new DemoAccountsRepository(store),
       ledger: new DemoLedgerRepository(store),
       expenses: new DemoBusinessExpensesRepository(store),
+      suppliers: new DemoBusinessSuppliersRepository(),
     };
   }
 
@@ -152,5 +154,6 @@ export function createWorkspaceRepositories(
     accounts: new AuthenticatedAccountsRepository(api),
     ledger: new AuthenticatedLedgerRepository(api),
     expenses: new AuthenticatedBusinessExpensesRepository(api),
+    suppliers: new AuthenticatedBusinessSuppliersRepository(api),
   };
 }
