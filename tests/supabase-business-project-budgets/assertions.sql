@@ -170,6 +170,22 @@ begin
     or has_table_privilege('anon','public.business_project_budget_requests','SELECT') then
     raise exception 'Project budget tables must not be directly accessible through Data API';
   end if;
+  if not (
+    select bool_and(c.relrowsecurity) from pg_class c
+    join pg_namespace n on n.oid=c.relnamespace
+    where n.nspname='public' and c.relname in (
+      'business_project_budgets','business_project_budget_lines',
+      'business_project_budget_requests','business_project_expense_assignment_requests'
+    )
+  ) then raise exception 'Every project budget table must have RLS enabled'; end if;
+
+  perform set_config('request.jwt.claim.sub','',true);
+  begin
+    perform public.list_business_project_budgets('20000000-0000-0000-0000-000000000001');
+    raise exception 'Unauthenticated project budget read unexpectedly succeeded';
+  exception when sqlstate '42501' then null;
+  end;
+  perform set_config('request.jwt.claim.sub','20000000-0000-0000-0000-000000000001',true);
   if has_function_privilege('anon','public.list_business_project_budgets(uuid)','EXECUTE')
     or has_function_privilege('anon','public.upsert_business_project_budget(uuid,uuid,uuid,text,text,text,text,jsonb,uuid)','EXECUTE')
     or has_function_privilege('anon','public.set_business_expense_project_budget(uuid,uuid,uuid,uuid)','EXECUTE') then
