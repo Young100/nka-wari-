@@ -158,24 +158,33 @@ begin
   perform public.set_business_workspace_member_status(v_workspace_id,invitee_id,'active');
   perform public.set_business_workspace_member_role(v_workspace_id,invitee_id,'member');
   perform public.set_business_activity_member_role(v_workspace_id,invitee_id,activity_one,'manager');
+  -- Effective permissions must be evaluated as the target member, not the owner administering them.
+  perform set_config('request.jwt.claim.sub',invitee_id::text,true);
   if not app_private.has_permission('budgets.manage',v_workspace_id,activity_one) then
     raise exception 'Updated activity manager role did not grant its expected permission';
   end if;
 
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
   perform public.set_member_permission_overrides(
     v_workspace_id,invitee_id,jsonb_build_object('transactions.read',false),activity_one
   );
+  perform set_config('request.jwt.claim.sub',invitee_id::text,true);
   if app_private.has_permission('transactions.read',v_workspace_id,activity_one) then
     raise exception 'Explicit deny override was not enforced';
   end if;
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
   perform public.set_member_permission_overrides(v_workspace_id,invitee_id,'{}'::jsonb,activity_one);
+  perform set_config('request.jwt.claim.sub',invitee_id::text,true);
   if not app_private.has_permission('transactions.read',v_workspace_id,activity_one) then
     raise exception 'Clearing a permission override did not restore the activity role default';
   end if;
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
   perform public.set_business_activity_member_role(v_workspace_id,invitee_id,activity_two,null);
+  perform set_config('request.jwt.claim.sub',invitee_id::text,true);
   if app_private.has_permission('budgets.manage',v_workspace_id,activity_two) then
     raise exception 'Removed activity assignment retained permissions';
   end if;
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
 
   -- Only the owner can grant administrator status. Admins cannot suspend the owner or modify peer admins.
   perform public.set_business_workspace_member_role(v_workspace_id,invitee_id,'admin');
