@@ -27,6 +27,7 @@ import { useAsyncAction } from '../hooks/useAsyncAction.ts';
 import type { ModuleLoadMap, WorkspaceModuleKey } from '../hooks/useWorkspaceController.ts';
 import type { ModalKind } from './SpaceModals.tsx';
 import type { BusinessSupplier, UpsertBusinessSupplierInput } from '../repositories/business-suppliers.repository.ts';
+import type { UpsertProjectBudgetInput } from '../repositories/business-project-budgets.repository.ts';
 import {
   EmptyState,
   ModuleErrorState,
@@ -135,6 +136,8 @@ interface BusinessViewsProps {
   }) => Promise<void> | void;
   onUpsertBusinessSupplier: (input: UpsertBusinessSupplierInput) => Promise<BusinessSupplier> | BusinessSupplier;
   onArchiveBusinessSupplier: (businessSpaceId: string, supplierId: string) => Promise<void> | void;
+  onUpsertProjectBudget: (input: UpsertProjectBudgetInput) => Promise<ProjectBudget>;
+  onAssignExpenseToProjectBudget: (expenseId: string, budgetId: string | null, lineId: string | null) => Promise<void>;
   onAddBusinessExpense: (payload: {
     label: string;
     vendor: string;
@@ -189,6 +192,8 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
   onAddBusinessExpense,
   onUpsertBusinessSupplier,
   onArchiveBusinessSupplier,
+  onUpsertProjectBudget,
+  onAssignExpenseToProjectBudget,
   onPayBusinessExpense,
   onCancelBusinessExpense,
   onApproveReminder,
@@ -610,6 +615,12 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
           onUpsertSupplier={onUpsertBusinessSupplier}
           onArchiveSupplier={(supplierId) => onArchiveBusinessSupplier(business.id, supplierId)}
           scopedRecurring={scopedRecurring}
+          scopedProjectBudgets={scopedProjectBudgets}
+          activities={activities}
+          selectedActivityId={selectedActivityId}
+          defaultCurrency={business.primaryCurrency}
+          onUpsertProjectBudget={onUpsertProjectBudget}
+          onAssignExpenseToProjectBudget={(expenseId, budgetId, lineId) => void runInlineAction(`budget-exp-${expenseId}`, () => onAssignExpenseToProjectBudget(expenseId, budgetId, lineId))}
           supplierDebtsXof={supplierDebtsXof}
           hideBalances={hideBalances}
           expenseSubTab={expenseSubTab}
