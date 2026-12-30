@@ -125,6 +125,17 @@ begin
     'public.add_personal_savings_contribution(uuid,numeric,text,uuid)','EXECUTE') then
     raise exception 'Anonymous can execute savings RPC';
   end if;
+  if has_function_privilege('authenticated',
+    'public.apply_personal_savings_contribution()','EXECUTE')
+    or has_function_privilege('authenticated',
+    'public.enforce_personal_savings_linked_account()','EXECUTE') then
+    raise exception 'Trigger-only functions must not be callable by API roles';
+  end if;
+  if has_table_privilege('anon','public.personal_budgets','SELECT')
+    or has_table_privilege('service_role','public.personal_budgets','SELECT')
+    or has_table_privilege('authenticated','public.personal_budgets','TRUNCATE') then
+    raise exception 'Personal budgets have excessive table grants';
+  end if;
 end;
 $rpc_grants_test$;
 
