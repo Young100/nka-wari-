@@ -64,7 +64,7 @@ BEGIN
   70000,'XOF','committed',source_account_id,null,
   '50000000-0000-0000-0000-000000000001',null
  );
- v_expense_id:=(created->>'v_expense_id')::uuid;
+ v_expense_id:=(created->>'expense_id')::uuid;
 
  SELECT e.supplier_id INTO v_supplier_id
  FROM public.business_expenses e WHERE e.id=v_expense_id;
@@ -200,11 +200,11 @@ BEGIN
   RAISE EXCEPTION 'The same supplier must be reused within a business workspace';
  END IF;
  IF (SELECT e.supplier_id FROM public.business_expenses AS e
-     WHERE e.id=(created->>'v_expense_id')::uuid) IS DISTINCT FROM v_supplier_id THEN
+     WHERE e.id=(created->>'expense_id')::uuid) IS DISTINCT FROM v_supplier_id THEN
   RAISE EXCEPTION 'Supplier identity was not reused across expenses';
  END IF;
- PERFORM public.cancel_business_expense((created->>'v_expense_id')::uuid);
- result:=public.cancel_business_expense((created->>'v_expense_id')::uuid);
+ PERFORM public.cancel_business_expense((created->>'expense_id')::uuid);
+ result:=public.cancel_business_expense((created->>'expense_id')::uuid);
  IF result->>'idempotent_replay'<>'true' THEN
   RAISE EXCEPTION 'Cancellation retry was not idempotent';
  END IF;
@@ -224,7 +224,7 @@ BEGIN
    USING ERRCODE='P0001';
  EXCEPTION WHEN check_violation THEN NULL;
  END;
- PERFORM public.cancel_business_expense((created->>'v_expense_id')::uuid);
+ PERFORM public.cancel_business_expense((created->>'expense_id')::uuid);
 
  SELECT reserved_outgoing INTO reserved
  FROM public.account_available_balances
@@ -241,7 +241,7 @@ BEGIN
   1000,'XOF','paid',null,null,
   '50000000-0000-0000-0000-000000000004',source_account_id
  );
- v_expense_id:=(created->>'v_expense_id')::uuid;
+ v_expense_id:=(created->>'expense_id')::uuid;
  IF NOT EXISTS (
   SELECT 1 FROM public.business_expenses
   WHERE id=v_expense_id AND status='paid' AND category='Services' AND channel='CASH'
