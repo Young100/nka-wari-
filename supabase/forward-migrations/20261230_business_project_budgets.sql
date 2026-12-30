@@ -64,6 +64,16 @@ begin
 end;
 $budget_fk$;
 
+create table if not exists public.business_project_budget_requests (
+  workspace_id uuid not null,
+  idempotency_key uuid not null,
+  request_fingerprint text not null,
+  budget_id uuid not null references public.business_project_budgets(id) on delete restrict,
+  created_at timestamptz not null default now(),
+  primary key(workspace_id,idempotency_key)
+);
+revoke all on public.business_project_budget_requests from public,anon,authenticated;
+
 create index if not exists business_project_budgets_workspace_activity_idx
   on public.business_project_budgets(workspace_id,activity_id,status,created_at desc);
 create index if not exists business_project_budget_lines_budget_idx
@@ -145,15 +155,28 @@ declare line jsonb;
 declare line_id uuid;
 declare clean_title text := btrim(coalesce(target_title,''));
 declare line_count integer := 0;
+declare request_fingerprint text;
+declare prior_request public.business_project_budget_requests%rowtype;
 begin
   if actor_id is null then raise exception 'Authentication required' using errcode='42501'; end if;
   if target_idempotency_key is null then raise exception 'Idempotency key required' using errcode='22023'; end if;
   if char_length(clean_title) not between 1 and 180
     or target_currency not in ('XOF','EUR','USD')
     or target_status not in ('active','archived')
-    or jsonb_typeof(target_lines)<>'array'
+    or target_lines is null or jsonb_typeof(target_lines)<>'array'
     or jsonb_array_length(target_lines) not between 1 and 100 then
     raise exception 'Invalid project budget payload' using errcode='22023';
+  end if;
+  request_fingerprint:=md5(concat_ws('|',coalesce(target_budget_id::text,''),clean_title,
+    coalesce(target_client_name,''),target_currency,target_status,target_lines::text));
+  perform pg_advisory_xact_lock(hashtextextended(target_workspace_id::text||':'||target_idempotency_key::text,0));
+  select * into prior_request from public.business_project_budget_requests
+    where workspace_id=target_workspace_id and idempotency_key=target_idempotency_key;
+  if found then
+    if prior_request.request_fingerprint<>request_fingerprint then
+      raise exception 'Idempotency key conflict' using errcode='23505';
+    end if;
+    return jsonb_build_object('id',prior_request.budget_id,'saved',true,'idempotent_replay',true);
   end if;
   if not app_private.has_permission('transactions.create',target_workspace_id,target_activity_id)
     then raise exception 'Missing transactions.create permission' using errcode='42501'; end if;
