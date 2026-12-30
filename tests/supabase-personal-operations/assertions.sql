@@ -51,34 +51,34 @@ values ('20000000-0000-0000-0000-000000000001','Fonds d’urgence','VIRTUAL_ENVE
 
 do $savings_idempotency_test$
 declare
-  goal_id uuid;
+  v_goal_id uuid;
   first_contribution public.personal_savings_contributions;
   replay_contribution public.personal_savings_contributions;
 begin
-  select id into goal_id from public.personal_savings_goals where title='Fonds d’urgence';
+  select id into v_goal_id from public.personal_savings_goals where title='Fonds d’urgence';
   first_contribution := public.add_personal_savings_contribution(
-    goal_id, 25000, 'Premier versement', '40000000-0000-0000-0000-000000000001'
+    v_goal_id, 25000, 'Premier versement', '40000000-0000-0000-0000-000000000001'
   );
   replay_contribution := public.add_personal_savings_contribution(
-    goal_id, 25000, 'Premier versement', '40000000-0000-0000-0000-000000000001'
+    v_goal_id, 25000, 'Premier versement', '40000000-0000-0000-0000-000000000001'
   );
   if first_contribution.id <> replay_contribution.id then
     raise exception 'Idempotent replay did not return the original contribution';
   end if;
-  if (select current_amount from public.personal_savings_goals where id=goal_id) <> 25000 then
+  if (select current_amount from public.personal_savings_goals where personal_savings_goals.id=v_goal_id) <> 25000 then
     raise exception 'Savings goal amount was not updated exactly once';
   end if;
-  if (select count(*) from public.personal_savings_contributions where goal_id=goal_id) <> 1 then
+  if (select count(*) from public.personal_savings_contributions where personal_savings_contributions.goal_id=v_goal_id) <> 1 then
     raise exception 'Idempotent replay created a duplicate contribution';
   end if;
   begin
     perform public.add_personal_savings_contribution(
-      goal_id, 30000, 'Different payload', '40000000-0000-0000-0000-000000000001'
+      v_goal_id, 30000, 'Different payload', '40000000-0000-0000-0000-000000000001'
     );
     raise exception 'Idempotency key accepted a different contribution payload';
   exception when unique_violation then null;
   end;
-  if (select current_amount from public.personal_savings_goals where id=goal_id) <> 25000 then
+  if (select current_amount from public.personal_savings_goals where id=v_goal_id) <> 25000 then
     raise exception 'Idempotency conflict changed the savings total';
   end if;
 end;
