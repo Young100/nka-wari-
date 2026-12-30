@@ -200,7 +200,7 @@ begin
     create or replace function app_private.has_permission(
       target_permission text, target_workspace_id uuid, target_activity_id uuid default null
     ) returns boolean language sql stable security definer set search_path to ''
-    as $ select (select auth.uid()) is not null and target_permission='budgets.read' $
+    as $fn$ select (select auth.uid()) is not null and target_permission='budgets.read' $fn$
   $permission_stub$;
   begin
     perform public.upsert_business_project_budget(
@@ -224,7 +224,7 @@ begin
     create or replace function app_private.has_permission(
       target_permission text, target_workspace_id uuid, target_activity_id uuid default null
     ) returns boolean language sql stable security definer set search_path to ''
-    as $ select false $
+    as $fn$ select false $fn$
   $read_denied$;
   begin
     perform public.list_business_project_budgets('20000000-0000-0000-0000-000000000001');
