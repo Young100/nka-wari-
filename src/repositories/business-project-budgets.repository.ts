@@ -24,6 +24,12 @@ export interface ProjectBudgetAssignmentInput {
   budgetId: string | null;
   lineId: string | null;
   idempotencyKey: string;
+  workspaceId: string;
+  activityId: string;
+  currency: CurrencyCode;
+  amount: number;
+  previousBudgetId?: string | null;
+  previousLineId?: string | null;
 }
 export interface BusinessProjectBudgetsRepository {
   load(workspaceId: string): Promise<ProjectBudget[]>;
@@ -215,7 +221,26 @@ export class DemoBusinessProjectBudgetsRepository implements BusinessProjectBudg
     this.budgets = current ? this.budgets.map((budget) => budget.id === current.id ? saved : budget) : [saved, ...this.budgets];
     return saved;
   }
-  async assignExpense(_input: ProjectBudgetAssignmentInput): Promise<void> {
-    throw new AppError('Le rattachement des dépenses est disponible dans le mode authentifié uniquement.', { code: 'VALIDATION', retryable: false });
+  async assignExpense(input: ProjectBudgetAssignmentInput): Promise<void> {
+    const changeSpent = (budgetId: string | null | undefined, lineId: string | null | undefined, delta: number) => {
+      if (!budgetId || !lineId) return;
+      const budget = this.budgets.find((item) => item.id === budgetId && item.businessSpaceId === input.workspaceId
+        && item.activityId === input.activityId && item.currency === input.currency);
+      const line = budget?.lines.find((item) => item.id === lineId);
+      if (!budget || !line) throw new AppError('Ligne budgétaire introuvable dans cet espace.', { code: 'NOT_FOUND' });
+      line.spent = Math.max(0, line.spent + delta);
+    };
+    if (input.budgetId && input.lineId) {
+      const target = this.budgets.find((item) => item.id === input.budgetId && item.businessSpaceId === input.workspaceId
+        && item.activityId === input.activityId && item.currency === input.currency && item.status !== 'archived');
+      if (!target || !target.lines.some((line) => line.id === input.lineId)) {
+        throw new AppError('Budget projet ou ligne incompatible avec cette dépense.', { code: 'VALIDATION' });
+      }
+    } else if (input.budgetId || input.lineId) {
+      throw new AppError('Le budget et sa ligne doivent être sélectionnés ensemble.', { code: 'VALIDATION' });
+    }
+    if (input.previousBudgetId === input.budgetId && input.previousLineId === input.lineId) return;
+    changeSpent(input.previousBudgetId, input.previousLineId, -input.amount);
+    changeSpent(input.budgetId, input.lineId, input.amount);
   }
 }
