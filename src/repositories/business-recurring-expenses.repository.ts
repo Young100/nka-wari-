@@ -330,13 +330,13 @@ export class DemoBusinessRecurringExpensesRepository implements BusinessRecurrin
   async recordDue(template: RecurringExpenseTemplate, idempotencyKey = crypto.randomUUID()): Promise<RecordRecurringExpenseResult> {
     const current = this.templates.find((item) => item.id === template.id && item.businessSpaceId === template.businessSpaceId);
     if (!current) throw new AppError('Modèle de charge récurrente introuvable.', { code: 'NOT_FOUND' });
-    if (current.status !== 'active') throw new AppError('Cette charge récurrente est suspendue ou archivée.', { code: 'VALIDATION' });
-    if (current.nextDueDate !== template.nextDueDate) throw new AppError('L’échéance a changé. Actualisez la liste avant de réessayer.', { code: 'CONFLICT' });
     const prior = this.recordedByKey.get(idempotencyKey);
     if (prior) return { ...prior, idempotentReplay: true };
-    const periodKey = `${current.id}:${current.nextDueDate}`;
+    const periodKey = `${template.id}:${template.nextDueDate}`;
     const periodPrior = this.recordedByPeriod.get(periodKey);
     if (periodPrior) return { ...periodPrior, idempotentReplay: true };
+    if (current.status !== 'active') throw new AppError('Cette charge récurrente est suspendue ou archivée.', { code: 'VALIDATION' });
+    if (current.nextDueDate !== template.nextDueDate) throw new AppError('L’échéance a changé. Actualisez la liste avant de réessayer.', { code: 'CONFLICT' });
     if (current.nextDueDate > new Date().toISOString().slice(0, 10)) {
       throw new AppError('Cette échéance n’est pas encore arrivée.', { code: 'VALIDATION' });
     }
