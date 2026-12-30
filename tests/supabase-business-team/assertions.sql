@@ -149,9 +149,12 @@ begin
   -- Owner can suspend/reactivate, change roles and activity access; every action is audited.
   perform set_config('request.jwt.claim.sub',owner_id::text,true);
   perform public.set_business_workspace_member_status(v_workspace_id,invitee_id,'suspended');
+  -- Permission checks evaluate the current JWT subject, so switch to the suspended member.
+  perform set_config('request.jwt.claim.sub',invitee_id::text,true);
   if app_private.has_permission('transactions.read',v_workspace_id,activity_one) then
     raise exception 'Suspended workspace member retained activity permissions';
   end if;
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
   perform public.set_business_workspace_member_status(v_workspace_id,invitee_id,'active');
   perform public.set_business_workspace_member_role(v_workspace_id,invitee_id,'member');
   perform public.set_business_activity_member_role(v_workspace_id,invitee_id,activity_one,'manager');
