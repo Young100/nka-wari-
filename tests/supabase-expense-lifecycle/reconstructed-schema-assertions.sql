@@ -199,8 +199,8 @@ BEGIN
       AND normalized_name='fournisseur test')<>1 THEN
   RAISE EXCEPTION 'The same supplier must be reused within a business workspace';
  END IF;
- IF (SELECT supplier_id FROM public.business_expenses
-     WHERE id=(created->>'expense_id')::uuid) IS DISTINCT FROM supplier_id THEN
+ IF (SELECT e.supplier_id FROM public.business_expenses AS e
+     WHERE e.id=(created->>'expense_id')::uuid) IS DISTINCT FROM supplier_id THEN
   RAISE EXCEPTION 'Supplier identity was not reused across expenses';
  END IF;
  PERFORM public.cancel_business_expense((created->>'expense_id')::uuid);
