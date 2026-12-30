@@ -148,9 +148,10 @@ begin
   end if;
 
   assignment_count:=jsonb_array_length(target_activity_assignments);
-  if (target_role='admin' and assignment_count<>0)
+  if assignment_count>50
+    or (target_role='admin' and assignment_count<>0)
     or (target_role<>'admin' and assignment_count=0) then
-    raise exception 'Select at least one activity for non-administrator members; administrators receive workspace access' using errcode='22023';
+    raise exception 'Select between one and 50 activities for non-administrator members; administrators receive workspace access' using errcode='22023';
   end if;
 
   if exists(
