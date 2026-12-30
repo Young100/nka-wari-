@@ -192,7 +192,9 @@ begin
     raise exception 'Invalid project budget payload' using errcode='22023';
   end if;
   if not app_private.has_permission('budgets.manage',target_workspace_id,target_activity_id)
-    then raise exception 'Missing transactions.create permission' using errcode='42501'; end if;
+    or not app_private.has_permission('budgets.read',target_workspace_id,target_activity_id) then
+    raise exception 'Missing budgets.read or budgets.manage permission' using errcode='42501';
+  end if;
   request_fingerprint:=md5(jsonb_build_object(
     'budget_id',target_budget_id,
     'title',clean_title,
@@ -301,7 +303,9 @@ begin
   select * into expense_row from public.business_expenses where id=target_expense_id for update;
   if not found then raise exception 'Business expense not found' using errcode='P0002'; end if;
   if not app_private.has_permission('budgets.manage',expense_row.workspace_id,expense_row.activity_id)
-    then raise exception 'Missing transactions.create permission' using errcode='42501'; end if;
+    or not app_private.has_permission('budgets.read',expense_row.workspace_id,expense_row.activity_id) then
+    raise exception 'Missing budgets.read or budgets.manage permission' using errcode='42501';
+  end if;
 
   request_fingerprint:=md5(concat_ws('|',target_expense_id::text,
     coalesce(target_budget_id::text,''),coalesce(target_line_id::text,'')));
