@@ -67,6 +67,7 @@ import {
   validateTransferWithAccounts,
 } from '../schemas/transactions.schema.ts';
 import { AppError, normalizeAppError } from '../utils/errors.ts';
+import { ensurePersistentBusinessOperations } from '../utils/business-operations-availability.ts';
 import { buildMonthlyEvolutionFromTransactions, formatMoney } from '../utils/format.ts';
 import { createTechnicalId } from '../utils/ids.ts';
 import { isValidBusinessReference } from '../utils/references.ts';
@@ -115,15 +116,6 @@ const createDefaultModuleMap = (status: AsyncModuleStatus = 'idle'): ModuleLoadM
   savings: { status, error: null, retryable: true, updatedAt: null },
   businessOps: { status, error: null, retryable: true, updatedAt: null },
 });
-
-export function ensurePersistentBusinessOperations(mode: 'DEMO' | 'AUTHENTICATED', operationsAvailable: boolean): void {
-  if (mode === 'AUTHENTICATED' && !operationsAvailable) {
-    throw new AppError(
-      'Cette opération commerciale n’est pas encore reliée à un stockage persistant. Aucune donnée n’a été enregistrée. Les fonctions déjà disponibles restent accessibles.',
-      { code: 'SERVER', retryable: false }
-    );
-  }
-}
 
 export function resolveBusinessWorkspaceById(
   businessSpaces: BusinessSpace[],
