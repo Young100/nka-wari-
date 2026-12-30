@@ -317,7 +317,7 @@ begin
   insert into public.business_recurring_expense_occurrences(
     workspace_id,activity_id,template_id,due_date,expense_id,idempotency_key,created_by
   ) values(
-    template_row.workspace_id,template_row.activity_id,template_row.id,current_due_date,
+    template_row.workspace_id,template_row.activity_id,template_row.id,v_current_due_date,
     v_created_expense_id,target_idempotency_key,actor_id
   );
 
@@ -327,7 +327,7 @@ begin
   where id=template_row.id;
 
   return jsonb_build_object(
-    'template_id',template_row.id,'expense_id',created_expense_id,
+    'template_id',template_row.id,'expense_id',v_created_expense_id,
     'due_date',v_current_due_date,'next_due_date',v_next_due_date,
     'idempotent_replay',coalesce((v_expense_result->>'idempotent_replay')::boolean,false)
   );
