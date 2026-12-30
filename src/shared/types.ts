@@ -438,9 +438,16 @@ export interface BusinessWorkspaceInvitation {
   activityAssignments: Array<{ activityId: string; role: ActivityMemberRole }>;
 }
 
+export interface BusinessTeamCapabilities {
+  invite: boolean;
+  suspend: boolean;
+  managePermissions: boolean;
+}
+
 export interface BusinessTeamData {
   members: TeamMember[];
   invitations: BusinessWorkspaceInvitation[];
+  capabilities: BusinessTeamCapabilities;
 }
 
 export interface SubscriptionPlan {
