@@ -8,11 +8,13 @@ on:
   pull_request:
     branches:
       - release/mvp-preview
+      - feature/business-supplier-directory
   push:
     branches:
       - release/mvp-preview
       - fix/business-expense-lifecycle-supabase
       - fix/worker-business-space-creation
+      - feature/business-project-budgets
       - feature/auth-flow-integration
     paths:
       - "worker/**"
@@ -21,6 +23,7 @@ on:
       - "tests/supabase-expense-lifecycle/**"
       - "tests/supabase-business-space-creation/**"
       - "tests/supabase-personal-operations/**"
+      - "tests/supabase-business-project-budgets/**"
       - ".env.example"
       - "wrangler.jsonc"
       - "package.json"
