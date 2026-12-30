@@ -35,7 +35,7 @@ export const InviteAcceptancePage: React.FC = () => {
       return;
     }
     if (attemptedUser.current === user.uid) return;
-    attemptedUser.current = user.id;
+    attemptedUser.current = user.uid;
     let cancelled = false;
     setAccepting(true);
     setError(null);
