@@ -1248,7 +1248,7 @@ async function getPersonalOperations(request: Request, env: Env): Promise<Respon
       .filter((value) => /^\d{4}-\d{2}-\d{2}$/.test(value))
       .sort()[0];
     const transactions = earliestBudgetStart ? await supabaseRequest<JsonRecord[]>(config, auth.token, "transactions", {
-      select: "category,amount,transaction_type,transaction_date",
+      select: "category,amount,currency,transaction_type,transaction_date",
       workspace_id: "eq." + workspaceId, workspace_type: "eq.personal",
       transaction_type: "eq.expense", status: "eq.validated",
       transaction_date: "gte." + earliestBudgetStart, order: "transaction_date.asc", limit: "5000",
@@ -1265,6 +1265,7 @@ async function getPersonalOperations(request: Request, env: Env): Promise<Respon
       return transactions.reduce((total, tx) => {
         const date = String(tx.transaction_date ?? "").slice(0, 10);
         return String(tx.category ?? "") === String(budget.category)
+          && String(tx.currency ?? "") === String(budget.currency ?? "")
           && date >= start && date < end
           ? total + Number(tx.amount ?? 0) : total;
       }, 0);
