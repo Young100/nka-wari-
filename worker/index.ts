@@ -1594,7 +1594,7 @@ async function upsertBusinessProjectBudget(request: Request, env: Env, budgetId:
     const amount = typeof raw.allocatedAmount === "number" ? raw.allocatedAmount : Number(raw.allocatedAmount);
     if (!Number.isFinite(amount) || amount <= 0 || amount > 9_999_999_999_999_999.99
       || (body.currency === "XOF" && !Number.isInteger(amount))
-      || (body.currency !== "XOF" && Math.round(amount * 100) !== Math.round(amount * 10000) / 100)
+      || (body.currency !== "XOF" && Math.abs(amount * 100 - Math.round(amount * 100)) > 0.000001)
       || (raw.id !== undefined && raw.id !== null && !validUuid(raw.id))) {
       return json({ error: "INVALID_PROJECT_BUDGET_LINE_AMOUNT" }, 400);
     }
