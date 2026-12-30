@@ -2666,6 +2666,16 @@ export function useWorkspaceController(
         stage: payload.stage,
         channel: payload.channel,
       });
+      if (payload.projectBudgetId && payload.projectBudgetLineId) {
+        const selectedBudget = projectBudgets.find((budget) =>
+          budget.id === payload.projectBudgetId && budget.businessSpaceId === draftExp.businessSpaceId
+          && budget.activityId === draftExp.activityId && budget.currency === draftExp.currency
+          && budget.status !== 'archived'
+        );
+        if (!selectedBudget || !selectedBudget.lines.some((line) => line.id === payload.projectBudgetLineId)) {
+          throw new AppError('Le budget ou la ligne sélectionnée n’est plus compatible avec cette dépense. Actualisez les budgets puis réessayez.', { code: 'VALIDATION' });
+        }
+      }
       const newExp = await repositories.expenses.addBusinessExpense({
         workspaceId: draftExp.businessSpaceId,
         activityId: draftExp.activityId,
@@ -2720,7 +2730,7 @@ export function useWorkspaceController(
         message: `La dépense « ${payload.label} » (${payload.stage}) a bien été enregistrée.`,
       });
     },
-    [businessSpaces, isDemoMode, repositories]
+    [businessSpaces, isDemoMode, projectBudgets, repositories]
   );
 
   const handlePayBusinessExpense = useCallback(
