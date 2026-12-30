@@ -46,8 +46,8 @@ begin
   if replay->>'idempotent_replay'<>'true' or replay->>'id'<>budget_id::text then
     raise exception 'Budget upsert idempotent replay failed';
   end if;
-  select id into line_id from public.business_project_budget_lines
-    where budget_id=budget_id and label='Matières premières';
+  select l.id into line_id from public.business_project_budget_lines l
+    where l.budget_id=budget_id and l.label='Matières premières';
   insert into public.business_expenses(
     workspace_id,workspace_type,activity_id,label,supplier_name,supplier_id,category,channel,
     amount,currency,status,requested_status,reservation_account_id,due_date,idempotency_key,created_by,
