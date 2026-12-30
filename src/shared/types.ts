@@ -442,6 +442,7 @@ export interface BusinessTeamCapabilities {
   invite: boolean;
   suspend: boolean;
   managePermissions: boolean;
+  manageAdministrators: boolean;
 }
 
 export interface BusinessTeamData {
