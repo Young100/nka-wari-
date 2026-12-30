@@ -254,6 +254,7 @@ export const BusinessSpaceLayout: React.FC = () => {
       vendor: string;
       category: string;
       amount: number;
+      currency?: 'XOF' | 'EUR' | 'USD';
       stage: 'Payée' | 'Dette fournisseur' | 'Engagée';
       channel: TransactionChannel;
       accountId?: string | null;
