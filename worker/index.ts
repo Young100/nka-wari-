@@ -168,11 +168,11 @@ async function getSpacesOverview(request: Request, env: Env): Promise<Response> 
     diagnosticStage = "workspace_data_queries";
     const [workspaces, activities, accounts, balances, profiles] = await Promise.all([
       supabaseRequest<JsonRecord[]>(config, token, "workspaces", {
-        select: "id,type,owner_user_id,name,status,created_at,updated_at",
+        select: "id,type,owner_user_id,name,legal_form,ifu_number,rccm_number,status,created_at,updated_at",
         id: ids, status: "eq.active", order: "created_at.asc",
       }),
       supabaseRequest<JsonRecord[]>(config, token, "business_activities", {
-        select: "id,workspace_id,workspace_type,name,description,status,created_at",
+        select: "id,workspace_id,workspace_type,code,name,description,sector,status,created_at",
         workspace_id: ids, workspace_type: "eq.business", status: "eq.active",
         order: "created_at.asc",
       }),
@@ -204,10 +204,9 @@ async function getSpacesOverview(request: Request, env: Env): Promise<Response> 
       .map((space) => ({
         id: space.id,
         name: space.name,
-        // These legal identifiers are not part of the current hosted schema.
-        legalForm: null,
-        ifuNumber: null,
-        rccmNumber: null,
+        legalForm: space.legal_form ?? null,
+        ifuNumber: space.ifu_number ?? null,
+        rccmNumber: space.rccm_number ?? null,
         primaryCurrency: "XOF",
         countryCode: "BF",
         activities: activities
@@ -215,9 +214,9 @@ async function getSpacesOverview(request: Request, env: Env): Promise<Response> 
           .map((activity) => ({
             id: activity.id,
             businessSpaceId: activity.workspace_id,
-            code: null,
+            code: activity.code ?? null,
             name: activity.name,
-            sector: activity.description,
+            sector: activity.sector ?? activity.description,
             isActive: activity.status === "active",
           })),
       }));
