@@ -10,7 +10,7 @@ import type {
 import type { BusinessSupplier } from '../../repositories/business-suppliers.repository.ts';
 import type { UpsertBusinessSupplierInput } from '../../repositories/business-suppliers.repository.ts';
 import type { UpsertProjectBudgetInput } from '../../repositories/business-project-budgets.repository.ts';
-import type { RecordRecurringExpenseResult, UpsertRecurringExpenseInput } from '../../repositories/business-recurring-expenses.repository.ts';
+import type { UpsertRecurringExpenseInput } from '../../repositories/business-recurring-expenses.repository.ts';
 import type {
   ModuleLoadMap,
   WorkspaceModuleKey,
@@ -39,9 +39,8 @@ export interface BusinessExpensesSectionProps {
   onUpsertSupplier: (input: UpsertBusinessSupplierInput) => Promise<BusinessSupplier> | BusinessSupplier;
   onArchiveSupplier: (supplierId: string) => Promise<void> | void;
   scopedRecurring: RecurringExpenseTemplate[];
-  businessSpaceId: string;
   onUpsertRecurringExpense: (input: UpsertRecurringExpenseInput) => Promise<RecurringExpenseTemplate>;
-  onRecordRecurringExpense: (templateId: string) => Promise<RecordRecurringExpenseResult | unknown>;
+  onRecordRecurringExpense: (templateId: string) => Promise<unknown> | void;
   scopedProjectBudgets: ProjectBudget[];
   activities: Activity[];
   selectedActivityId: string | 'ALL';
@@ -113,6 +112,7 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
   const [recurringDraft, setRecurringDraft] = useState({
     activityId: '', label: '', vendor: '', category: '', amount: '', currency: defaultCurrency,
     cadence: 'Mensuel' as RecurringExpenseTemplate['cadence'],
+    status: 'active' as RecurringExpenseTemplate['status'],
     nextDueDate: new Date().toISOString().slice(0, 10),
   });
 
@@ -125,6 +125,7 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
       amount: template ? String(template.amount) : '',
       currency: template?.currency ?? defaultCurrency,
       cadence: template?.cadence ?? 'Mensuel',
+      status: template?.status ?? 'active',
       nextDueDate: template?.nextDueDate ?? new Date().toISOString().slice(0, 10),
     });
     setRecurringFormOpen(true);
@@ -142,7 +143,7 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
         vendor: recurringDraft.vendor, category: recurringDraft.category,
         amount: Number(recurringDraft.amount), currency: recurringDraft.currency,
         cadence: recurringDraft.cadence, nextDueDate: recurringDraft.nextDueDate,
-        status: 'active', idempotencyKey: crypto.randomUUID(),
+        status: recurringDraft.status ?? 'active', idempotencyKey: crypto.randomUUID(),
       });
       setRecurringFormOpen(false);
       setRecurringEditingId(null);
