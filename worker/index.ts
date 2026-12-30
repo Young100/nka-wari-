@@ -1568,6 +1568,7 @@ async function listBusinessProjectBudgets(request: Request, env: Env): Promise<R
 }
 
 async function upsertBusinessProjectBudget(request: Request, env: Env, budgetId: string | null): Promise<Response> {
+  if (budgetId !== null && !validUuid(budgetId)) return json({ error: "INVALID_PROJECT_BUDGET_ID" }, 400);
   const config = readConfig(env);
   if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
   const auth = readExpenseAuth(request);
@@ -1623,6 +1624,7 @@ async function upsertBusinessProjectBudget(request: Request, env: Env, budgetId:
 }
 
 async function setBusinessExpenseProjectBudget(request: Request, env: Env, expenseId: string): Promise<Response> {
+  if (!validUuid(expenseId)) return json({ error: "INVALID_EXPENSE_ID" }, 400);
   const config = readConfig(env);
   if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
   const auth = readExpenseAuth(request);
