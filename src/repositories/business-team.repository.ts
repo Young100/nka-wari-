@@ -3,6 +3,7 @@ import { DEMO_TEAM } from '../shared/demoData.ts';
 import type {
   ActivityMemberRole,
   BusinessTeamData,
+  BusinessTeamCapabilities,
   BusinessWorkspaceInvitation,
   TeamActivityAssignment,
   TeamMember,
@@ -75,6 +76,7 @@ interface RawInvitation {
 interface RawTeamData {
   members?: unknown;
   invitations?: unknown;
+  capabilities?: unknown;
 }
 
 const ROLE_LABELS: Record<WorkspaceMemberRole, TeamRole> = {
@@ -193,12 +195,17 @@ export class AuthenticatedBusinessTeamRepository implements BusinessTeamReposito
       '/api/business/team?workspaceId=' + encodeURIComponent(workspaceId),
       'Impossible de charger les collaborateurs de cet espace.'
     );
-    if (!Array.isArray(raw.members) || !Array.isArray(raw.invitations)) {
+    if (!Array.isArray(raw.members) || !Array.isArray(raw.invitations) || !raw.capabilities || typeof raw.capabilities !== 'object') {
       throw new AppError('Réponse invalide du répertoire des collaborateurs.', { code: 'INVALID_RESPONSE' });
     }
     return {
       members: raw.members.map((member) => mapTeamMember(asRecord(member) as RawTeamMember)),
       invitations: raw.invitations.map((invitation) => mapInvitation(asRecord(invitation) as RawInvitation)),
+      capabilities: {
+        invite: asRecord(raw.capabilities).invite === true,
+        suspend: asRecord(raw.capabilities).suspend === true,
+        managePermissions: asRecord(raw.capabilities).manage_permissions === true,
+      },
     };
   }
 
@@ -289,6 +296,7 @@ export class DemoBusinessTeamRepository implements BusinessTeamRepository {
     return {
       members: this.members.filter((member) => member.businessSpaceId === workspaceId).map((member) => ({ ...member })),
       invitations: this.invitations.filter((invitation) => invitation.businessSpaceId === workspaceId).map((invitation) => ({ ...invitation })),
+      capabilities: { invite: true, suspend: true, managePermissions: true },
     };
   }
 
