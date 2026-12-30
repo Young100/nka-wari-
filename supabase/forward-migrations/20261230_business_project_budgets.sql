@@ -74,6 +74,16 @@ create table if not exists public.business_project_budget_requests (
 );
 revoke all on public.business_project_budget_requests from public,anon,authenticated;
 
+create table if not exists public.business_project_expense_assignment_requests (
+  workspace_id uuid not null,
+  idempotency_key uuid not null,
+  request_fingerprint text not null,
+  expense_id uuid not null references public.business_expenses(id) on delete restrict,
+  created_at timestamptz not null default now(),
+  primary key(workspace_id,idempotency_key)
+);
+revoke all on public.business_project_expense_assignment_requests from public,anon,authenticated;
+
 create index if not exists business_project_budgets_workspace_activity_idx
   on public.business_project_budgets(workspace_id,activity_id,status,created_at desc);
 create index if not exists business_project_budget_lines_budget_idx
