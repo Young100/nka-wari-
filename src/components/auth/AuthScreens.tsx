@@ -1028,8 +1028,8 @@ export const VerifyEmailPage: React.FC = () => {
     workspaceReady && (spacesStatus === 'ready' || spacesStatus === 'error');
   const postAuthTarget =
     spacesStatus === 'error'
-      ? ROUTES.ROOT
-      : resolveAuthenticatedHomePath({ personalSpace, businessSpaces });
+      ? getPendingInvitationPath() ?? ROUTES.ROOT
+      : resolvePostAuthDestination(location.state, { personalSpace, businessSpaces });
 
   const emailFromState = (location.state as { email?: string } | null)?.email ?? '';
   const targetEmail = (searchParams.get('email') ?? emailFromState).trim();
