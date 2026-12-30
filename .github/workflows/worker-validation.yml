@@ -4,6 +4,9 @@ name: Worker validation
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches:
+      - release/mvp-preview
   push:
     branches:
       - release/mvp-preview
