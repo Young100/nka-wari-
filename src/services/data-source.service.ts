@@ -22,6 +22,7 @@ import {
   DEMO_PERSONAL_SPACE,
   DEMO_QUOTES,
   DEMO_TRANSACTIONS,
+  DEMO_SUPPLIERS,
 } from '../shared/demoData.ts';
 import type {
   DataSourceMode,
