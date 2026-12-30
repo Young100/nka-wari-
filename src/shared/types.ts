@@ -300,6 +300,8 @@ export interface ExpenseItem {
   label: string;
   vendor: string;
   supplierId?: string | null;
+  projectBudgetId?: string | null;
+  projectBudgetLineId?: string | null;
   category: string;
   stage: 'Prévue' | 'Engagée' | 'Payée' | 'Dette fournisseur';
   amount: number;
