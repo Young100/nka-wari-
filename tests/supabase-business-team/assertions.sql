@@ -113,6 +113,18 @@ begin
   perform set_config('request.jwt.claim.sub',admin_id::text,true);
   begin
     perform public.create_business_workspace_invitation(
+      v_workspace_id,'pending-admin@example.com','member',
+      jsonb_build_array(jsonb_build_object('activityId',activity_one,'role','member')),
+      repeat('7',64),now()+interval '7 days'
+    );
+    raise exception 'Workspace administrator unexpectedly replaced an owner administrator invitation';
+  exception when sqlstate '42501' then null;
+  end;
+  if (select status from public.business_workspace_invitations where id=owner_admin_invitation)<>'pending' then
+    raise exception 'A non-owner administrator replaced the owner administrator invitation';
+  end if;
+  begin
+    perform public.create_business_workspace_invitation(
       v_workspace_id,'other@example.com','admin','[]'::jsonb,
       repeat('c',64),now()+interval '7 days'
     );
