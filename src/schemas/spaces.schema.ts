@@ -66,6 +66,7 @@ export const createPersonalSpaceSchema = z.object({
 });
 
 export const createBusinessSpaceSchema = z.object({
+  requestId: z.string().uuid('Identifiant de requête invalide.').optional(),
   name: requiredTrimmedString('Veuillez saisir le nom de votre entreprise.', 120),
   legalForm: requiredTrimmedString('Veuillez sélectionner une forme juridique.', 80),
   ifuNumber: nullableTrimmedString(60),
