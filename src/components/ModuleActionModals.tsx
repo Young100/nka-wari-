@@ -309,6 +309,15 @@ export const BudgetModal: React.FC<{
 /* =========================================================
    2. Savings Goal Modal (Enveloppe virtuelle vs Compte réel, Page 19-22)
    ========================================================= */
+function getDefaultSavingsTargetDate(): string {
+  const target = new Date();
+  target.setMonth(target.getMonth() + 6);
+  const year = target.getFullYear();
+  const month = String(target.getMonth() + 1).padStart(2, '0');
+  const day = String(target.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export const SavingsGoalModal: React.FC<{
   open: boolean;
   onClose: () => void;
@@ -328,7 +337,7 @@ export const SavingsGoalModal: React.FC<{
   const [mode, setMode] = useState<'VIRTUAL_ENVELOPE' | 'LINKED_ACCOUNT'>('VIRTUAL_ENVELOPE');
   const [title, setTitle] = useState('');
   const [targetAmount, setTargetAmount] = useState('');
-  const [targetDate, setTargetDate] = useState('2027-06-30');
+  const [targetDate, setTargetDate] = useState(getDefaultSavingsTargetDate());
   const [linkedAccountId, setLinkedAccountId] = useState(accounts[0]?.id ?? '');
   const [fieldErrors, setFieldErrors] = useState<ValidationFieldErrors>({});
 
@@ -346,7 +355,7 @@ export const SavingsGoalModal: React.FC<{
     setMode('VIRTUAL_ENVELOPE');
     setTitle('');
     setTargetAmount('');
-    setTargetDate('2027-06-30');
+    setTargetDate(getDefaultSavingsTargetDate());
     setLinkedAccountId(accountsRef.current[0]?.id ?? '');
   }, [open, clearError]);
 
