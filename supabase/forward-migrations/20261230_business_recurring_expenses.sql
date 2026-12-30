@@ -183,12 +183,12 @@ begin
     or char_length(clean_supplier) not between 1 and 180
     or char_length(clean_category) not between 1 and 100
     or target_amount is null or target_amount<=0 or target_amount>9999999999999999.9999
-    or target_currency not in ('XOF','EUR','USD')
+    or target_currency is null or target_currency not in ('XOF','EUR','USD')
     or (target_currency='XOF' and target_amount<>trunc(target_amount))
     or (target_currency<>'XOF' and target_amount*100<>trunc(target_amount*100))
-    or target_cadence not in ('Mensuel','Trimestriel','Annuel')
+    or target_cadence is null or target_cadence not in ('Mensuel','Trimestriel','Annuel')
     or target_next_due_date is null
-    or target_status not in ('active','paused','archived') then
+    or target_status is null or target_status not in ('active','paused','archived') then
     raise exception 'Invalid recurring expense fields' using errcode='22023';
   end if;
   if not exists(select 1 from public.workspaces w
