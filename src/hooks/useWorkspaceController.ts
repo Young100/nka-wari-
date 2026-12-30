@@ -356,6 +356,7 @@ export function buildBusinessExpenseRecord(params: {
   vendor: string;
   category: string;
   amount: number;
+  currency?: ExpenseItem['currency'];
   stage: 'Payée' | 'Dette fournisseur' | 'Engagée';
   channel: TransactionChannel;
 }): ExpenseItem {
@@ -377,7 +378,7 @@ export function buildBusinessExpenseRecord(params: {
     category: params.category,
     stage: params.stage,
     amount: params.amount,
-    currency: targetBusiness.primaryCurrency,
+    currency: params.currency ?? targetBusiness.primaryCurrency,
     channel: params.channel,
     date: today,
     status: params.stage === 'Payée' ? 'VALIDÉE' : 'EN_ATTENTE',
@@ -2644,6 +2645,7 @@ export function useWorkspaceController(
       vendor: string;
       category: string;
       amount: number;
+      currency?: ExpenseItem['currency'];
       stage: 'Payée' | 'Dette fournisseur' | 'Engagée';
       channel: TransactionChannel;
       accountId?: string | null;
@@ -2663,6 +2665,7 @@ export function useWorkspaceController(
         vendor: payload.vendor,
         category: payload.category,
         amount: payload.amount,
+        currency: payload.currency,
         stage: payload.stage,
         channel: payload.channel,
       });
