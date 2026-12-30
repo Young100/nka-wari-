@@ -966,7 +966,7 @@ export function useWorkspaceController(
     setTeamMembers(DEMO_TEAM);
     setTeamInvitations([]);
     setTeamErrorsByWorkspace({});
-    setTeamCapabilitiesByWorkspace(Object.fromEntries(businessSpaces.map((space) => [space.id, { invite: true, suspend: true, managePermissions: true }])));
+    setTeamCapabilitiesByWorkspace(Object.fromEntries(businessSpaces.map((space) => [space.id, { invite: true, suspend: true, managePermissions: true, manageAdministrators: true }])));
     setReminderLogs(DEMO_REMINDER_LOGS);
     setNotifications(DEMO_NOTIFICATIONS);
     setModuleStates({
