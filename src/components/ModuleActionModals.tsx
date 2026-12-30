@@ -1570,6 +1570,7 @@ export const BusinessExpenseModal: React.FC<{
   onClose: () => void;
   accounts?: FinancialAccount[];
   currency?: CurrencyCode;
+  availableCurrencies?: CurrencyCode[];
   activityId?: string;
   projectBudgets?: ProjectBudget[];
   onSave: (payload: {
@@ -1584,7 +1585,7 @@ export const BusinessExpenseModal: React.FC<{
     projectBudgetId?: string | null;
     projectBudgetLineId?: string | null;
   }) => Promise<void> | void;
-}> = ({ open, onClose, accounts = [], currency = 'XOF', activityId, projectBudgets = [], onSave }) => {
+}> = ({ open, onClose, accounts = [], currency = 'XOF', availableCurrencies = [currency], activityId, projectBudgets = [], onSave }) => {
   const {
     loading: submitting,
     error,
@@ -1602,6 +1603,7 @@ export const BusinessExpenseModal: React.FC<{
   const [stage, setStage] = useState<'Payée' | 'Dette fournisseur' | 'Engagée'>('Payée');
   const [channel, setChannel] = useState<TransactionChannel>('BANK_TRANSFER');
   const [accountId, setAccountId] = useState('');
+  const [expenseCurrency, setExpenseCurrency] = useState<CurrencyCode>(currency);
   const [projectBudgetId, setProjectBudgetId] = useState('');
   const [projectBudgetLineId, setProjectBudgetLineId] = useState('');
   const [fieldErrors, setFieldErrors] = useState<ValidationFieldErrors>({});
@@ -1623,10 +1625,11 @@ export const BusinessExpenseModal: React.FC<{
     setStage('Payée');
     setChannel('BANK_TRANSFER');
     setAccountId('');
+    setExpenseCurrency(currency);
     setProjectBudgetId('');
     setProjectBudgetLineId('');
     idempotencyAttemptRef.current = { fingerprint: '', key: '' };
-  }, [open, clearError]);
+  }, [open, clearError, currency]);
 
   const handleSafeClose = () => {
     if (submitting) return;
@@ -1664,7 +1667,7 @@ export const BusinessExpenseModal: React.FC<{
       return;
     }
 
-    const payloadFingerprint = JSON.stringify({ ...validation.data, accountId: stage === 'Dette fournisseur' ? null : accountId, projectBudgetId: projectBudgetId || null, projectBudgetLineId: projectBudgetLineId || null });
+    const payloadFingerprint = JSON.stringify({ ...validation.data, currency: expenseCurrency, accountId: stage === 'Dette fournisseur' ? null : accountId, projectBudgetId: projectBudgetId || null, projectBudgetLineId: projectBudgetLineId || null });
     if (idempotencyAttemptRef.current.fingerprint !== payloadFingerprint || !idempotencyAttemptRef.current.key) {
       idempotencyAttemptRef.current = { fingerprint: payloadFingerprint, key: crypto.randomUUID() };
     }
@@ -1674,6 +1677,7 @@ export const BusinessExpenseModal: React.FC<{
         vendor: validation.data.vendor || 'Fournisseur divers',
         category: validation.data.category,
         amount: validation.data.amount,
+        currency: expenseCurrency,
         stage: validation.data.stage,
         channel: validation.data.channel,
         accountId: validation.data.stage === 'Dette fournisseur' ? null : accountId || null,
@@ -1763,10 +1767,25 @@ export const BusinessExpenseModal: React.FC<{
               </select>
             </div>
           </div>
+          {availableCurrencies.length > 1 && (
+            <div>
+              <label className="block text-xs font-medium text-[#667085] mb-1">Devise de la dépense</label>
+              <select value={expenseCurrency} disabled={submitting}
+                onChange={(event) => {
+                  setExpenseCurrency(event.target.value as CurrencyCode);
+                  setAccountId('');
+                  setProjectBudgetId('');
+                  setProjectBudgetLineId('');
+                }}
+                className={inputClass}>
+                {availableCurrencies.map((value) => <option key={value} value={value}>{value === 'XOF' ? 'FCFA (XOF)' : value}</option>)}
+              </select>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#667085] mb-1">Montant ({currency === "XOF" ? "FCFA" : currency})</label>
-              <input required type="number" min="1" step={currency === "XOF" ? "1" : "0.01"} value={amount} onChange={(e) => setAmount(e.target.value)} className={inputClass} />
+              <label className="block text-xs font-medium text-[#667085] mb-1">Montant ({expenseCurrency === "XOF" ? "FCFA" : expenseCurrency})</label>
+              <input required type="number" min="1" step={expenseCurrency === "XOF" ? "1" : "0.01"} value={amount} onChange={(e) => setAmount(e.target.value)} className={inputClass} />
               {fieldErrors.amount && (
                 <p className="mt-1 text-[11px] text-[#B9314F] dark:text-[#F07891]">{fieldErrors.amount}</p>
               )}
@@ -1794,7 +1813,7 @@ export const BusinessExpenseModal: React.FC<{
               >
                 <option value="">Sélectionner un compte financier</option>
                 {accounts
-                  .filter((account) => account.status !== 'ARCHIVÉ' && account.currency === currency)
+                  .filter((account) => account.status !== 'ARCHIVÉ' && account.currency === expenseCurrency)
                   .map((account) => (
                     <option key={account.id} value={account.id}>
                       {account.name} · {account.currency}
@@ -1806,7 +1825,7 @@ export const BusinessExpenseModal: React.FC<{
               )}
             </div>
           )}
-          {activityId && projectBudgets.some((budget) => budget.activityId === activityId && budget.currency === currency && budget.status !== 'archived') && (
+          {activityId && projectBudgets.some((budget) => budget.activityId === activityId && budget.currency === expenseCurrency && budget.status !== 'archived') && (
             <div className="space-y-2 rounded-lg border border-[#E4E7EC] dark:border-[#29384A] p-3">
               <p className="text-xs font-semibold text-[#172A3A] dark:text-[#F8FAFC]">Rattacher à un projet (facultatif)</p>
               <select value={projectBudgetId} disabled={submitting}
