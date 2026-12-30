@@ -116,6 +116,15 @@ const createDefaultModuleMap = (status: AsyncModuleStatus = 'idle'): ModuleLoadM
   businessOps: { status, error: null, retryable: true, updatedAt: null },
 });
 
+function ensurePersistentBusinessOperations(mode: 'DEMO' | 'AUTHENTICATED', operationsAvailable: boolean): void {
+  if (mode === 'AUTHENTICATED' && !operationsAvailable) {
+    throw new AppError(
+      'Cette opération commerciale n’est pas encore reliée à un stockage persistant. Aucune donnée n’a été enregistrée. Les fonctions déjà disponibles restent accessibles.',
+      { code: 'SERVER', retryable: false }
+    );
+  }
+}
+
 export function resolveBusinessWorkspaceById(
   businessSpaces: BusinessSpace[],
   workspaceId: string | null | undefined
@@ -2097,6 +2106,7 @@ export function useWorkspaceController(
 
   const handleAddContact = useCallback(
     async (contact: Omit<ClientProspect, 'id'>) => {
+      ensurePersistentBusinessOperations(repositories.mode, Boolean(repositories.operations));
       const created: ClientProspect = repositories.operations
         ? await repositories.operations.addContact(contact)
         : {
@@ -2114,6 +2124,7 @@ export function useWorkspaceController(
 
   const handleUpdateContactPipeline = useCallback(
     async (contactId: string, stage: PipelineStatus) => {
+      ensurePersistentBusinessOperations(repositories.mode, Boolean(repositories.operations));
       const existing = clients.find((c) => c.id === contactId);
       const nextType: 'CLIENT' | 'PROSPECT' =
         stage === 'Gagné' || stage === 'Client'
@@ -2147,6 +2158,7 @@ export function useWorkspaceController(
 
   const handleConvertProspect = useCallback(
     async (clientId: string) => {
+      ensurePersistentBusinessOperations(repositories.mode, Boolean(repositories.operations));
       if (repositories.operations) {
         await repositories.operations.updateContactPipeline(
           clientId,
@@ -2172,6 +2184,7 @@ export function useWorkspaceController(
 
   const handleAddQuote = useCallback(
     async (quote: Omit<QuoteItem, 'id'>) => {
+      ensurePersistentBusinessOperations(repositories.mode, Boolean(repositories.operations));
       if (repositories.operations) {
         const created = await repositories.operations.addQuote(quote);
         setQuotes((prev) => [created, ...prev]);
@@ -2233,6 +2246,7 @@ export function useWorkspaceController(
 
   const handleConvertQuoteToInvoice = useCallback(
     async (quote: QuoteItem) => {
+      ensurePersistentBusinessOperations(repositories.mode, Boolean(repositories.operations));
       const liveQuote = quotes.find((q) => q.id === quote.id) ?? quote;
       if (liveQuote.status === 'Converti') {
         throw new AppError('Ce devis a déjà été converti en facture.', {
@@ -2323,6 +2337,7 @@ export function useWorkspaceController(
 
   const handleCreateCreditNote = useCallback(
     async (invoice: InvoiceItem) => {
+      ensurePersistentBusinessOperations(repositories.mode, Boolean(repositories.operations));
       const liveInvoice = invoices.find((inv) => inv.id === invoice.id) ?? invoice;
       if (liveInvoice.invoiceType === 'Avoir') {
         throw new AppError(
@@ -2443,6 +2458,7 @@ export function useWorkspaceController(
       destinationAccount: string;
       status: 'Confirmé' | 'En attente';
     }) => {
+      ensurePersistentBusinessOperations(repositories.mode, Boolean(repositories.operations));
       const targetBusiness = assertAccessibleBusinessWorkspace(
         businessSpaces,
         payload.workspaceId
@@ -2590,6 +2606,7 @@ export function useWorkspaceController(
 
   const handleApproveReminder = useCallback(
     async (invoiceRef: string, stage: string) => {
+      ensurePersistentBusinessOperations(repositories.mode, Boolean(repositories.operations));
       const today = new Date().toISOString().slice(0, 10);
       const validStages: Array<ReminderLogEntry['stage']> = [
         'J-3',
