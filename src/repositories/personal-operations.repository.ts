@@ -115,7 +115,7 @@ export class AuthenticatedPersonalOperationsRepository {
   async addSavingsContribution(goalId: string, amount: number, note: string): Promise<SavingsContribution> {
     const row = await this.api.post<Record<string, unknown>>(
       `/api/personal/savings-goals/${encodeURIComponent(goalId)}/contributions`,
-      { amount, note },
+      { amount, note, requestId: crypto.randomUUID() },
       'Impossible d’enregistrer ce versement d’épargne.'
     );
     return toContribution(row);
