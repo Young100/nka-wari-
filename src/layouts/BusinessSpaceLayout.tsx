@@ -29,6 +29,7 @@ import { AppError } from '../utils/errors.ts';
 export const BusinessEntryRedirect: React.FC = () => {
   const {
     workspaceReady,
+    user,
     moduleStates,
     retryModule,
     businessSpaces,
@@ -378,6 +379,7 @@ export const BusinessSpaceLayout: React.FC = () => {
         teamError={teamErrorsByWorkspace[resolvedBusiness.id] ?? null}
         teamLoading={moduleStates.team.status === 'loading'}
         teamCapabilities={teamCapabilitiesByWorkspace[resolvedBusiness.id] ?? null}
+        currentUserId={user?.id ?? null}
         subscriptions={subscriptions}
         hideBalances={hideBalances}
         onToggleHideBalances={toggleHideBalances}
