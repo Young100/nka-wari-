@@ -1343,8 +1343,13 @@ async function createPersonalSavingsGoal(request: Request, env: Env): Promise<Re
     || (mode === "LINKED_ACCOUNT" && !validUuid(linkedAccountId))
     || (mode === "VIRTUAL_ENVELOPE" && linkedAccountId !== null)) return json({ error: "INVALID_SAVINGS_FIELDS" }, 400);
   try {
-    let currentAmount = mode === "LINKED_ACCOUNT" ? 0 : initial;
-    if (mode === "LINKED_ACCOUNT") {
+    let currentAmount = 0;
+    if (mode === "VIRTUAL_ENVELOPE") {
+      const contributions = await supabaseRequest<JsonRecord[]>(config, auth.token, "personal_savings_contributions", {
+        select: "amount", goal_id: "eq." + goalId, limit: "2000",
+      });
+      currentAmount = contributions.reduce((total, item) => total + Number(item.amount ?? 0), 0);
+    } else {
       const accounts = await supabaseRequest<JsonRecord[]>(config, auth.token, "financial_accounts", {
         select: "id,currency", id: "eq." + linkedAccountId, workspace_id: "eq." + body.workspaceId,
         workspace_type: "eq.personal", limit: "1",
