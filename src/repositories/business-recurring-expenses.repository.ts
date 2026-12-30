@@ -269,7 +269,7 @@ export class AuthenticatedBusinessRecurringExpensesRepository implements Busines
       template_id: string; expense_id: string; due_date: string; next_due_date: string; idempotent_replay?: boolean;
     }>(
       `/api/business/recurring-expenses/${encodeURIComponent(template.id)}/record`,
-      { idempotencyKey: attempt.key },
+      { dueDate: template.nextDueDate, idempotencyKey: attempt.key },
       'Impossible d’enregistrer l’échéance de cette charge récurrente.'
     );
     if (!result || result.template_id !== template.id || typeof result.expense_id !== 'string'
