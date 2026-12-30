@@ -112,6 +112,7 @@ export const BusinessSpaceLayout: React.FC = () => {
     team,
     teamInvitations,
     teamErrorsByWorkspace,
+    teamCapabilitiesByWorkspace,
     subscriptions,
     hideBalances,
     toggleHideBalances,
@@ -376,6 +377,7 @@ export const BusinessSpaceLayout: React.FC = () => {
         teamInvitations={teamInvitations}
         teamError={teamErrorsByWorkspace[resolvedBusiness.id] ?? null}
         teamLoading={moduleStates.team.status === 'loading'}
+        teamCapabilities={teamCapabilitiesByWorkspace[resolvedBusiness.id] ?? null}
         subscriptions={subscriptions}
         hideBalances={hideBalances}
         onToggleHideBalances={toggleHideBalances}
