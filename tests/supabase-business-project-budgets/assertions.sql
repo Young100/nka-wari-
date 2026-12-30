@@ -293,6 +293,31 @@ begin
     raise exception 'Expense assignment without budgets.manage unexpectedly succeeded';
   exception when sqlstate '42501' then null;
   end;
+  execute $manage_only$
+    create or replace function app_private.has_permission(
+      target_permission text, target_workspace_id uuid, target_activity_id uuid default null
+    ) returns boolean language sql stable security definer set search_path to ''
+    as $fn$ select (select auth.uid()) is not null and target_permission='budgets.manage' $fn$
+  $manage_only$;
+  begin
+    perform public.upsert_business_project_budget(
+      '20000000-0000-0000-0000-000000000001',
+      '30000000-0000-0000-0000-000000000001',
+      v_budget_id,'Manage without read','Client','XOF','active',
+      '[{"label":"Denied","allocated_amount":1}]'::jsonb,
+      '40000000-0000-0000-0000-000000000010'
+    );
+    raise exception 'Budget mutation without budgets.read unexpectedly succeeded';
+  exception when sqlstate '42501' then null;
+  end;
+  begin
+    perform public.set_business_expense_project_budget(
+      expense_id,null,null,'60000000-0000-0000-0000-000000000010'
+    );
+    raise exception 'Expense assignment without budgets.read unexpectedly succeeded';
+  exception when sqlstate '42501' then null;
+  end;
+
   execute $read_denied$
     create or replace function app_private.has_permission(
       target_permission text, target_workspace_id uuid, target_activity_id uuid default null
