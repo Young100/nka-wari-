@@ -29,7 +29,6 @@ import { AppError } from '../utils/errors.ts';
 export const BusinessEntryRedirect: React.FC = () => {
   const {
     workspaceReady,
-    user,
     moduleStates,
     retryModule,
     businessSpaces,
@@ -90,6 +89,7 @@ export const BusinessSpaceLayout: React.FC = () => {
 
   const {
     workspaceReady,
+    user,
     moduleStates,
     retryModule,
     businessSpaces,
