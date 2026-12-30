@@ -245,9 +245,13 @@ begin
       activity_id=target_activity_id,label=clean_label,supplier_name=clean_supplier,
       category=clean_category,amount=target_amount,currency=target_currency,
       cadence=target_cadence,next_due_date=target_next_due_date,
-      schedule_day=extract(day from target_next_due_date)::smallint,
-      schedule_month=extract(month from target_next_due_date)::smallint,
-      is_month_end=target_next_due_date=(date_trunc('month',target_next_due_date::timestamp)+interval '1 month - 1 day')::date,
+      schedule_day=case when target_next_due_date is distinct from template_row.next_due_date
+        then extract(day from target_next_due_date)::smallint else template_row.schedule_day end,
+      schedule_month=case when target_next_due_date is distinct from template_row.next_due_date
+        then extract(month from target_next_due_date)::smallint else template_row.schedule_month end,
+      is_month_end=case when target_next_due_date is distinct from template_row.next_due_date
+        then target_next_due_date=(date_trunc('month',target_next_due_date::timestamp)+interval '1 month - 1 day')::date
+        else template_row.is_month_end end,
       status=target_status,updated_at=now()
     where r.id=target_template_id and r.workspace_id=target_workspace_id
     returning * into template_row;
