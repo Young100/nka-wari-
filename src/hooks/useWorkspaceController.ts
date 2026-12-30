@@ -1557,6 +1557,7 @@ export function useWorkspaceController(
       rccmNumber: string;
       activityName: string;
       sector: string;
+      requestId?: string;
     }) => {
       const validation = validateWithZod(createBusinessSpaceSchema, payload);
       if (!validation.ok) {
