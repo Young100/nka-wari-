@@ -31,6 +31,65 @@ export interface BusinessProjectBudgetsRepository {
   assignExpense(input: ProjectBudgetAssignmentInput): Promise<void>;
 }
 
+interface ProjectBudgetIdempotencyStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+function resolveProjectBudgetStorage(): ProjectBudgetIdempotencyStorage {
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage) throw new Error('localStorage unavailable');
+    const probe = 'nkawari:project-budget-idempotency:probe';
+    storage.setItem(probe, 'ok');
+    if (storage.getItem(probe) !== 'ok') throw new Error('storage read-back failed');
+    storage.removeItem(probe);
+    return storage;
+  } catch {
+    throw new AppError('Le stockage de reprise des budgets est indisponible. Aucune opération n’a été envoyée.', { code: 'SERVER', retryable: true });
+  }
+}
+async function digestProjectBudgetValue(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+async function durableProjectBudgetAttempt(
+  storage: ProjectBudgetIdempotencyStorage,
+  scope: string,
+  fingerprint: string,
+  preferredKey?: string
+): Promise<{ storageKey: string; key: string }> {
+  const storageKey = 'nkawari:project-budget-idempotency:' + await digestProjectBudgetValue(scope);
+  let existing: { key: string; fingerprint: string } | null = null;
+  try {
+    const raw = storage.getItem(storageKey);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && 'key' in parsed && typeof parsed.key === 'string'
+        && 'fingerprint' in parsed && typeof parsed.fingerprint === 'string') {
+        existing = { key: parsed.key, fingerprint: parsed.fingerprint };
+      } else throw new Error('invalid idempotency record');
+    }
+  } catch {
+    throw new AppError('Impossible de lire la tentative de budget en attente. Aucune nouvelle opération n’a été envoyée.', { code: 'SERVER', retryable: true });
+  }
+  if (existing) {
+    if (existing.fingerprint !== fingerprint) {
+      throw new AppError('Une tentative de budget attend encore sa confirmation. Reprenez-la avec exactement les mêmes informations avant de la modifier.', { code: 'VALIDATION', retryable: false });
+    }
+    return { storageKey, key: existing.key };
+  }
+  const key = preferredKey && /^[0-9a-f-]{36}$/i.test(preferredKey) ? preferredKey : crypto.randomUUID();
+  const record = JSON.stringify({ key, fingerprint });
+  try {
+    storage.setItem(storageKey, record);
+    if (storage.getItem(storageKey) !== record) throw new Error('idempotency record read-back failed');
+  } catch {
+    throw new AppError('Impossible de conserver la clé de reprise du budget. Aucune opération n’a été envoyée.', { code: 'SERVER', retryable: true });
+  }
+  return { storageKey, key };
+}
 interface RawLine {
   id: string;
   label: string;
@@ -80,7 +139,7 @@ function mapBudget(row: RawBudget): ProjectBudget {
   };
 }
 export class AuthenticatedBusinessProjectBudgetsRepository implements BusinessProjectBudgetsRepository {
-  constructor(private readonly api: ApiService) {}
+  constructor(private readonly api: ApiService, private readonly storage?: ProjectBudgetIdempotencyStorage) {}
   async load(workspaceId: string): Promise<ProjectBudget[]> {
     const rows = await this.api.get<RawBudget[]>(
       `/api/business/project-budgets?workspaceId=${encodeURIComponent(workspaceId)}`,
@@ -90,27 +149,44 @@ export class AuthenticatedBusinessProjectBudgetsRepository implements BusinessPr
     return rows.map(mapBudget);
   }
   async upsert(input: UpsertProjectBudgetInput): Promise<ProjectBudget> {
-    const idempotencyKey = input.idempotencyKey ?? crypto.randomUUID();
+    const storage = this.storage ?? resolveProjectBudgetStorage();
+    const fingerprint = await digestProjectBudgetValue(JSON.stringify({
+      workspaceId: input.workspaceId, activityId: input.activityId, budgetId: input.budgetId ?? null,
+      title: input.title, clientName: input.clientName ?? null, currency: input.currency,
+      status: input.status ?? 'active', lines: input.lines,
+    }));
+    const attempt = await durableProjectBudgetAttempt(
+      storage, 'upsert:' + input.workspaceId + ':' + (input.budgetId ?? 'new'), fingerprint, input.idempotencyKey
+    );
     const result = await this.api.request<{ id: string }> (
       input.budgetId ? `/api/business/project-budgets/${encodeURIComponent(input.budgetId)}` : '/api/business/project-budgets',
       { method: input.budgetId ? 'PATCH' : 'POST', body: {
         workspaceId: input.workspaceId, activityId: input.activityId, title: input.title,
         clientName: input.clientName ?? null, currency: input.currency,
-        status: input.status ?? 'active', lines: input.lines, idempotencyKey,
+        status: input.status ?? 'active', lines: input.lines, idempotencyKey: attempt.key,
       }, fallbackErrorMessage: 'Impossible d’enregistrer le budget projet.' }
     );
     if (!result || typeof result.id !== 'string') throw new AppError('Confirmation du budget projet invalide.', { code: 'SERVER' });
     const budgets = await this.load(input.workspaceId);
     const saved = budgets.find((budget) => budget.id === result.id);
     if (!saved) throw new AppError('Le budget a été enregistré mais sa relecture a échoué. Actualisez les données avant de réessayer.', { code: 'SERVER', retryable: true });
+    storage.removeItem(attempt.storageKey);
     return saved;
   }
   async assignExpense(input: ProjectBudgetAssignmentInput): Promise<void> {
+    const storage = this.storage ?? resolveProjectBudgetStorage();
+    const fingerprint = await digestProjectBudgetValue(JSON.stringify({
+      expenseId: input.expenseId, budgetId: input.budgetId, lineId: input.lineId,
+    }));
+    const attempt = await durableProjectBudgetAttempt(
+      storage, 'assignment:' + input.expenseId, fingerprint, input.idempotencyKey
+    );
     await this.api.post(
       `/api/business/expenses/${encodeURIComponent(input.expenseId)}/project-budget`,
-      { budgetId: input.budgetId, lineId: input.lineId, idempotencyKey: input.idempotencyKey },
+      { budgetId: input.budgetId, lineId: input.lineId, idempotencyKey: attempt.key },
       'Impossible de rattacher cette dépense au budget projet.'
     );
+    storage.removeItem(attempt.storageKey);
   }
 }
 
