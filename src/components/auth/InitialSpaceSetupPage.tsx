@@ -117,6 +117,8 @@ export const InitialSpaceSetupPage: React.FC = () => {
   const [bizFieldErrors, setBizFieldErrors] = useState<ValidationFieldErrors>({});
   const [bizError, setBizError] = useState<string | null>(null);
   const [submittingBiz, setSubmittingBiz] = useState(false);
+  const businessSubmissionInFlightRef = useRef(false);
+  const businessRequestIdRef = useRef<string | null>(null);
 
   // Garde la destination cible dès la réussite de la création pour éviter toute
   // redirection concurrente pendant la mise à jour du contexte.
@@ -247,7 +249,8 @@ export const InitialSpaceSetupPage: React.FC = () => {
 
   const handleSubmitBusiness = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (submittingBiz) return;
+    if (businessSubmissionInFlightRef.current) return;
+    businessSubmissionInFlightRef.current = true;
 
     setBizError(null);
     setBizFieldErrors({});
@@ -263,9 +266,11 @@ export const InitialSpaceSetupPage: React.FC = () => {
     if (!validation.ok) {
       setBizFieldErrors(validation.fieldErrors);
       setBizError(validation.message);
+      businessSubmissionInFlightRef.current = false;
       return;
     }
 
+    businessRequestIdRef.current ??= crypto.randomUUID();
     setSubmittingBiz(true);
     try {
       const created = await handleCreateBusiness({
@@ -275,7 +280,9 @@ export const InitialSpaceSetupPage: React.FC = () => {
         rccmNumber: validation.data.rccmNumber ?? '',
         activityName: validation.data.activityName,
         sector: validation.data.sector,
+        requestId: businessRequestIdRef.current,
       });
+      businessRequestIdRef.current = null;
       const destination = getBusinessModulePath(created.id, 'overview');
       createdDestinationRef.current = destination;
       navigate(destination, { replace: true });
@@ -286,6 +293,7 @@ export const InitialSpaceSetupPage: React.FC = () => {
       );
       setBizError(appErr.message);
     } finally {
+      businessSubmissionInFlightRef.current = false;
       setSubmittingBiz(false);
     }
   };
