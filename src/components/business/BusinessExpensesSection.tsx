@@ -429,12 +429,12 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
                   <h3 className="text-sm font-semibold">{editingProjectId ? 'Modifier le budget projet' : 'Créer un budget projet'}</h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label className="text-xs font-medium">Activité *
-                      <select required value={projectDraft.activityId} onChange={(event) => setProjectDraft((current) => ({ ...current, activityId: event.target.value }))} className="mt-1 w-full rounded-md border border-[#E4E7EC] bg-transparent px-3 py-2">
+                      <select required disabled={!!editingProjectId} value={projectDraft.activityId} onChange={(event) => setProjectDraft((current) => ({ ...current, activityId: event.target.value }))} className="mt-1 w-full rounded-md border border-[#E4E7EC] bg-transparent px-3 py-2">
                         {activities.map((activity) => <option key={activity.id} value={activity.id}>{activity.name}</option>)}
                       </select>
                     </label>
                     <label className="text-xs font-medium">Devise *
-                      <select value={projectDraft.currency} onChange={(event) => setProjectDraft((current) => ({ ...current, currency: event.target.value as 'XOF' | 'EUR' | 'USD' }))} className="mt-1 w-full rounded-md border border-[#E4E7EC] bg-transparent px-3 py-2">
+                      <select disabled={!!editingProjectId} value={projectDraft.currency} onChange={(event) => setProjectDraft((current) => ({ ...current, currency: event.target.value as 'XOF' | 'EUR' | 'USD' }))} className="mt-1 w-full rounded-md border border-[#E4E7EC] bg-transparent px-3 py-2">
                         <option value="XOF">FCFA (XOF)</option><option value="EUR">Euro (EUR)</option><option value="USD">Dollar (USD)</option>
                       </select>
                     </label>
