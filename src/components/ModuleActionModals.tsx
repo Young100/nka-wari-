@@ -1766,7 +1766,7 @@ export const BusinessExpenseModal: React.FC<{
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-[#667085] mb-1">Montant ({currency === "XOF" ? "FCFA" : currency})</label>
-              <input required type="number" min="1" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className={inputClass} />
+              <input required type="number" min="1" step={currency === "XOF" ? "1" : "0.01"} value={amount} onChange={(e) => setAmount(e.target.value)} className={inputClass} />
               {fieldErrors.amount && (
                 <p className="mt-1 text-[11px] text-[#B9314F] dark:text-[#F07891]">{fieldErrors.amount}</p>
               )}
