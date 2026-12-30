@@ -1646,7 +1646,7 @@ async function setBusinessExpenseProjectBudget(request: Request, env: Env, expen
       target_line_id: body.lineId ?? null,
       target_idempotency_key: body.idempotencyKey,
     });
-    if (!isRecord(result) || result.expense_id !== expenseId) return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
+    if (!isRecord(result) || String(result.expense_id).toLowerCase() !== expenseId.toLowerCase()) return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
     return json(result);
   } catch (error) { return expenseError(error); }
 }
