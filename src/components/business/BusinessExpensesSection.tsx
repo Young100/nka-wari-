@@ -339,14 +339,14 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
                                     {options.map((budget) => <option key={budget.id} value={budget.id}>{budget.title}</option>)}
                                   </select>
                                   {selection.budgetId && (
-                                    <select aria-label={`Ligne budgétaire pour ${e.label}`} value={selection.lineId} disabled={isActionLoading || budgetActionId === e.id || !selectedBudget}
+                                    <select aria-label={`Ligne budgétaire pour ${e.label}`} value={selection.lineId} disabled={isActionLoading || budgetActionId === e.id || !selectedBudget || selectedBudget.status === 'archived'}
                                       onChange={(event) => setExpenseBudgetSelections((current) => ({ ...current, [e.id]: { ...selection, lineId: event.target.value } }))}
                                       className="w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] bg-white dark:bg-[#101C2B] px-2 py-1.5 text-[11px]">
                                       <option value="">Choisir une ligne</option>
                                       {(selectedBudget?.lines ?? []).map((line) => <option key={line.id} value={line.id}>{line.label}</option>)}
                                     </select>
                                   )}
-                                  <button type="button" disabled={isActionLoading || budgetActionId === e.id || alreadySaved || (!!selection.budgetId && !selection.lineId)}
+                                  <button type="button" disabled={isActionLoading || budgetActionId === e.id || alreadySaved || (!!selection.budgetId && (!selection.lineId || selectedBudget?.status === 'archived'))}
                                     onClick={() => void assignExpense(e)} className="w-full rounded-md border border-[#208AAE]/40 px-2 py-1.5 text-[11px] font-semibold text-[#176C89] disabled:opacity-40">
                                     {budgetActionId === e.id ? 'Enregistrement...' : alreadySaved ? 'Affectation à jour' : 'Enregistrer le rattachement'}
                                   </button>
