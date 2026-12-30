@@ -79,3 +79,32 @@ Ces écrans ne doivent pas être interprétés comme des modules métier prêts 
 - `src/repositories/business-expenses.repository.ts`
 - `worker/index.ts`
 - `src/routes/AppRouter.tsx`
+
+
+## Deuxième passe — cycle des dépenses professionnelles
+
+Date : 30 décembre 2026. Revue statique du code livré par la PR #58 et des tests associés, sans appel d'écriture à Supabase.
+
+### Contrôles confirmés dans le code
+
+- Le repository authentifié utilise exclusivement les routes Worker `/api/business/expenses`; le mode DEMO reste séparé via son store local.
+- La lecture des dépenses récupère les paiements associés et calcule le total payé côté repository. Les dépenses annulées sont exclues de la vue métier.
+- La création passe par la RPC `create_business_expense`, avec une clé d'idempotence, un espace de type `business`, une activité rattachée à cet espace et une devise autorisée (XOF/EUR/USD).
+- Le schéma impose les clés étrangères espace/activité/fournisseur. Les tables dépenses et paiements ont RLS activé; les rôles clients ne disposent pas de droits directs d'écriture. Les RPC publiques sont refusées à `anon` et exécutables par `authenticated`.
+- Le règlement passe par `pay_business_expense`. La RPC verrouille la dépense et le compte, vérifie les permissions de création/validation, le compte actif, son rattachement au même espace et à la même activité, la devise, le montant restant et le solde disponible.
+- Les montants XOF sont contrôlés comme entiers dans la RPC. Le paiement crée l'écriture de transaction, le lien de paiement et la validation du ledger dans une même transaction PostgreSQL.
+- La clé d'idempotence du paiement est revérifiée après verrouillage de la dépense afin d'éviter un second débit lors d'appels concurrents ou d'une réponse réseau perdue.
+- L'annulation est idempotente si la dépense est déjà annulée et refuse une dépense déjà payée ou partiellement réglée.
+
+### Tests et limites constatés
+
+- Les tests repository couvrent les paiements partiels, la libération de réservation après règlement complet, le refus d'annulation après paiement partiel et la reprise idempotente après perte de réponse.
+- Le workflow de validation de la PR #65 exécute le script dépenses professionnelles; le résultat précédemment vérifié était 12/12 tests réussis.
+- La migration du cycle des dépenses a été validée dans un PostgreSQL isolé. Cette validation automatisée ne remplace pas les essais utilisateur de bout en bout dans un espace professionnel de test.
+- La route de lecture impose une limite fixe de 500 dépenses et ne met pas encore en œuvre de pagination. À surveiller avant une exploitation à grand volume.
+- Le repository de dépenses ne propose pas encore de gestion CRUD autonome des fournisseurs. Les fournisseurs sont créés/normalisés au fil de la création des dépenses; le module fournisseurs complet reste non livré.
+- Le stockage documentaire externe (OneDrive) n'est pas encore connecté. Il reste facultatif et distinct des données comptables.
+
+### Conclusion de cette passe
+
+Le cycle des dépenses professionnelles dispose d'un chemin persistant complet et de garde-fous SQL/ledger documentés. Aucun défaut bloquant supplémentaire n'a été établi par cette revue statique. Les limites confirmées sont la pagination à 500 éléments, l'absence de gestion fournisseur autonome et l'absence de stockage documentaire OneDrive. Aucune modification de schéma, migration, RPC, RLS, donnée de production, fusion ou déploiement n'a été effectuée dans cette passe.
