@@ -150,7 +150,9 @@ The current project security checks report:
 - leaked-password protection disabled;
 - `public.create_personal_workspace(text)` is executable by authenticated users as a SECURITY DEFINER function.
 
-These findings predate this migration. They are not caused by the expense lifecycle change, but should be tracked separately. Re-run Supabase security checks after migration; review any new SECURITY DEFINER findings before enabling the feature.
+The function body was inspected read-only: it rejects a null `auth.uid()`, serializes concurrent creation per user, and always selects/inserts the personal workspace using that authenticated actor's UUID. `anon` cannot execute it; `authenticated` can. The linter warning is therefore an intentional authenticated RPC pattern in the current schema, not evidence by itself of cross-user access. Keep it under review rather than suppressing the finding blindly.
+
+Leaked-password protection remains a separate Auth configuration improvement. Re-run Supabase security checks after the expense migration; inspect any new SECURITY DEFINER findings, especially the three new public expense RPCs, before enabling the feature.
 
 ## 8. Explicit release gates
 
