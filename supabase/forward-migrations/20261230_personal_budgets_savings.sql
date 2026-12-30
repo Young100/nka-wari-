@@ -9,6 +9,7 @@ create table if not exists public.personal_budgets (
   allocated numeric(18,2) not null check (allocated > 0),
   currency text not null default 'XOF' check (currency in ('XOF','EUR','USD')),
   period text not null,
+  period_start date not null,
   period_kind text not null check (period_kind in ('Semaine','Mois','Année')),
   rollover boolean not null default false,
   alert_threshold integer not null default 80 check (alert_threshold in (50,80,100)),
