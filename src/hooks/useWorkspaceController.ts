@@ -2538,22 +2538,43 @@ export function useWorkspaceController(
   );
 
 
+  const refreshSuppliersForWorkspace = useCallback(async (workspaceId: string): Promise<boolean> => {
+    try {
+      const refreshed = await repositories.suppliers.load(workspaceId);
+      setSuppliers((current) => [
+        ...current.filter((supplier) => supplier.businessSpaceId !== workspaceId),
+        ...refreshed,
+      ].sort((a, b) => a.name.localeCompare(b.name, 'fr')));
+      return true;
+    } catch {
+      return false;
+    }
+  }, [repositories.suppliers]);
+
   const handleUpsertBusinessSupplier = useCallback(async (input: UpsertBusinessSupplierInput) => {
     try {
       assertAccessibleBusinessWorkspace(businessSpaces, input.businessSpaceId);
       const saved = await repositories.suppliers.upsert(input);
       setSuppliers((current) => {
+        const previous = current.find((supplier) => supplier.id === saved.id);
+        const next = { ...saved, balances: previous?.balances ?? saved.balances };
         const withoutCurrent = current.filter((supplier) => supplier.id !== saved.id);
-        return [...withoutCurrent, saved].sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+        return [...withoutCurrent, next].sort((a, b) => a.name.localeCompare(b.name, 'fr'));
       });
-      setFeedback({ kind: 'success', message: 'Fiche fournisseur enregistrée.' });
+      const refreshed = await refreshSuppliersForWorkspace(input.businessSpaceId);
+      setFeedback({
+        kind: refreshed ? 'success' : 'warning',
+        message: refreshed
+          ? 'Fiche fournisseur enregistrée.'
+          : 'Fiche fournisseur enregistrée, mais ses soldes n’ont pas pu être actualisés.',
+      });
       return saved;
     } catch (error: unknown) {
       const appError = normalizeAppError(error, 'Impossible d’enregistrer la fiche fournisseur.');
       setFeedback({ kind: 'error', message: appError.message });
       throw appError;
     }
-  }, [businessSpaces, repositories.suppliers]);
+  }, [businessSpaces, refreshSuppliersForWorkspace, repositories.suppliers]);
 
   const handleArchiveBusinessSupplier = useCallback(async (businessSpaceId: string, supplierId: string) => {
     try {
@@ -2608,31 +2629,49 @@ export function useWorkspaceController(
         idempotencyKey: payload.idempotencyKey,
       });
       setExpenses((prev) => [newExp, ...prev]);
+      const suppliersRefreshed = await refreshSuppliersForWorkspace(draftExp.businessSpaceId);
       setFeedback({
-        kind: 'success',
-        message: `La dépense « ${payload.label} » (${payload.stage}) a bien été enregistrée.`,
+        kind: suppliersRefreshed ? 'success' : 'warning',
+        message: suppliersRefreshed
+          ? `La dépense « ${payload.label} » (${payload.stage}) a bien été enregistrée.`
+          : `La dépense « ${payload.label} » a été enregistrée, mais le répertoire fournisseurs n’a pas pu être actualisé.`,
       });
     },
-    [businessSpaces, repositories]
+    [businessSpaces, refreshSuppliersForWorkspace, repositories]
   );
 
   const handlePayBusinessExpense = useCallback(
     async (expenseId: string, accountId: string, amount: number) => {
       const updated = await repositories.expenses.payBusinessExpense(expenseId, accountId, amount);
       setExpenses((prev) => prev.map((expense) => expense.id === updated.id ? updated : expense));
-      setFeedback({ kind: 'success', message: `Règlement de ${formatMoney(amount, updated.currency)} enregistré pour « ${updated.label} ».` });
+      const suppliersRefreshed = await refreshSuppliersForWorkspace(updated.businessSpaceId);
+      setFeedback({
+        kind: suppliersRefreshed ? 'success' : 'warning',
+        message: suppliersRefreshed
+          ? `Règlement de ${formatMoney(amount, updated.currency)} enregistré pour « ${updated.label} ».`
+          : `Règlement enregistré pour « ${updated.label} », mais les soldes fournisseurs n’ont pas pu être actualisés.`,
+      });
     },
-    [repositories]
+    [refreshSuppliersForWorkspace, repositories]
   );
 
   const handleCancelBusinessExpense = useCallback(
     async (expenseId: string) => {
+      const affectedWorkspaceId = expenses.find((expense) => expense.id === expenseId)?.businessSpaceId;
       await repositories.expenses.cancelBusinessExpense(expenseId);
       const refreshed = await repositories.expenses.loadBusinessExpenses();
       setExpenses(refreshed);
-      setFeedback({ kind: 'success', message: 'La dépense a été annulée et sa réservation éventuelle a été libérée.' });
+      const suppliersRefreshed = affectedWorkspaceId
+        ? await refreshSuppliersForWorkspace(affectedWorkspaceId)
+        : true;
+      setFeedback({
+        kind: suppliersRefreshed ? 'success' : 'warning',
+        message: suppliersRefreshed
+          ? 'La dépense a été annulée et sa réservation éventuelle a été libérée.'
+          : 'La dépense a été annulée, mais les soldes fournisseurs n’ont pas pu être actualisés.',
+      });
     },
-    [repositories]
+    [expenses, refreshSuppliersForWorkspace, repositories]
   );
 
   const handleApproveReminder = useCallback(
