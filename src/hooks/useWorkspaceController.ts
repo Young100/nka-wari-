@@ -2804,12 +2804,14 @@ export function useWorkspaceController(
       const expenseResult = await Promise.allSettled([
         repositories.expenses.loadBusinessExpenses(),
       ]);
-      const expensesRefreshed = expenseResult[0].status === 'fulfilled';
-      if (expensesRefreshed) setExpenses(expenseResult[0].value);
+      const refreshedExpenses = expenseResult[0].status === 'fulfilled'
+        ? expenseResult[0].value
+        : null;
+      const expensesRefreshed = refreshedExpenses !== null;
+      if (refreshedExpenses) setExpenses(refreshedExpenses);
 
-      const affectedExpense = expensesRefreshed
-        ? expenseResult[0].value.find((expense) => expense.id === expenseId)
-        : previousExpense;
+      const affectedExpense = refreshedExpenses?.find((expense) => expense.id === expenseId)
+        ?? previousExpense;
       let budgetsRefreshed = true;
       if (affectedExpense?.projectBudgetId) {
         try {
