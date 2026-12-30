@@ -489,7 +489,7 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
                         <div className="space-y-2 border-t border-[#E4E7EC] dark:border-[#29384A] pt-3">
                           {budget.lines.map((line) => {
                             const remaining = line.allocated - line.spent;
-                            return <div key={line.id} className="flex items-center justify-between gap-3 text-xs"><div><p className="font-medium">{line.label}</p><p className="text-[10px] text-[#667085]">Alloué {formatMoney(line.allocated, budget.currency)} · Réalisé {formatMoney(line.spent, budget.currency)}</p></div><p className={'font-semibold tabular-nums ' + (remaining < 0 ? 'text-[#B9314F]' : 'text-[#21845B]')}>{formatMoney(remaining, budget.currency)}</p></div>;
+                            return <div key={line.id} className="flex items-center justify-between gap-3 text-xs"><div><p className="font-medium">{line.label}</p><p className="text-[10px] text-[#667085]">Alloué {maskAmount(formatMoney(line.allocated, budget.currency), hideBalances, budget.currency)} · Réalisé {maskAmount(formatMoney(line.spent, budget.currency), hideBalances, budget.currency)}</p></div><p className={'font-semibold tabular-nums ' + (remaining < 0 ? 'text-[#B9314F]' : 'text-[#21845B]')} >{maskAmount(formatMoney(remaining, budget.currency), hideBalances, budget.currency)}</p></div>;
                           })}
                         </div>
                         {budget.status === 'archived' && <p className="text-[10px] text-[#667085]">Budget archivé — les rattachements historiques sont conservés.</p>}
