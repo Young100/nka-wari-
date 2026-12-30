@@ -5,6 +5,7 @@ declare
   activity uuid := '40000000-0000-0000-0000-000000000001';
   other_workspace uuid := '30000000-0000-0000-0000-000000000002';
   other_activity uuid := '40000000-0000-0000-0000-000000000002';
+  second_activity uuid := '40000000-0000-0000-0000-000000000003';
   v_due_date date := (date_trunc('month',current_date)::date - 1);
   v_template_id uuid;
   template_replay uuid;
@@ -18,7 +19,7 @@ begin
     (workspace,'business','active'),(other_workspace,'business','active')
   on conflict do nothing;
   insert into public.business_activities(id,workspace_id,status) values
-    (activity,workspace,'active'),(other_activity,other_workspace,'active')
+    (activity,workspace,'active'),(other_activity,other_workspace,'active'),(second_activity,workspace,'active')
   on conflict do nothing;
   perform set_config('request.jwt.claim.sub',actor::text,true);
 
@@ -96,7 +97,7 @@ begin
   end;
   begin
     perform public.upsert_business_recurring_expense(
-      workspace,other_activity,v_template_id,'Loyer bureau','SCI Test','Loyers & charges',
+      workspace,second_activity,v_template_id,'Loyer bureau','SCI Test','Loyers & charges',
       125000,'XOF','Mensuel',
       (select next_due_date from public.business_recurring_expenses where id=v_template_id),
       'active','50000000-0000-0000-0000-000000000005'
