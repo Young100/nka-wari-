@@ -129,10 +129,10 @@ export class DemoBusinessProjectBudgetsRepository implements BusinessProjectBudg
     const lines = input.lines.map((line) => {
       const existing = line.id ? current?.lines.find((item) => item.id === line.id) : undefined;
       if (line.id && !existing) throw new AppError('Ligne budgétaire introuvable dans ce projet.', { code: 'NOT_FOUND' });
-      return { id: existing?.id ?? createTechnicalId('pbl'), label: line.label.trim(), allocated: line.allocatedAmount, spent: existing?.spent ?? 0 };
+      return { id: existing?.id ?? createTechnicalId('line'), label: line.label.trim(), allocated: line.allocatedAmount, spent: existing?.spent ?? 0 };
     });
     const saved: ProjectBudget = {
-      id: current?.id ?? createTechnicalId('pbg'), businessSpaceId: input.workspaceId,
+      id: current?.id ?? createTechnicalId('bud'), businessSpaceId: input.workspaceId,
       activityId: input.activityId, title: input.title.trim(), clientName: input.clientName ?? '',
       totalAllocated: lines.reduce((sum, line) => sum + line.allocated, 0), currency: input.currency, lines,
     };
