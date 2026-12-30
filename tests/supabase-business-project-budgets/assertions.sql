@@ -1,6 +1,8 @@
 -- Isolated integration tests for persistent project budgets.
 select set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000001',false);
-insert into auth.users(id) values ('10000000-0000-0000-0000-000000000001');
+insert into auth.users(id) values
+ ('10000000-0000-0000-0000-000000000001'),
+ ('10000000-0000-0000-0000-000000000002');
 insert into public.workspaces(id,type,status) values
  ('20000000-0000-0000-0000-000000000001','business','active'),
  ('20000000-0000-0000-0000-000000000002','business','active');
@@ -22,6 +24,7 @@ declare
   expense_id uuid;
   supplier_id uuid;
   second_budget jsonb;
+  collision_budget jsonb;
   second_budget_id uuid;
   second_line_id uuid;
   transport_line_id uuid;
@@ -49,6 +52,49 @@ begin
   if replay->>'idempotent_replay'<>'true' or replay->>'id'<>v_budget_id::text then
     raise exception 'Budget upsert idempotent replay failed';
   end if;
+
+  collision_budget:=public.upsert_business_project_budget(
+    '20000000-0000-0000-0000-000000000001',
+    '30000000-0000-0000-0000-000000000001',
+    null,'A|B','C','XOF','active',
+    '[{"label":"Collision test","allocated_amount":10}]'::jsonb,
+    '40000000-0000-0000-0000-000000000006'
+  );
+  begin
+    perform public.upsert_business_project_budget(
+      '20000000-0000-0000-0000-000000000001',
+      '30000000-0000-0000-0000-000000000001',
+      null,'A','B|C','XOF','active',
+      '[{"label":"Collision test","allocated_amount":10}]'::jsonb,
+      '40000000-0000-0000-0000-000000000006'
+    );
+    raise exception 'Idempotency fingerprint delimiter collision unexpectedly succeeded';
+  exception when sqlstate '23505' then null;
+  end;
+
+  begin
+    perform public.upsert_business_project_budget(
+      '20000000-0000-0000-0000-000000000001',
+      '30000000-0000-0000-0000-000000000001',
+      null,'Null currency','Client',null,'active',
+      '[{"label":"Invalid","allocated_amount":10}]'::jsonb,
+      '40000000-0000-0000-0000-000000000007'
+    );
+    raise exception 'Null project budget currency unexpectedly accepted';
+  exception when sqlstate '22023' then null;
+  end;
+  begin
+    perform public.upsert_business_project_budget(
+      '20000000-0000-0000-0000-000000000001',
+      '30000000-0000-0000-0000-000000000001',
+      null,'Null status','Client','XOF',null,
+      '[{"label":"Invalid","allocated_amount":10}]'::jsonb,
+      '40000000-0000-0000-0000-000000000008'
+    );
+    raise exception 'Null project budget status unexpectedly accepted';
+  exception when sqlstate '22023' then null;
+  end;
+
   select l.id into line_id from public.business_project_budget_lines l
     where l.budget_id=v_budget_id and l.label='Matières premières';
   insert into public.business_expenses(
@@ -204,6 +250,25 @@ begin
     or not has_function_privilege('authenticated','public.set_business_expense_project_budget(uuid,uuid,uuid,uuid)','EXECUTE') then
     raise exception 'Authenticated project budget RPC execution must be granted';
   end if;
+  execute $activity_scope_read$
+    create or replace function app_private.has_permission(
+      target_permission text, target_workspace_id uuid, target_activity_id uuid default null
+    ) returns boolean language sql stable security definer set search_path to ''
+    as $fn$
+      select (select auth.uid())='10000000-0000-0000-0000-000000000002'::uuid
+        and target_permission='budgets.read'
+        and target_workspace_id='20000000-0000-0000-0000-000000000001'::uuid
+        and target_activity_id='30000000-0000-0000-0000-000000000001'::uuid
+    $fn$
+  $activity_scope_read$;
+  perform set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000002',true);
+  listed:=public.list_business_project_budgets('20000000-0000-0000-0000-000000000001');
+  if not exists(select 1 from jsonb_array_elements(listed) b where b->>'id'=v_budget_id::text)
+    or exists(select 1 from jsonb_array_elements(listed) b where b->>'id'=second_budget_id::text) then
+    raise exception 'Activity-scoped budget reader must see only permitted activity budgets';
+  end if;
+  perform set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000001',true);
+
   execute $permission_stub$
     create or replace function app_private.has_permission(
       target_permission text, target_workspace_id uuid, target_activity_id uuid default null
