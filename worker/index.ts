@@ -1651,6 +1651,107 @@ async function setBusinessExpenseProjectBudget(request: Request, env: Env, expen
   } catch (error) { return expenseError(error); }
 }
 
+async function listBusinessRecurringExpenses(request: Request, env: Env): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  const workspaceId = new URL(request.url).searchParams.get("workspaceId")?.trim() ?? "";
+  if (!validUuid(workspaceId)) return json({ error: "INVALID_WORKSPACE" }, 400);
+  try {
+    const result = await supabaseRpc(config, auth.token, "list_business_recurring_expenses", {
+      target_workspace_id: workspaceId,
+    });
+    if (!Array.isArray(result)) return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
+    return json(result);
+  } catch (error) { return expenseError(error); }
+}
+
+async function upsertBusinessRecurringExpense(request: Request, env: Env, templateId: string | null): Promise<Response> {
+  if (templateId !== null && !validUuid(templateId)) return json({ error: "INVALID_RECURRING_EXPENSE_ID" }, 400);
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  let body: unknown;
+  try { body = await request.json(); } catch {
+    return json({ error: "INVALID_REQUEST", message: "Corps JSON invalide." }, 400);
+  }
+  if (!isRecord(body)) return json({ error: "INVALID_RECURRING_EXPENSE" }, 400);
+  const workspaceId = typeof body.workspaceId === "string" ? body.workspaceId.trim() : "";
+  const activityId = typeof body.activityId === "string" ? body.activityId.trim() : "";
+  const label = typeof body.label === "string" ? body.label.trim() : "";
+  const supplierName = typeof body.supplierName === "string" ? body.supplierName.trim() : "";
+  const category = typeof body.category === "string" ? body.category.trim() : "";
+  const currency = typeof body.currency === "string" ? body.currency.trim().toUpperCase() : "";
+  const cadence = typeof body.cadence === "string" ? body.cadence : "";
+  const status = typeof body.status === "string" ? body.status : "active";
+  const nextDueDate = body.nextDueDate;
+  const amount = validMoney(body.amount, currency);
+  if (!validUuid(workspaceId) || !validUuid(activityId)
+    || (templateId !== null && body.templateId !== templateId)
+    || (templateId === null && body.templateId !== null && body.templateId !== undefined)
+    || !validUuid(body.idempotencyKey)) {
+    return json({ error: "INVALID_RECURRING_EXPENSE_SCOPE_OR_KEY" }, 400);
+  }
+  if (!label || label.length > 180 || !supplierName || supplierName.length > 180
+    || !category || category.length > 100) return json({ error: "INVALID_RECURRING_EXPENSE_TEXT" }, 400);
+  if (!["XOF", "EUR", "USD"].includes(currency) || amount === null
+    || !["Mensuel", "Trimestriel", "Annuel"].includes(cadence)
+    || !["active", "paused", "archived"].includes(status)) {
+    return json({ error: "INVALID_RECURRING_EXPENSE_AMOUNT_OR_SCHEDULE" }, 400);
+  }
+  if (typeof nextDueDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(nextDueDate)
+    || Number.isNaN(Date.parse(nextDueDate + "T00:00:00Z"))) return json({ error: "INVALID_RECURRING_EXPENSE_DUE_DATE" }, 400);
+  try {
+    const result = await supabaseRpc(config, auth.token, "upsert_business_recurring_expense", {
+      target_workspace_id: workspaceId,
+      target_activity_id: activityId,
+      target_template_id: templateId,
+      target_label: label,
+      target_supplier_name: supplierName,
+      target_category: category,
+      target_amount: String(amount),
+      target_currency: currency,
+      target_cadence: cadence,
+      target_next_due_date: nextDueDate,
+      target_status: status,
+      target_idempotency_key: body.idempotencyKey,
+    });
+    if (!isRecord(result) || typeof result.id !== "string" || !validUuid(result.id)) {
+      return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
+    }
+    return json(result, templateId === null && result.idempotent_replay !== true ? 201 : 200);
+  } catch (error) { return expenseError(error); }
+}
+
+async function recordBusinessRecurringExpense(request: Request, env: Env, templateId: string): Promise<Response> {
+  if (!validUuid(templateId)) return json({ error: "INVALID_RECURRING_EXPENSE_ID" }, 400);
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  let body: unknown;
+  try { body = await request.json(); } catch {
+    return json({ error: "INVALID_REQUEST", message: "Corps JSON invalide." }, 400);
+  }
+  if (!isRecord(body) || !validUuid(body.idempotencyKey)) {
+    return json({ error: "INVALID_RECURRING_EXPENSE_RECORD" }, 400);
+  }
+  try {
+    const result = await supabaseRpc(config, auth.token, "record_business_recurring_expense", {
+      target_template_id: templateId,
+      target_idempotency_key: body.idempotencyKey,
+    });
+    if (!isRecord(result) || String(result.template_id).toLowerCase() !== templateId.toLowerCase()
+      || !validUuid(result.expense_id) || typeof result.due_date !== "string"
+      || typeof result.next_due_date !== "string") {
+      return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
+    }
+    return json(result);
+  } catch (error) { return expenseError(error); }
+}
+
 function getPublicConfig(env: Env): Response {
   const config = readConfig(env);
   if (!config) {
@@ -1689,6 +1790,21 @@ const worker = {
       ? pathname.slice(supplierArchivePrefix.length, -"/archive".length) : "";
     if (validUuid(supplierArchiveId) && request.method === "POST") {
       return archiveBusinessSupplier(request, env, supplierArchiveId);
+    }
+
+    if (pathname === "/api/business/recurring-expenses" && request.method === "GET") {
+      return listBusinessRecurringExpenses(request, env);
+    }
+    if (pathname === "/api/business/recurring-expenses" && request.method === "POST") {
+      return upsertBusinessRecurringExpense(request, env, null);
+    }
+    const recurringRecordMatch = /^\/api\/business\/recurring-expenses\/([0-9a-f-]{36})\/record$/i.exec(pathname);
+    if (recurringRecordMatch && request.method === "POST") {
+      return recordBusinessRecurringExpense(request, env, recurringRecordMatch[1]);
+    }
+    const recurringTemplateMatch = /^\/api\/business\/recurring-expenses\/([0-9a-f-]{36})$/i.exec(pathname);
+    if (recurringTemplateMatch && request.method === "PATCH") {
+      return upsertBusinessRecurringExpense(request, env, recurringTemplateMatch[1]);
     }
 
     if (pathname === "/api/business/project-budgets" && request.method === "GET") {
