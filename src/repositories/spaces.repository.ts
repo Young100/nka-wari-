@@ -252,7 +252,7 @@ export class AuthenticatedSpacesRepository implements SpacesRepository {
   async createBusinessSpace(input: CreateBusinessSpaceInput): Promise<BusinessSpace> {
     const raw = await this.api.post<RawApiBusinessSpaceDto>(
       '/api/spaces/business',
-      { ...input, requestId: crypto.randomUUID() },
+      { ...input, requestId: input.requestId ?? crypto.randomUUID() },
       'Erreur lors de la création de l’espace professionnel.'
     );
     return mapRawBusinessSpaceToDomain(raw);
