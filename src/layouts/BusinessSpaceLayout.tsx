@@ -126,6 +126,8 @@ export const BusinessSpaceLayout: React.FC = () => {
     handleAddBusinessExpense,
     handleUpsertBusinessSupplier,
     handleArchiveBusinessSupplier,
+    handleUpsertProjectBudget,
+    handleAssignExpenseToProjectBudget,
     handlePayBusinessExpense,
     handleCancelBusinessExpense,
     handleApproveReminder,
@@ -374,6 +376,8 @@ export const BusinessSpaceLayout: React.FC = () => {
         onAddBusinessExpense={handleScopedAddBusinessExpense}
         onUpsertBusinessSupplier={handleUpsertBusinessSupplier}
         onArchiveBusinessSupplier={handleArchiveBusinessSupplier}
+        onUpsertProjectBudget={handleUpsertProjectBudget}
+        onAssignExpenseToProjectBudget={handleAssignExpenseToProjectBudget}
         onPayBusinessExpense={handlePayBusinessExpense}
         onCancelBusinessExpense={handleCancelBusinessExpense}
         onApproveReminder={handleApproveReminder}
