@@ -114,13 +114,13 @@ begin
   exception when sqlstate '22023' then null;
   end;
 
-  if app_private.advance_business_recurring_due_date('2026-12-31','Trimestriel',31,12,true)<>'2027-03-31'::date then
+  if app_private.advance_business_recurring_due_date('2026-12-31'::date,'Trimestriel'::text,31::smallint,12::smallint,true)<>'2027-03-31'::date then
     raise exception 'Quarterly month-end date calculation is incorrect';
   end if;
-  if app_private.advance_business_recurring_due_date('2024-02-29','Annuel',29,2,false)<>'2025-02-28'::date then
+  if app_private.advance_business_recurring_due_date('2024-02-29'::date,'Annuel'::text,29::smallint,2::smallint,false)<>'2025-02-28'::date then
     raise exception 'Annual leap-day schedule must clamp to February month-end';
   end if;
-  if app_private.advance_business_recurring_due_date('2025-02-28','Annuel',29,2,false)<>'2026-02-28'::date then
+  if app_private.advance_business_recurring_due_date('2025-02-28'::date,'Annuel'::text,29::smallint,2::smallint,false)<>'2026-02-28'::date then
     raise exception 'Annual leap-day schedule must retain its original anchor day';
   end if;
 
