@@ -108,6 +108,17 @@ jobs:
           psql -h 127.0.0.1 -U postgres -d nka_wari_business_suppliers_test -v ON_ERROR_STOP=1 -f supabase/forward-migrations/20261230_business_supplier_directory.sql
           psql -h 127.0.0.1 -U postgres -d nka_wari_business_suppliers_test -v ON_ERROR_STOP=1 -f tests/supabase-business-suppliers/assertions.sql
 
+      - name: Test business project budgets SQL migration on isolated PostgreSQL
+        env:
+          PGPASSWORD: postgres
+        run: |
+          createdb -h 127.0.0.1 -U postgres nka_wari_business_project_budgets_test
+          psql -h 127.0.0.1 -U postgres -d nka_wari_business_project_budgets_test -v ON_ERROR_STOP=1 -f tests/supabase-expense-lifecycle/bootstrap.sql
+          psql -h 127.0.0.1 -U postgres -d nka_wari_business_project_budgets_test -v ON_ERROR_STOP=1 -f supabase/forward-migrations/20261229_business_expense_lifecycle.sql
+          psql -h 127.0.0.1 -U postgres -d nka_wari_business_project_budgets_test -v ON_ERROR_STOP=1 -f supabase/forward-migrations/20261230_business_supplier_directory.sql
+          psql -h 127.0.0.1 -U postgres -d nka_wari_business_project_budgets_test -v ON_ERROR_STOP=1 -f supabase/forward-migrations/20261230_business_project_budgets.sql
+          psql -h 127.0.0.1 -U postgres -d nka_wari_business_project_budgets_test -v ON_ERROR_STOP=1 -f tests/supabase-business-project-budgets/assertions.sql
+
       - name: Build frontend
         env:
           VITE_SUPABASE_URL: https://mpsbzyiewkfanjmisogt.supabase.co
