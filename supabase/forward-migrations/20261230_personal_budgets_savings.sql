@@ -14,8 +14,6 @@ create table if not exists public.personal_budgets (
   alert_threshold integer not null default 80 check (alert_threshold in (50,80,100)),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  constraint personal_budgets_workspace_type_fk
-    foreign key (workspace_id) references public.workspaces(id),
   constraint personal_budgets_name_length check (name is null or char_length(btrim(name)) between 1 and 120),
   constraint personal_budgets_category_length check (char_length(btrim(category)) between 1 and 80),
   constraint personal_budgets_period_length check (char_length(btrim(period)) between 1 and 60),
@@ -182,17 +180,26 @@ language plpgsql
 security invoker
 set search_path = ''
 as $apply$
+declare
+  goal_row public.personal_savings_goals;
 begin
-  update public.personal_savings_goals
-  set current_amount = current_amount + new.amount, updated_at = now()
-  where id = new.goal_id and mode = 'VIRTUAL_ENVELOPE';
-  if not found then
+  select * into goal_row from public.personal_savings_goals
+  where id = new.goal_id for update;
+  if not found or goal_row.mode <> 'VIRTUAL_ENVELOPE' then
     raise exception using errcode = '55000', message = 'LINKED_ACCOUNT_GOAL_IS_READ_ONLY';
   end if;
+  if goal_row.currency <> new.currency then
+    raise exception using errcode = '23514', message = 'CONTRIBUTION_CURRENCY_MISMATCH';
+  end if;
+  if goal_row.currency = 'XOF' and new.amount <> trunc(new.amount) then
+    raise exception using errcode = '22023', message = 'XOF_AMOUNT_MUST_BE_INTEGER';
+  end if;
+  update public.personal_savings_goals
+  set current_amount = current_amount + new.amount, updated_at = now()
+  where id = new.goal_id;
   return new;
 end;
 $apply$;
-
 drop trigger if exists personal_savings_contribution_apply on public.personal_savings_contributions;
 create trigger personal_savings_contribution_apply
 after insert on public.personal_savings_contributions
