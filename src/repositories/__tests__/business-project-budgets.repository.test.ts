@@ -87,15 +87,15 @@ test('project budget creation reuses its hashed durable idempotency key after a 
 });
 
 test('expense assignment uses the dedicated authenticated endpoint', async () => {
-  let received: { path: string; body: unknown } | null = null;
+  const received: Array<{ path: string; body: unknown }> = [];
   const api = {
-    post: async (path: string, body: unknown) => { received = { path, body }; return {}; },
+    post: async (path: string, body: unknown) => { received.push({ path, body }); return {}; },
   } as unknown as ApiService;
   await new AuthenticatedBusinessProjectBudgetsRepository(api, makeStorage()).assignExpense({
     expenseId: 'expense-1', budgetId: 'budget-1', lineId: 'line-1', idempotencyKey: 'request-2',
   });
-  assert.equal(received?.path, '/api/business/expenses/expense-1/project-budget');
-  assert.deepEqual(received?.body, { budgetId: 'budget-1', lineId: 'line-1', idempotencyKey: 'request-2' });
+  assert.equal(received[0].path, '/api/business/expenses/expense-1/project-budget');
+  assert.deepEqual(received[0].body, { budgetId: 'budget-1', lineId: 'line-1', idempotencyKey: 'request-2' });
 });
 
 test('demo project budget updates cannot edit another workspace or reuse another budget line', async () => {
