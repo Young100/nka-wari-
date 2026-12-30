@@ -236,6 +236,10 @@ begin
     if not app_private.has_permission('transactions.create',target_workspace_id,template_row.activity_id) then
       raise exception 'Missing permission for source activity' using errcode='42501';
     end if;
+    if template_row.activity_id is distinct from target_activity_id
+      and exists(select 1 from public.business_recurring_expense_occurrences o where o.template_id=template_row.id) then
+      raise exception 'A recurring template with recorded expenses cannot be moved to another activity' using errcode='23514';
+    end if;
     update public.business_recurring_expenses r set
       activity_id=target_activity_id,label=clean_label,supplier_name=clean_supplier,
       category=clean_category,amount=target_amount,currency=target_currency,
@@ -276,6 +280,12 @@ begin
   if actor_id is null then raise exception 'Authentication required' using errcode='42501'; end if;
   if target_idempotency_key is null or target_expected_due_date is null then raise exception 'Expected due date and idempotency key are required' using errcode='22023'; end if;
 
+  select * into template_row from public.business_recurring_expenses
+    where id=target_template_id;
+  if not found then raise exception 'Recurring expense template not found' using errcode='P0002'; end if;
+  if not app_private.has_permission('transactions.create',template_row.workspace_id,template_row.activity_id) then
+    raise exception 'Missing transactions.create permission' using errcode='42501';
+  end if;
   select * into template_row from public.business_recurring_expenses
     where id=target_template_id for update;
   if not found then raise exception 'Recurring expense template not found' using errcode='P0002'; end if;
