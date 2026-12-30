@@ -525,7 +525,7 @@ async function createBusinessWorkspace(request: Request, env: Env): Promise<Resp
   if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
 
   const auth = request.headers.get("Authorization") ?? "";
-  const match = /^Bearer\\s+(\\S+)$/i.exec(auth);
+  const match = /^Bearer\s+(\S+)$/i.exec(auth);
   if (!match || match[1].length > 16_384) {
     return json({ error: "UNAUTHORIZED", message: "Authentification requise." }, 401);
   }
