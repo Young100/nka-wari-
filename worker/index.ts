@@ -1849,7 +1849,7 @@ async function createBusinessWorkspaceInvitation(request: Request, env: Env): Pr
   const assignments = body.activityAssignments;
   const emailParts = email.split("@");
   const validEmail = emailParts.length === 2 && emailParts[0].length > 0
-    && emailParts[1].includes(".") && !email.includes(" ") && !email.includes("\\n") && !email.includes("\\t");
+    && emailParts[1].includes(".") && !Array.from(email).some((character) => character.charCodeAt(0) <= 32);
   if (!validUuid(workspaceId) || !validEmail || email.length > 254
     || !["admin", "accountant", "member"].includes(role) || !Array.isArray(assignments)
     || assignments.length > 50) return json({ error: "INVALID_INVITATION" }, 400);
