@@ -942,7 +942,7 @@ export function useWorkspaceController(
     setInvoices(DEMO_INVOICES);
     setPayments(DEMO_PAYMENTS);
     setExpenses(DEMO_EXPENSES);
-    setSuppliers(DEMO_SUPPLIERS);
+    setSuppliers([]);
     setRecurringExpenses(DEMO_RECURRING_EXPENSES);
     setReminderLogs(DEMO_REMINDER_LOGS);
     setNotifications(DEMO_NOTIFICATIONS);
