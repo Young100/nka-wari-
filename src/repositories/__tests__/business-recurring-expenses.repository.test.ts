@@ -91,7 +91,7 @@ test('recording an occurrence reuses its durable key after a lost response', asy
   const receivedKeys: string[] = [];
   let firstAttempt = true;
   const api = {
-    post: async (_path: string, body: { idempotencyKey: string }) => {
+    post: async (_path: string, body: { idempotencyKey: string; dueDate: string }) => {
       receivedKeys.push(body.idempotencyKey);
       if (firstAttempt) { firstAttempt = false; throw new Error('network response lost'); }
       return {
