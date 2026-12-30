@@ -272,6 +272,8 @@ declare actor_id uuid := (select auth.uid());
 declare expense_row public.business_expenses%rowtype;
 declare budget_row public.business_project_budgets%rowtype;
 declare line_row public.business_project_budget_lines%rowtype;
+declare prior_request public.business_project_expense_assignment_requests%rowtype;
+declare request_fingerprint text;
 begin
   if actor_id is null then raise exception 'Authentication required' using errcode='42501'; end if;
   if target_idempotency_key is null then raise exception 'Idempotency key required' using errcode='22023'; end if;
@@ -280,10 +282,24 @@ begin
   if not app_private.has_permission('transactions.create',expense_row.workspace_id,expense_row.activity_id)
     then raise exception 'Missing transactions.create permission' using errcode='42501'; end if;
 
+  request_fingerprint:=md5(concat_ws('|',target_expense_id::text,
+    coalesce(target_budget_id::text,''),coalesce(target_line_id::text,'')));
+  perform pg_advisory_xact_lock(hashtextextended(expense_row.workspace_id::text||':'||target_idempotency_key::text,0));
+  select * into prior_request from public.business_project_expense_assignment_requests
+    where workspace_id=expense_row.workspace_id and idempotency_key=target_idempotency_key;
+  if found then
+    if prior_request.request_fingerprint<>request_fingerprint or prior_request.expense_id<>target_expense_id then
+      raise exception 'Idempotency key conflict' using errcode='23505';
+    end if;
+    return jsonb_build_object('expense_id',target_expense_id,'idempotent_replay',true);
+  end if;
+
   if target_budget_id is null and target_line_id is null then
     update public.business_expenses set project_budget_id=null,project_budget_line_id=null,updated_at=now()
       where id=expense_row.id;
-    return jsonb_build_object('expense_id',expense_row.id,'detached',true);
+    insert into public.business_project_expense_assignment_requests(workspace_id,idempotency_key,request_fingerprint,expense_id)
+      values(expense_row.workspace_id,target_idempotency_key,request_fingerprint,expense_row.id);
+    return jsonb_build_object('expense_id',expense_row.id,'detached',true,'idempotent_replay',false);
   end if;
   if target_budget_id is null or target_line_id is null then
     raise exception 'Budget and line must both be provided' using errcode='22023';
@@ -300,7 +316,9 @@ begin
   if not found then raise exception 'Project budget line is not compatible' using errcode='23514'; end if;
   update public.business_expenses set project_budget_id=budget_row.id,
     project_budget_line_id=line_row.id,updated_at=now() where id=expense_row.id;
-  return jsonb_build_object('expense_id',expense_row.id,'budget_id',budget_row.id,'line_id',line_row.id);
+  insert into public.business_project_expense_assignment_requests(workspace_id,idempotency_key,request_fingerprint,expense_id)
+    values(expense_row.workspace_id,target_idempotency_key,request_fingerprint,expense_row.id);
+  return jsonb_build_object('expense_id',expense_row.id,'budget_id',budget_row.id,'line_id',line_row.id,'idempotent_replay',false);
 end;
 $$;
 
