@@ -196,7 +196,7 @@ export class AuthenticatedBusinessTeamRepository implements BusinessTeamReposito
       'Impossible de charger les collaborateurs de cet espace.'
     );
     if (!Array.isArray(raw.members) || !Array.isArray(raw.invitations) || !raw.capabilities || typeof raw.capabilities !== 'object') {
-      throw new AppError('Réponse invalide du répertoire des collaborateurs.', { code: 'INVALID_RESPONSE' });
+      throw new AppError('Réponse invalide du répertoire des collaborateurs.', { code: 'SERVER' });
     }
     return {
       members: raw.members.map((member) => mapTeamMember(asRecord(member) as RawTeamMember)),
@@ -318,7 +318,7 @@ export class DemoBusinessTeamRepository implements BusinessTeamRepository {
   }
 
   async acceptInvitation(_token: string): Promise<{ workspaceId: string; role: WorkspaceMemberRole }> {
-    throw new AppError('Les invitations réelles ne sont pas disponibles en mode démonstration.', { code: 'DEMO_LIMITATION' });
+    throw new AppError('Les invitations réelles ne sont pas disponibles en mode démonstration.', { code: 'VALIDATION' });
   }
 
   async revokeInvitation(workspaceId: string, invitationId: string): Promise<void> {
