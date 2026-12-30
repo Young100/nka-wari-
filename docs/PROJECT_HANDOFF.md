@@ -154,12 +154,14 @@ Ne pas rebaser, fusionner ou réordonner cette chaîne sans examiner les bases e
 - **#70** : modèles mensuels/trimestriels/annuels et enregistrement manuel confirmé d'une échéance comme dette. Aucun cron, débit automatique ou écriture de ledger automatique. Migration candidate : `supabase/forward-migrations/20261230_business_recurring_expenses.sql`. La description de PR rapporte une CI complète réussie sur le commit `f5173a7dc2f3262e1f132abae0163099bc08113e`.
 - **#71** : invitations avec jeton aléatoire 256 bits, hash SHA-256 stocké, expiration de 7 jours, vérification de l'e-mail Supabase confirmé, rôles espace/activité, suspension et permissions personnalisées. Migration candidate : `supabase/forward-migrations/20261230_business_workspace_team_management.sql`.
 
-### Dernier état de la PR #71 au moment de la passation
+### Dernier état de la PR #71 au 30 décembre 2026
 - Branche : `feature/business-team-invitations`.
-- Dernier commit : `2f1082a6a743c1c1f653391440688469df18b7a2`.
-- Une correction a été apportée dans `src/pages/InviteAcceptancePage.tsx` : le garde de nouvelle tentative utilise maintenant `user.uid`, cohérent avec le modèle `AppAuthUser` de `src/context/AuthContext.tsx`.
-- La CI associée à ce nouveau commit n'était pas encore visible au moment de la rédaction. **Ne pas marquer la PR #71 comme validée avant le retour de la CI et une revue du parcours.**
-- Aucun merge, aucune migration de production et aucun déploiement de production ne sont inclus dans cette correction.
+- Commit précédent : `2f1082a6a743c1c1f653391440688469df18b7a2` ; il corrigeait dans `src/pages/InviteAcceptancePage.tsx` l'utilisation de `user.uid`, cohérente avec `AppAuthUser`.
+- La CI de validation a ensuite échoué sur le contrôle TypeScript, avant l'exécution des tests métier. Les deux erreurs étaient dans `src/repositories/business-team.repository.ts` (lignes 225 et 242 au commit testé) : `INVALID_RESPONSE` n'appartient pas à l'union `AppErrorCode` déclarée dans `src/utils/errors.ts`.
+- Correction appliquée : les deux codes invalides ont été remplacés par `SERVER`, code déjà pris en charge par le type et utilisé pour les réponses serveur invalides dans les repositories voisins.
+- Commit de correction : `e649df83dfb3ed59f48422cf4812a5890aa3c128`.
+- Après ce commit, aucune nouvelle exécution GitHub Actions n'était encore remontée par les recherches de runs effectuées. **La PR #71 reste non validée tant que la CI complète n'a pas réussi.**
+- Aucun merge, aucune migration de production et aucun déploiement de production ne sont inclus dans ces corrections.
 
 ## 6. Écarts fonctionnels encore connus
 
@@ -248,7 +250,7 @@ Les consignes de travail à respecter sont les suivantes :
 
 | Date | Mise à jour |
 |---|---|
-| 2026-12-30 | Création de ce dossier de passation ; synthèse des jalons et PR #64–#71 ; état de la branche d'invitations collaborateurs et du commit `2f1082a`. |
+| 2026-12-30 | Création du dossier de passation ; synthèse des jalons et PR #64–#71 ; correction TypeScript de la PR #71 (commit `e649df8`) après échec CI sur deux codes d'erreur non déclarés ; nouvelle CI encore en attente. |
 
 ---
 
