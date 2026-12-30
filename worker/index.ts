@@ -1584,9 +1584,11 @@ const worker = {
       return upsertBusinessSupplier(request, env);
     }
 
-    const supplierArchiveMatch = /^\\/api\\/business\\/suppliers\\/([0-9a-f-]{36})\\/archive$/i.exec(pathname);
-    if (supplierArchiveMatch && request.method === "POST") {
-      return archiveBusinessSupplier(request, env, supplierArchiveMatch[1]);
+    const supplierArchivePrefix = "/api/business/suppliers/";
+    const supplierArchiveId = pathname.startsWith(supplierArchivePrefix) && pathname.endsWith("/archive")
+      ? pathname.slice(supplierArchivePrefix.length, -"/archive".length) : "";
+    if (validUuid(supplierArchiveId) && request.method === "POST") {
+      return archiveBusinessSupplier(request, env, supplierArchiveId);
     }
 
     if (pathname === "/api/business/expenses" && request.method === "GET") {
