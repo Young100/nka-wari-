@@ -167,6 +167,9 @@ begin
   if has_table_privilege('anon','public.business_project_budgets','SELECT')
     or has_table_privilege('authenticated','public.business_project_budgets','INSERT')
     or has_table_privilege('authenticated','public.business_project_budget_lines','UPDATE')
+    or has_table_privilege('authenticated','public.business_project_budgets','SELECT')
+    or has_table_privilege('authenticated','public.business_project_budget_requests','SELECT')
+    or has_table_privilege('authenticated','public.business_project_expense_assignment_requests','SELECT')
     or has_table_privilege('anon','public.business_project_budget_requests','SELECT') then
     raise exception 'Project budget tables must not be directly accessible through Data API';
   end if;
@@ -195,6 +198,11 @@ begin
     or has_function_privilege('anon','public.upsert_business_project_budget(uuid,uuid,uuid,text,text,text,text,jsonb,uuid)','EXECUTE')
     or has_function_privilege('anon','public.set_business_expense_project_budget(uuid,uuid,uuid,uuid)','EXECUTE') then
     raise exception 'Anonymous project budget RPC execution must be denied';
+  end if;
+  if not has_function_privilege('authenticated','public.list_business_project_budgets(uuid)','EXECUTE')
+    or not has_function_privilege('authenticated','public.upsert_business_project_budget(uuid,uuid,uuid,text,text,text,text,jsonb,uuid)','EXECUTE')
+    or not has_function_privilege('authenticated','public.set_business_expense_project_budget(uuid,uuid,uuid,uuid)','EXECUTE') then
+    raise exception 'Authenticated project budget RPC execution must be granted';
   end if;
   execute $permission_stub$
     create or replace function app_private.has_permission(
