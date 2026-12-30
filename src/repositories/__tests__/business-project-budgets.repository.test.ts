@@ -50,12 +50,12 @@ test('authenticated project budget upsert re-reads the saved record before repor
   const saved = await new AuthenticatedBusinessProjectBudgetsRepository(api, makeStorage()).upsert({
     workspaceId: 'business-1', activityId: 'activity-1', title: 'Projet Alpha',
     currency: 'XOF', lines: [{ id: 'line-1', label: 'Matières premières', allocatedAmount: 100000 }],
-    idempotencyKey: 'request-1',
+    idempotencyKey: '71000000-0000-4000-8000-000000000001',
   });
   assert.equal(saved.id, 'budget-1');
   assert.equal(calls[0].path, '/api/business/project-budgets');
   assert.equal(calls[0].options.method, 'POST');
-  assert.equal((calls[0].options.body as { idempotencyKey: string }).idempotencyKey, 'request-1');
+  assert.equal((calls[0].options.body as { idempotencyKey: string }).idempotencyKey, '71000000-0000-4000-8000-000000000001');
 });
 
 test('project budget creation reuses its hashed durable idempotency key after a lost response', async () => {
@@ -92,10 +92,10 @@ test('expense assignment uses the dedicated authenticated endpoint', async () =>
     post: async (path: string, body: unknown) => { received.push({ path, body }); return {}; },
   } as unknown as ApiService;
   await new AuthenticatedBusinessProjectBudgetsRepository(api, makeStorage()).assignExpense({
-    expenseId: 'expense-1', budgetId: 'budget-1', lineId: 'line-1', idempotencyKey: 'request-2',
+    expenseId: 'expense-1', budgetId: 'budget-1', lineId: 'line-1', idempotencyKey: '71000000-0000-4000-8000-000000000002',
   });
   assert.equal(received[0].path, '/api/business/expenses/expense-1/project-budget');
-  assert.deepEqual(received[0].body, { budgetId: 'budget-1', lineId: 'line-1', idempotencyKey: 'request-2' });
+  assert.deepEqual(received[0].body, { budgetId: 'budget-1', lineId: 'line-1', idempotencyKey: '71000000-0000-4000-8000-000000000002' });
 });
 
 test('demo project budget updates cannot edit another workspace or reuse another budget line', async () => {
