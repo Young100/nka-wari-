@@ -49,12 +49,15 @@ create table if not exists public.personal_savings_goals (
 create table if not exists public.personal_savings_contributions (
   id uuid primary key default gen_random_uuid(),
   goal_id uuid not null references public.personal_savings_goals(id) on delete cascade,
+  request_id uuid not null default gen_random_uuid(),
   amount numeric(18,2) not null check (amount > 0),
   currency text not null check (currency in ('XOF','EUR','USD')),
   contribution_date date not null default current_date,
   note text not null default 'Versement d’épargne'
     check (char_length(note) between 1 and 240),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  constraint personal_savings_contribution_request_unique unique (goal_id, request_id),
+  constraint personal_savings_contribution_xof_integer check (currency <> 'XOF' or amount = trunc(amount))
 );
 
 
@@ -173,10 +176,33 @@ grant select, insert, update, delete on public.personal_budgets to authenticated
 grant select, insert, update, delete on public.personal_savings_goals to authenticated;
 grant select, insert on public.personal_savings_contributions to authenticated;
 
+create or replace function public.apply_personal_savings_contribution()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $apply$
+begin
+  update public.personal_savings_goals
+  set current_amount = current_amount + new.amount, updated_at = now()
+  where id = new.goal_id and mode = 'VIRTUAL_ENVELOPE';
+  if not found then
+    raise exception using errcode = '55000', message = 'LINKED_ACCOUNT_GOAL_IS_READ_ONLY';
+  end if;
+  return new;
+end;
+$apply$;
+
+drop trigger if exists personal_savings_contribution_apply on public.personal_savings_contributions;
+create trigger personal_savings_contribution_apply
+after insert on public.personal_savings_contributions
+for each row execute function public.apply_personal_savings_contribution();
+
 create or replace function public.add_personal_savings_contribution(
   target_goal_id uuid,
   target_amount numeric,
-  target_note text default 'Versement d’épargne'
+  target_note text default 'Versement d’épargne',
+  target_request_id uuid default gen_random_uuid()
 )
 returns public.personal_savings_contributions
 language plpgsql
@@ -206,23 +232,22 @@ begin
   if goal_row.mode <> 'VIRTUAL_ENVELOPE' then
     raise exception using errcode = '55000', message = 'LINKED_ACCOUNT_GOAL_IS_READ_ONLY';
   end if;
+  select * into contribution_row from public.personal_savings_contributions
+  where goal_id = goal_row.id and request_id = target_request_id;
+  if found then return contribution_row; end if;
   if goal_row.currency = 'XOF' and target_amount <> trunc(target_amount) then
     raise exception using errcode = '22023', message = 'XOF_AMOUNT_MUST_BE_INTEGER';
   end if;
 
-  insert into public.personal_savings_contributions(goal_id, amount, currency, note)
-  values (goal_row.id, target_amount, goal_row.currency, clean_note)
+  insert into public.personal_savings_contributions(goal_id, request_id, amount, currency, note)
+  values (goal_row.id, target_request_id, target_amount, goal_row.currency, clean_note)
   returning * into contribution_row;
-
-  update public.personal_savings_goals
-  set current_amount = current_amount + target_amount, updated_at = now()
-  where id = goal_row.id;
 
   return contribution_row;
 end;
 $contribution$;
 
-revoke all on function public.add_personal_savings_contribution(uuid,numeric,text) from public, anon;
+revoke all on function public.add_personal_savings_contribution(uuid,numeric,text,uuid) from public, anon;
 grant execute on function public.add_personal_savings_contribution(uuid,numeric,text) to authenticated;
 
 commit;
