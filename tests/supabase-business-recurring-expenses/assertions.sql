@@ -6,7 +6,7 @@ declare
   other_workspace uuid := '30000000-0000-0000-0000-000000000002';
   other_activity uuid := '40000000-0000-0000-0000-000000000002';
   due_date date := (date_trunc('month',current_date)::date - 1);
-  template_id uuid;
+  v_template_id uuid;
   template_replay uuid;
   expense_id uuid;
   replay_expense_id uuid;
@@ -28,13 +28,13 @@ begin
     125000,'XOF','Mensuel',due_date,'active',
     '50000000-0000-0000-0000-000000000001'
   );
-  template_id := (template_result->>'id')::uuid;
+  v_v_template_id := (template_result->>'id')::uuid;
   template_replay := (public.upsert_business_recurring_expense(
     workspace,activity,null,'Loyer bureau','SCI Test','Loyers & charges',
     125000,'XOF','Mensuel',due_date,'active',
     '50000000-0000-0000-0000-000000000001'
   )->>'id')::uuid;
-  if template_id is null or template_id<>template_replay then
+  if template_id is null or v_template_id<>template_replay then
     raise exception 'Recurring template upsert is not idempotent';
   end if;
 
@@ -46,7 +46,7 @@ begin
   end if;
 
   record_result := public.record_business_recurring_expense(
-    template_id,'60000000-0000-0000-0000-000000000001'
+    v_template_id,'60000000-0000-0000-0000-000000000001'
   );
   expense_id := (record_result->>'expense_id')::uuid;
   replay_expense_id := (public.record_business_recurring_expense(
@@ -55,7 +55,7 @@ begin
   if expense_id is null or expense_id<>replay_expense_id then
     raise exception 'Recurring expense occurrence replay created a different expense';
   end if;
-  if (select count(*) from public.business_recurring_expense_occurrences o where o.template_id=template_id)<>1 then
+  if (select count(*) from public.business_recurring_expense_occurrences o where o.template_id=v_template_id)<>1 then
     raise exception 'Recurring occurrence was duplicated';
   end if;
   if not exists(select 1 from public.business_expenses e
@@ -67,21 +67,21 @@ begin
   if exists(select 1 from public.transactions) or exists(select 1 from public.transaction_entries) then
     raise exception 'Recording a recurring occurrence must not debit an account or post a ledger transaction';
   end if;
-  if (select next_due_date from public.business_recurring_expenses where id=template_id)
+  if (select next_due_date from public.business_recurring_expenses where id=v_template_id)
       <> (date_trunc('month',current_date)::date + interval '1 month - 1 day')::date then
     raise exception 'Monthly month-end recurrence did not preserve the month-end schedule';
   end if;
 
   -- A paused model remains visible but cannot create an expense.
   perform public.upsert_business_recurring_expense(
-    workspace,activity,template_id,'Loyer bureau','SCI Test','Loyers & charges',
+    workspace,activity,v_template_id,'Loyer bureau','SCI Test','Loyers & charges',
     125000,'XOF','Mensuel',
     (select next_due_date from public.business_recurring_expenses where id=template_id),
     'paused','50000000-0000-0000-0000-000000000002'
   );
   begin
     perform public.record_business_recurring_expense(
-      template_id,'60000000-0000-0000-0000-000000000002'
+      v_template_id,'60000000-0000-0000-0000-000000000002'
     );
     raise exception 'A paused recurring template unexpectedly created an expense';
   exception when sqlstate '22023' then null;
