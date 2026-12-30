@@ -1480,6 +1480,11 @@ export function useWorkspaceController(
         }
         return;
       }
+      
+      if (moduleKey === 'team') {
+        await loadTeamModule(epoch);
+        return;
+      }
 
       const opsRes = await loadOperationsModule(epoch);
       if (epoch !== sessionEpochRef.current) return;
@@ -1501,6 +1506,7 @@ export function useWorkspaceController(
       loadOperationsModule,
       loadOverviewModule,
       loadTransactionsModule,
+      loadTeamModule,
       user,
     ]
   );
