@@ -1205,7 +1205,7 @@ export function useWorkspaceController(
         return { ok: false, error: appErr.message };
       }
     },
-    [loadTeamModule, repositories, setModuleLoading]
+    [repositories, setModuleLoading]
   );
 
   const loadOperationsModule = useCallback(
