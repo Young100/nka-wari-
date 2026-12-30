@@ -95,7 +95,7 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
   const [projectSaving, setProjectSaving] = useState(false);
   const [projectError, setProjectError] = useState<string | null>(null);
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
-  const [projectDraft, setProjectDraft] = useState({ activityId: selectedActivityId === 'ALL' ? activities[0]?.id ?? '' : selectedActivityId, title: '', clientName: '', currency: defaultCurrency, status: 'active' as 'active' | 'archived', lines: [{ label: '', allocatedAmount: '' }] });
+  const [projectDraft, setProjectDraft] = useState<{ activityId: string; title: string; clientName: string; currency: 'XOF' | 'EUR' | 'USD'; status: 'active' | 'archived'; lines: Array<{ id?: string; label: string; allocatedAmount: string }> }>({ activityId: selectedActivityId === 'ALL' ? activities[0]?.id ?? '' : selectedActivityId, title: '', clientName: '', currency: defaultCurrency, status: 'active' as 'active' | 'archived', lines: [{ label: '', allocatedAmount: '' }] });
   const [expenseBudgetSelections, setExpenseBudgetSelections] = useState<Record<string, { budgetId: string; lineId: string }>>({});
   const [budgetActionId, setBudgetActionId] = useState<string | null>(null);
 
