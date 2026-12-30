@@ -299,6 +299,19 @@ begin
     jsonb_build_array(jsonb_build_object('activityId',activity_one,'role','member')),
     repeat('1',64),now()+interval '7 days'
   );
+  insert into public.business_workspace_invitations(
+    workspace_id,email,role,activity_assignments,token_hash,status,invited_by,expires_at
+  ) values(
+    v_workspace_id,'other@example.com','member',
+    jsonb_build_array(jsonb_build_object('activityId',activity_one,'role','member')),
+    repeat('9',64),'pending',owner_id,now()-interval '1 minute'
+  );
+  perform set_config('request.jwt.claim.sub',other_id::text,true);
+  begin
+    perform public.accept_business_workspace_invitation(repeat('9',64));
+    raise exception 'An expired invitation unexpectedly remained valid';
+  exception when sqlstate '22023' then null;
+  end;
   perform set_config('request.jwt.claim.sub',unverified_id::text,true);
   begin
     perform public.accept_business_workspace_invitation(repeat('1',64));
