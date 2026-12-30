@@ -57,8 +57,16 @@ begin
     '30000000-0000-0000-0000-000000000001','Achat test','Fournisseur test',supplier_id,
     'Achats','MANUAL',30000,'XOF','payable','payable',null,null,
     '50000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001',
-    v_budget_id,line_id
+    null,null
   ) returning id into expense_id;
+
+  perform public.set_business_expense_project_budget(
+    expense_id,v_budget_id,line_id,'60000000-0000-0000-0000-000000000001'
+  );
+  replay:=public.set_business_expense_project_budget(
+    expense_id,v_budget_id,line_id,'60000000-0000-0000-0000-000000000001'
+  );
+  if replay->>'idempotent_replay'<>'true' then raise exception 'Expense assignment idempotent replay failed'; end if;
 
   listed:=public.list_business_project_budgets('20000000-0000-0000-0000-000000000001');
   if not exists (
@@ -77,15 +85,6 @@ begin
     where b->>'id'=v_budget_id::text and l->>'id'=line_id::text
       and (l->>'spent')::numeric=0
   ) then raise exception 'Cancelled expense must not count as spent'; end if;
-
-  begin
-    perform public.set_business_expense_project_budget(
-      expense_id,v_budget_id,line_id,'60000000-0000-0000-0000-000000000001'
-    );
-    -- The cancelled expense may still be linked; this call tests same-scope authorization only.
-  exception when others then
-    raise exception 'Same-scope expense budget assignment failed: %',sqlerrm;
-  end;
 
   begin
     perform public.upsert_business_project_budget(
