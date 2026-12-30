@@ -123,12 +123,20 @@ export const BudgetModal: React.FC<{
         category: validation.data.category,
         allocated: validation.data.allocated,
         currency: 'XOF',
-        period:
-          validation.data.periodKind === 'Mois'
-            ? 'Décembre 2026'
-            : validation.data.periodKind === 'Semaine'
-            ? 'Semaine en cours'
-            : 'Année 2026',
+        period: (() => {
+          const now = new Date();
+          if (validation.data.periodKind === 'Mois') {
+            const label = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric' }).format(now);
+            return label.charAt(0).toLocaleUpperCase('fr-FR') + label.slice(1);
+          }
+          if (validation.data.periodKind === 'Semaine') {
+            const monday = new Date(now);
+            monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+            const label = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: 'long' }).format(monday);
+            return `Semaine du ${label}`;
+          }
+          return `Année ${now.getFullYear()}`;
+        })(),
         periodKind: validation.data.periodKind,
         spaceScope: defaultScope,
         rollover: validation.data.rollover,
