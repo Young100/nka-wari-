@@ -620,7 +620,7 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
           selectedActivityId={selectedActivityId}
           defaultCurrency={business.primaryCurrency}
           onUpsertProjectBudget={onUpsertProjectBudget}
-          onAssignExpenseToProjectBudget={(expenseId, budgetId, lineId) => void runInlineAction(`budget-exp-${expenseId}`, () => onAssignExpenseToProjectBudget(expenseId, budgetId, lineId))}
+          onAssignExpenseToProjectBudget={(expenseId, budgetId, lineId) => runInlineAction(`budget-exp-${expenseId}`, () => onAssignExpenseToProjectBudget(expenseId, budgetId, lineId))}
           supplierDebtsXof={supplierDebtsXof}
           hideBalances={hideBalances}
           expenseSubTab={expenseSubTab}
