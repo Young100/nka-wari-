@@ -68,6 +68,7 @@ import {
 import { AppError, normalizeAppError } from '../utils/errors.ts';
 import type { BusinessSupplier, UpsertBusinessSupplierInput } from '../repositories/business-suppliers.repository.ts';
 import type { UpsertProjectBudgetInput } from '../repositories/business-project-budgets.repository.ts';
+import type { UpsertRecurringExpenseInput } from '../repositories/business-recurring-expenses.repository.ts';
 import { buildMonthlyEvolutionFromTransactions, formatMoney } from '../utils/format.ts';
 import { createTechnicalId } from '../utils/ids.ts';
 import { isValidBusinessReference } from '../utils/references.ts';
@@ -1132,17 +1133,40 @@ export function useWorkspaceController(
   const loadOperationsModule = useCallback(
     async (epoch: number): Promise<{ ok: boolean; error: string | null }> => {
       let projectBudgetError: string | null = null;
+      let recurringExpenseError: string | null = null;
+      let businessSpaceList: BusinessSpace[] = [];
       try {
-        const spaces = await repositories.spaces.getBusinessSpaces();
-        const projectBudgetPages = await Promise.all(
-          spaces.map((space) => repositories.projectBudgets.load(space.id))
-        );
-        if (epoch !== sessionEpochRef.current) return { ok: false, error: null };
-        setProjectBudgets(projectBudgetPages.flat());
+        businessSpaceList = await repositories.spaces.getBusinessSpaces();
       } catch (error: unknown) {
         if (epoch !== sessionEpochRef.current) return { ok: false, error: null };
-        projectBudgetError = normalizeAppError(error, 'Impossible de charger les budgets projets professionnels.').message;
+        projectBudgetError = normalizeAppError(error, 'Impossible de charger les espaces professionnels.').message;
       }
+      if (businessSpaceList.length > 0) {
+        try {
+          const projectBudgetPages = await Promise.all(
+            businessSpaceList.map((space) => repositories.projectBudgets.load(space.id))
+          );
+          if (epoch !== sessionEpochRef.current) return { ok: false, error: null };
+          setProjectBudgets(projectBudgetPages.flat());
+        } catch (error: unknown) {
+          if (epoch !== sessionEpochRef.current) return { ok: false, error: null };
+          projectBudgetError = normalizeAppError(error, 'Impossible de charger les budgets projets professionnels.').message;
+        }
+        try {
+          const recurringPages = await Promise.all(
+            businessSpaceList.map((space) => repositories.recurringExpenses.load(space.id))
+          );
+          if (epoch !== sessionEpochRef.current) return { ok: false, error: null };
+          setRecurringExpenses(recurringPages.flat());
+        } catch (error: unknown) {
+          if (epoch !== sessionEpochRef.current) return { ok: false, error: null };
+          recurringExpenseError = normalizeAppError(error, 'Impossible de charger les charges récurrentes professionnelles.').message;
+          setRecurringExpenses([]);
+        }
+      } else if (repositories.mode === 'AUTHENTICATED') {
+        setRecurringExpenses([]);
+      }
+
       if (repositories.personalOperations) {
         setModuleLoading(['budgets', 'savings']);
         const [personalResult, expensesResult] = await Promise.allSettled([
@@ -1151,7 +1175,7 @@ export function useWorkspaceController(
         ]);
         if (epoch !== sessionEpochRef.current) return { ok: false, error: null };
         const now = Date.now();
-        let firstError: string | null = null;
+        let firstError: string | null = recurringExpenseError;
         if (personalResult.status === 'fulfilled') {
           setBudgets(personalResult.value.budgets);
           setSavingsGoals(personalResult.value.savingsGoals);
@@ -1162,7 +1186,7 @@ export function useWorkspaceController(
           }));
         } else {
           const appErr = normalizeAppError(personalResult.reason, 'Impossible de charger les budgets et objectifs d’épargne.');
-          firstError = appErr.message;
+          firstError = firstError ?? appErr.message;
           setModuleStates((prev) => ({
             ...prev,
             budgets: { status: 'error', error: appErr.message, retryable: appErr.retryable, updatedAt: prev.budgets.updatedAt },
@@ -1173,7 +1197,9 @@ export function useWorkspaceController(
           setExpenses(expensesResult.value);
           setModuleStates((prev) => ({
             ...prev,
-            businessOps: { status: 'ready', error: null, retryable: true, updatedAt: now },
+            businessOps: recurringExpenseError
+              ? { status: 'error', error: recurringExpenseError, retryable: true, updatedAt: prev.businessOps.updatedAt }
+              : { status: 'ready', error: null, retryable: true, updatedAt: now },
           }));
         } else {
           const appErr = normalizeAppError(expensesResult.reason, 'Impossible de charger les dépenses professionnelles.');
@@ -1183,7 +1209,10 @@ export function useWorkspaceController(
             businessOps: { status: 'error', error: appErr.message, retryable: appErr.retryable, updatedAt: prev.businessOps.updatedAt },
           }));
         }
-        return { ok: personalResult.status === 'fulfilled' && expensesResult.status === 'fulfilled' && !projectBudgetError, error: firstError ?? projectBudgetError };
+        return {
+          ok: personalResult.status === 'fulfilled' && expensesResult.status === 'fulfilled' && !projectBudgetError && !recurringExpenseError,
+          error: firstError ?? projectBudgetError,
+        };
       }
       if (!repositories.operations) {
         try {
@@ -1195,9 +1224,11 @@ export function useWorkspaceController(
             ...prev,
             budgets: { status: 'ready', error: null, retryable: true, updatedAt: now },
             savings: { status: 'ready', error: null, retryable: true, updatedAt: now },
-            businessOps: { status: 'ready', error: null, retryable: true, updatedAt: now },
+            businessOps: recurringExpenseError
+              ? { status: 'error', error: recurringExpenseError, retryable: true, updatedAt: prev.businessOps.updatedAt }
+              : { status: 'ready', error: null, retryable: true, updatedAt: now },
           }));
-          return { ok: true, error: null };
+          return { ok: !recurringExpenseError && !projectBudgetError, error: recurringExpenseError ?? projectBudgetError };
         } catch (err: unknown) {
           if (epoch !== sessionEpochRef.current) return { ok: false, error: null };
           const appErr = normalizeAppError(err, 'Impossible de charger les dépenses professionnelles.');
@@ -1214,9 +1245,7 @@ export function useWorkspaceController(
       setModuleLoading(['budgets', 'savings', 'businessOps']);
       try {
         const snapshot = await repositories.operations.loadOperationalSnapshot();
-        if (epoch !== sessionEpochRef.current) {
-          return { ok: false, error: null };
-        }
+        if (epoch !== sessionEpochRef.current) return { ok: false, error: null };
         const now = Date.now();
         setBudgets(snapshot.budgets);
         setSavingsGoals(snapshot.savingsGoals);
@@ -1231,37 +1260,19 @@ export function useWorkspaceController(
           ...prev,
           budgets: { status: 'ready', error: null, retryable: true, updatedAt: now },
           savings: { status: 'ready', error: null, retryable: true, updatedAt: now },
-          businessOps: { status: 'ready', error: null, retryable: true, updatedAt: now },
+          businessOps: recurringExpenseError
+            ? { status: 'error', error: recurringExpenseError, retryable: true, updatedAt: prev.businessOps.updatedAt }
+            : { status: 'ready', error: null, retryable: true, updatedAt: now },
         }));
-        return { ok: true, error: null };
+        return { ok: !recurringExpenseError && !projectBudgetError, error: recurringExpenseError ?? projectBudgetError };
       } catch (err: unknown) {
-        if (epoch !== sessionEpochRef.current) {
-          return { ok: false, error: null };
-        }
-        const appErr = normalizeAppError(
-          err,
-          'Impossible de charger vos budgets, épargnes et opérations commerciales.'
-        );
+        if (epoch !== sessionEpochRef.current) return { ok: false, error: null };
+        const appErr = normalizeAppError(err, 'Impossible de charger vos budgets, épargnes et opérations commerciales.');
         setModuleStates((prev) => ({
           ...prev,
-          budgets: {
-            status: 'error',
-            error: appErr.message,
-            retryable: appErr.retryable,
-            updatedAt: prev.budgets.updatedAt,
-          },
-          savings: {
-            status: 'error',
-            error: appErr.message,
-            retryable: appErr.retryable,
-            updatedAt: prev.savings.updatedAt,
-          },
-          businessOps: {
-            status: 'error',
-            error: appErr.message,
-            retryable: appErr.retryable,
-            updatedAt: prev.businessOps.updatedAt,
-          },
+          budgets: { status: 'error', error: appErr.message, retryable: appErr.retryable, updatedAt: prev.budgets.updatedAt },
+          savings: { status: 'error', error: appErr.message, retryable: appErr.retryable, updatedAt: prev.savings.updatedAt },
+          businessOps: { status: 'error', error: appErr.message, retryable: appErr.retryable, updatedAt: prev.businessOps.updatedAt },
         }));
         return { ok: false, error: appErr.message };
       }
