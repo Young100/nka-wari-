@@ -15,6 +15,15 @@ begin
   supplier_id := (created->>'id')::uuid;
   if created->>'name' <> 'Atelier Test' then raise exception 'Supplier creation failed'; end if;
 
+  begin
+    perform public.upsert_business_supplier(
+      '20000000-0000-0000-0000-000000000001', null,
+      'Fournisseur invalide', null, null, 'adresse-invalide', null, null
+    );
+    raise exception 'Invalid supplier email was unexpectedly accepted';
+  exception when sqlstate '22023' then null;
+  end;
+
   duplicate := public.upsert_business_supplier(
     '20000000-0000-0000-0000-000000000001', null,
     ' atelier test ', 'Services', null, null, null, null
