@@ -108,3 +108,31 @@ Date : 30 décembre 2026. Revue statique du code livré par la PR #58 et des tes
 ### Conclusion de cette passe
 
 Le cycle des dépenses professionnelles dispose d'un chemin persistant complet et de garde-fous SQL/ledger documentés. Aucun défaut bloquant supplémentaire n'a été établi par cette revue statique. Les limites confirmées sont la pagination à 500 éléments, l'absence de gestion fournisseur autonome et l'absence de stockage documentaire OneDrive. Aucune modification de schéma, migration, RPC, RLS, donnée de production, fusion ou déploiement n'a été effectuée dans cette passe.
+
+
+## Troisième passe — création et accès à l’espace professionnel
+
+Date : 30 décembre 2026. Revue statique des routes, écrans et contrôleur, sans écriture Supabase.
+
+### Parcours initial vérifié
+
+- `WorkspaceRouteGuard` attend la fin du chargement des espaces et redirige un utilisateur authentifié sans espace vers `/setup`. En cas d'échec de chargement, il présente une erreur et un mécanisme de nouvelle tentative plutôt que de supposer que l'utilisateur n'a aucun espace.
+- `InitialSpaceSetupPage` impose le choix d'un seul espace initial (Personnel OU Professionnel). Un utilisateur possédant déjà un espace est redirigé vers son accueil, ce qui évite de repasser par l'inscription initiale.
+- Le formulaire professionnel utilise le schéma Zod commun, la liste de secteurs partagée et le secteur initial `Commerce & distribution`. Le champ « Autre » transmet la valeur personnalisée.
+- La soumission professionnelle utilise un `requestId` conservé pendant une tentative non confirmée. Un double clic est bloqué côté interface et la clé est réutilisée en cas de reprise réseau.
+- Le Worker valide les champs puis appelle la RPC `create_business_workspace` avec le JWT utilisateur. La création renvoie l'espace et au moins une activité. La transaction atomique est couverte par les tests SQL isolés de la PR #64.
+- Après création, l'écran navigue vers l'espace créé. La garde ne demande pas de créer immédiatement le second espace.
+
+### Isolation et navigation
+
+- `BusinessSpaceLayout` résout l'espace demandé par son identifiant. Si l'identifiant est inconnu ou inaccessible, il n'affiche pas les données d'un autre espace.
+- Le filtre d'activité dans l'URL est vérifié contre les activités du workspace résolu. Un identifiant d'activité invalide ou provenant d'un autre espace est retiré.
+- Les mutations de paiements et de dépenses reçoivent le workspace courant depuis le layout; les RPC de dépenses revérifient les permissions, le rattachement activité/espace et le compte au niveau PostgreSQL.
+
+### Amélioration réalisée séparément
+
+La PR #66 (`fix/business-expense-pagination`) supprime la troncature silencieuse de l'historique des dépenses au-delà de 500 lignes : Worker avec pagination bornée à 200 lignes par page, ordre déterministe et chargement successif par le repository. Validation CI terminée : 11/11 tests du repository dépenses réussis, tests SQL isolés des dépenses, de la création d'espace professionnel et des opérations personnelles réussis, TypeScript, build frontend et Worker dry-run réussis. Aucun déploiement production n'a été exécuté.
+
+### Conclusion
+
+Le parcours de configuration initiale et la création professionnelle sont cohérents avec la règle « un seul espace initial », et les contrôles de navigation ne substituent pas silencieusement un autre workspace. La PR #66 traite la limite de pagination. Les fonctionnalités métier CRM/facturation, gestion autonome des fournisseurs, budgets projet, dépenses récurrentes, calendrier fiscal, équipe et abonnements restent des chantiers distincts de persistance; ils ne doivent pas être présentés comme enregistrés tant que leur repository authentifié n'existe pas.
