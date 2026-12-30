@@ -220,6 +220,17 @@ begin
     raise exception 'Expense assignment without budgets.manage unexpectedly succeeded';
   exception when sqlstate '42501' then null;
   end;
+  execute $read_denied$
+    create or replace function app_private.has_permission(
+      target_permission text, target_workspace_id uuid, target_activity_id uuid default null
+    ) returns boolean language sql stable security definer set search_path to ''
+    as $ select false $
+  $read_denied$;
+  begin
+    perform public.list_business_project_budgets('20000000-0000-0000-0000-000000000001');
+    raise exception 'Budget read without budgets.read unexpectedly succeeded';
+  exception when sqlstate '42501' then null;
+  end;
 end;
 $project_budget_test$;
 select 'business project budgets SQL integration tests passed' as result;
