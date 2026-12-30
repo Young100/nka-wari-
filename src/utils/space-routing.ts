@@ -1,5 +1,7 @@
 import { getBusinessModulePath, ROUTES } from '../routes/routes.config.ts';
 
+export const PENDING_INVITATION_PATH_KEY = 'nkawari:pending-invitation-path';
+
 export interface UserSpacesSummary {
   personalSpace: { id: string } | null | undefined;
   businessSpaces: ReadonlyArray<{ id: string }>;
@@ -53,16 +55,34 @@ export function resolveAuthenticatedHomePath(spaces: UserSpacesSummary): string 
  * - Sinon, respecte un `state.from` interne et sûr (hors routes auth / setup),
  *   ou bascule vers l'espace existant principal.
  */
+export function getPendingInvitationPath(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const value = window.localStorage.getItem(PENDING_INVITATION_PATH_KEY);
+    if (!isSafeAppRedirectPath(value)) return null;
+    const pathname = value.split('?')[0]?.split('#')[0] ?? value;
+    const query = value.split('?')[1]?.split('#')[0] ?? '';
+    return pathname === '/invite/accept' && new URLSearchParams(query).has('token') ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 export function resolvePostAuthDestination(
   locationState: unknown,
   spaces: UserSpacesSummary
 ): string {
-  if (!hasAnySpace(spaces)) {
-    return ROUTES.SETUP_SPACE;
-  }
   const from = (locationState as { from?: unknown } | null)?.from;
-  if (isSafeAppRedirectPath(from)) {
-    return from;
-  }
+  const pendingInvitation = getPendingInvitationPath();
+  const isInvitationPath = (value: unknown): value is string => {
+    if (!isSafeAppRedirectPath(value)) return false;
+    const pathname = value.split('?')[0]?.split('#')[0] ?? value;
+    const query = value.split('?')[1]?.split('#')[0] ?? '';
+    return pathname === '/invite/accept' && new URLSearchParams(query).has('token');
+  };
+  if (isInvitationPath(from)) return from;
+  if (pendingInvitation) return pendingInvitation;
+  if (!hasAnySpace(spaces)) return ROUTES.SETUP_SPACE;
+  if (isSafeAppRedirectPath(from)) return from;
   return resolveAuthenticatedHomePath(spaces);
 }
