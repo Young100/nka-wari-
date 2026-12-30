@@ -418,8 +418,6 @@ export const BusinessTeamSection: React.FC<BusinessTeamSectionProps> = ({
     }
   };
 
-  const roleLabel = (role: Exclude<WorkspaceMemberRole, 'owner'>) => ROLE_LABELS[role];
-
   return (
     <div className="space-y-5">
       <div>
@@ -548,7 +546,7 @@ export const BusinessTeamSection: React.FC<BusinessTeamSectionProps> = ({
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-[#172A3A] dark:text-[#F8FAFC] break-all">{invitation.email}</p>
                       <p className="text-[11px] text-[#667085] dark:text-[#AAB6C5]">
-                        {roleLabel(ROLE_TO_DB[invitation.role])} · expire le {formatDate(invitation.expiresAt)}
+                        {ROLE_LABELS[ROLE_TO_DB[invitation.role]]} · expire le {formatDate(invitation.expiresAt)}
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
