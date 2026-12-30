@@ -1702,7 +1702,10 @@ async function upsertBusinessRecurringExpense(request: Request, env: Env, templa
     return json({ error: "INVALID_RECURRING_EXPENSE_AMOUNT_OR_SCHEDULE" }, 400);
   }
   if (typeof nextDueDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(nextDueDate)
-    || Number.isNaN(Date.parse(nextDueDate + "T00:00:00Z"))) return json({ error: "INVALID_RECURRING_EXPENSE_DUE_DATE" }, 400);
+    || Number.isNaN(Date.parse(nextDueDate + "T00:00:00Z"))
+    || new Date(nextDueDate + "T00:00:00Z").toISOString().slice(0, 10) !== nextDueDate) {
+    return json({ error: "INVALID_RECURRING_EXPENSE_DUE_DATE" }, 400);
+  }
   try {
     const result = await supabaseRpc(config, auth.token, "upsert_business_recurring_expense", {
       target_workspace_id: workspaceId,
