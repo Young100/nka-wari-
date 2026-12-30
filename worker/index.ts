@@ -1172,6 +1172,109 @@ async function cancelBusinessExpense(request: Request, env: Env, expenseId: stri
 }
 
 
+
+function supplierError(error: unknown): Response {
+  if (error instanceof SupabaseQueryError) {
+    const status = error.code === "42501" ? 403
+      : error.code === "P0002" || error.code === "23503" ? 404
+      : error.code === "23505" ? 409
+      : error.code === "22023" || error.code === "23514" ? 400
+      : error.status === 401 ? 401 : 503;
+    return json({
+      error: "BUSINESS_SUPPLIER_OPERATION_FAILED",
+      upstreamCode: error.code,
+      message: error.code === "42501" ? "Vous ne disposez pas des autorisations nécessaires pour cet espace professionnel."
+        : error.code === "P0002" || error.code === "23503" ? "Fournisseur ou espace professionnel introuvable."
+        : error.code === "23505" ? "Un fournisseur portant ce nom existe déjà dans cet espace."
+        : error.code === "22023" || error.code === "23514" ? "Les informations du fournisseur sont invalides."
+        : "Supabase n’a pas pu traiter la fiche fournisseur.",
+    }, status);
+  }
+  return json({ error: "BUSINESS_SUPPLIER_OPERATION_UNAVAILABLE", message: "Le service fournisseurs est temporairement indisponible." }, 503);
+}
+
+function supplierText(value: unknown, max: number): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value !== "string") return null;
+  const clean = value.trim();
+  return clean.length <= max ? clean : null;
+}
+
+async function listBusinessSuppliers(request: Request, env: Env): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  const workspaceId = new URL(request.url).searchParams.get("workspaceId")?.trim() ?? "";
+  if (!validUuid(workspaceId)) return json({ error: "INVALID_WORKSPACE" }, 400);
+  try {
+    const rows = await supabaseRpc(config, auth.token, "list_business_suppliers", {
+      target_workspace_id: workspaceId,
+    });
+    if (!Array.isArray(rows)) return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
+    return json(rows);
+  } catch (error) { return supplierError(error); }
+}
+
+async function upsertBusinessSupplier(request: Request, env: Env): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  let body: unknown;
+  try { body = await request.json(); } catch { return json({ error: "INVALID_REQUEST" }, 400); }
+  if (!isRecord(body)) return json({ error: "INVALID_REQUEST" }, 400);
+  const workspaceId = typeof body.workspaceId === "string" ? body.workspaceId.trim() : "";
+  const supplierId = body.supplierId === null || body.supplierId === undefined || body.supplierId === ""
+    ? null : body.supplierId;
+  const name = supplierText(body.name, 180);
+  const category = supplierText(body.category, 100);
+  const phone = supplierText(body.phone, 40);
+  const email = supplierText(body.email, 254);
+  const city = supplierText(body.city, 120);
+  const notes = supplierText(body.notes, 2000);
+  if (!validUuid(workspaceId) || (supplierId !== null && !validUuid(supplierId))) return json({ error: "INVALID_SUPPLIER_SCOPE" }, 400);
+  if (!name || !name.length || (body.category != null && body.category !== "" && category === null)
+    || (body.phone != null && body.phone !== "" && phone === null)
+    || (body.email != null && body.email !== "" && email === null)
+    || (body.city != null && body.city !== "" && city === null)
+    || (body.notes != null && body.notes !== "" && notes === null)) return json({ error: "INVALID_SUPPLIER_FIELDS" }, 400);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ error: "INVALID_SUPPLIER_EMAIL" }, 400);
+  try {
+    const result = await supabaseRpc(config, auth.token, "upsert_business_supplier", {
+      target_workspace_id: workspaceId,
+      target_supplier_id: supplierId,
+      target_name: name,
+      target_category: category,
+      target_phone: phone,
+      target_email: email,
+      target_city: city,
+      target_notes: notes,
+    });
+    if (!isRecord(result) || typeof result.id !== "string") return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
+    return json(result, supplierId ? 200 : 201);
+  } catch (error) { return supplierError(error); }
+}
+
+async function archiveBusinessSupplier(request: Request, env: Env, supplierId: string): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  if (!validUuid(supplierId)) return json({ error: "INVALID_SUPPLIER_ID" }, 400);
+  let body: unknown;
+  try { body = await request.json(); } catch { return json({ error: "INVALID_REQUEST" }, 400); }
+  if (!isRecord(body) || !validUuid(body.workspaceId)) return json({ error: "INVALID_WORKSPACE" }, 400);
+  try {
+    const result = await supabaseRpc(config, auth.token, "archive_business_supplier", {
+      target_workspace_id: body.workspaceId,
+      target_supplier_id: supplierId,
+    });
+    if (!isRecord(result) || result.id !== supplierId || result.archived !== true) return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
+    return json(result);
+  } catch (error) { return supplierError(error); }
+}
+
 async function personalRestMutation(
   config: { url: string; key: string },
   token: string,
@@ -1471,6 +1574,19 @@ const worker = {
 
     if (pathname === "/api/spaces/overview" && request.method === "GET") {
       return getSpacesOverview(request, env);
+    }
+
+    if (pathname === "/api/business/suppliers" && request.method === "GET") {
+      return listBusinessSuppliers(request, env);
+    }
+
+    if (pathname === "/api/business/suppliers" && request.method === "POST") {
+      return upsertBusinessSupplier(request, env);
+    }
+
+    const supplierArchiveMatch = /^\\/api\\/business\\/suppliers\\/([0-9a-f-]{36})\\/archive$/i.exec(pathname);
+    if (supplierArchiveMatch && request.method === "POST") {
+      return archiveBusinessSupplier(request, env, supplierArchiveMatch[1]);
     }
 
     if (pathname === "/api/business/expenses" && request.method === "GET") {
