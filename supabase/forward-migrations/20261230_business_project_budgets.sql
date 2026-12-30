@@ -9,7 +9,7 @@ create table if not exists public.business_project_budgets (
   workspace_type text not null default 'business' check (workspace_type = 'business'),
   activity_id uuid not null,
   title text not null check (char_length(btrim(title)) between 1 and 180),
-  client_name text,
+  client_name text check (client_name is null or char_length(btrim(client_name)) <= 180),
   currency text not null check (currency in ('XOF','EUR','USD')),
   status text not null default 'active' check (status in ('active','archived')),
   created_by uuid not null references auth.users(id) on delete restrict,
@@ -30,6 +30,9 @@ create table if not exists public.business_project_budget_lines (
   currency text not null check (currency in ('XOF','EUR','USD')),
   label text not null check (char_length(btrim(label)) between 1 and 160),
   allocated_amount numeric(20,4) not null check (allocated_amount > 0),
+  constraint business_project_budget_lines_currency_precision_check
+    check ((currency='XOF' and allocated_amount=trunc(allocated_amount))
+      or (currency<>'XOF' and allocated_amount=round(allocated_amount,2)),
   sort_order integer not null default 0,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -172,6 +175,7 @@ begin
   if actor_id is null then raise exception 'Authentication required' using errcode='42501'; end if;
   if target_idempotency_key is null then raise exception 'Idempotency key required' using errcode='22023'; end if;
   if char_length(clean_title) not between 1 and 180
+    or char_length(btrim(coalesce(target_client_name,''))) > 180
     or target_currency not in ('XOF','EUR','USD')
     or target_status not in ('active','archived')
     or target_lines is null or jsonb_typeof(target_lines)<>'array'
@@ -222,7 +226,8 @@ begin
     if jsonb_typeof(line)<>'object'
       or char_length(btrim(coalesce(line->>'label',''))) not between 1 and 160
       or coalesce((line->>'allocated_amount')::numeric,0)<=0
-      or (target_currency='XOF' and (line->>'allocated_amount')::numeric<>trunc((line->>'allocated_amount')::numeric)) then
+      or (target_currency='XOF' and (line->>'allocated_amount')::numeric<>trunc((line->>'allocated_amount')::numeric))
+      or (target_currency<>'XOF' and (line->>'allocated_amount')::numeric<>round((line->>'allocated_amount')::numeric,2)) then
       raise exception 'Invalid project budget line' using errcode='22023';
     end if;
     line_id:=nullif(line->>'id','')::uuid;
