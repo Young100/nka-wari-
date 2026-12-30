@@ -16,6 +16,7 @@ export const InviteAcceptancePage: React.FC = () => {
   const { user, loading, authReady, getIdToken, logout } = useAuth();
   const api = useMemo(() => createApiService(getIdToken), [getIdToken]);
   const token = new URLSearchParams(location.search).get('token') ?? '';
+  const hasValidToken = /^[A-Za-z0-9_-]{40,64}$/.test(token);
   const invitePath = location.pathname + location.search;
   const attemptedUser = useRef<string | null>(null);
   const [accepting, setAccepting] = useState(false);
@@ -25,12 +26,12 @@ export const InviteAcceptancePage: React.FC = () => {
   const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
-    if (!token) return;
+    if (!hasValidToken) return;
     try { window.sessionStorage.setItem(PENDING_INVITATION_PATH_KEY, invitePath); } catch { /* URL remains available for manual return. */ }
-  }, [invitePath, token]);
+  }, [hasValidToken, invitePath]);
 
   useEffect(() => {
-    if (!authReady || loading || !user || !token || accepted) {
+    if (!authReady || loading || !user || !hasValidToken || accepted) {
       if (!user) attemptedUser.current = null;
       return;
     }
@@ -55,7 +56,7 @@ export const InviteAcceptancePage: React.FC = () => {
       if (!cancelled) setAccepting(false);
     });
     return () => { cancelled = true; };
-  }, [accepted, api, authReady, loading, retryCount, token, user?.uid]);
+  }, [accepted, api, authReady, hasValidToken, loading, retryCount, token, user?.uid]);
 
   const changeAccount = async () => {
     setChangingAccount(true);
@@ -69,11 +70,11 @@ export const InviteAcceptancePage: React.FC = () => {
     }
   };
 
-  if (!token) {
+  if (!hasValidToken) {
     return (
       <div className="space-y-4">
         <h1 className="font-display text-2xl font-bold text-[#172A3A] dark:text-[#F8FAFC]">Invitation invalide</h1>
-        <p className="text-sm text-[#667085] dark:text-[#AAB6C5]">Le lien ne contient pas de jeton d’invitation. Demandez un nouveau lien au propriétaire de l’espace.</p>
+        <p className="text-sm text-[#667085] dark:text-[#AAB6C5]">Le lien ne contient pas de jeton d’invitation valide. Demandez un nouveau lien au propriétaire de l’espace.</p>
         <Link to={ROUTES.AUTH.LOGIN} className="text-sm font-semibold text-[#176C89] dark:text-[#48A9C9]">Revenir à la connexion</Link>
       </div>
     );
