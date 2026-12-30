@@ -2067,6 +2067,9 @@ export function useWorkspaceController(
               nextMode === 'LINKED_ACCOUNT' ? linkedAcc?.id : undefined,
             linkedAccountName:
               nextMode === 'LINKED_ACCOUNT' ? linkedAcc?.name : undefined,
+            currentAmount: nextMode === 'LINKED_ACCOUNT'
+              ? Math.max(0, linkedAcc?.computedBalance ?? 0)
+              : (g.contributions ?? []).reduce((total, contribution) => total + contribution.amount, 0),
           };
         })
       );
