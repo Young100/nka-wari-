@@ -29,6 +29,7 @@ create table if not exists public.personal_savings_goals (
   mode text not null default 'VIRTUAL_ENVELOPE'
     check (mode in ('VIRTUAL_ENVELOPE','LINKED_ACCOUNT')),
   linked_account_id uuid,
+  linked_account_name text,
   target_amount numeric(18,2) not null check (target_amount > 0),
   current_amount numeric(18,2) not null default 0 check (current_amount >= 0),
   currency text not null default 'XOF' check (currency in ('XOF','EUR','USD')),
@@ -38,6 +39,7 @@ create table if not exists public.personal_savings_goals (
   constraint personal_savings_goal_account_fk
     foreign key (linked_account_id)
     references public.financial_accounts(id),
+  constraint personal_savings_linked_name_length check (linked_account_name is null or char_length(linked_account_name) <= 120),
   constraint personal_savings_linked_mode_check
     check ((mode = 'LINKED_ACCOUNT' and linked_account_id is not null)
         or (mode = 'VIRTUAL_ENVELOPE' and linked_account_id is null)),
