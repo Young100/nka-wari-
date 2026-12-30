@@ -43,6 +43,10 @@ import type {
   TransactionChannel,
   TransactionDirection,
   TransactionEntry,
+  TeamMember,
+  BusinessWorkspaceInvitation,
+  WorkspaceMemberRole,
+  ActivityMemberRole,
 } from '../shared/types.ts';
 import {
   createDemoWorkspaceStore,
@@ -69,6 +73,7 @@ import { AppError, normalizeAppError } from '../utils/errors.ts';
 import type { BusinessSupplier, UpsertBusinessSupplierInput } from '../repositories/business-suppliers.repository.ts';
 import type { UpsertProjectBudgetInput } from '../repositories/business-project-budgets.repository.ts';
 import type { UpsertRecurringExpenseInput } from '../repositories/business-recurring-expenses.repository.ts';
+import type { CreateBusinessWorkspaceInvitationInput, CreateBusinessWorkspaceInvitationResult } from '../repositories/business-team.repository.ts';
 import { buildMonthlyEvolutionFromTransactions, formatMoney } from '../utils/format.ts';
 import { createTechnicalId } from '../utils/ids.ts';
 import { isValidBusinessReference } from '../utils/references.ts';
@@ -89,7 +94,8 @@ export type WorkspaceModuleKey =
   | 'transactions'
   | 'budgets'
   | 'savings'
-  | 'businessOps';
+  | 'businessOps'
+  | 'team';
 
 export type AsyncModuleStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -116,6 +122,7 @@ const createDefaultModuleMap = (status: AsyncModuleStatus = 'idle'): ModuleLoadM
   budgets: { status, error: null, retryable: true, updatedAt: null },
   savings: { status, error: null, retryable: true, updatedAt: null },
   businessOps: { status, error: null, retryable: true, updatedAt: null },
+  team: { status, error: null, retryable: true, updatedAt: null },
 });
 
 export function resolveBusinessWorkspaceById(
@@ -816,6 +823,9 @@ export function useWorkspaceController(
   const [expenses, setExpenses] = useState<ExpenseItem[]>([]);
   const [suppliers, setSuppliers] = useState<BusinessSupplier[]>([]);
   const [recurringExpenses, setRecurringExpenses] = useState<RecurringExpenseTemplate[]>([]);
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
+  const [teamInvitations, setTeamInvitations] = useState<BusinessWorkspaceInvitation[]>([]);
+  const [teamErrorsByWorkspace, setTeamErrorsByWorkspace] = useState<Record<string, string>>({});
   const [reminderLogs, setReminderLogs] = useState<ReminderLogEntry[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
 
@@ -903,6 +913,9 @@ export function useWorkspaceController(
     setExpenses([]);
     setSuppliers([]);
     setRecurringExpenses([]);
+    setTeamMembers([]);
+    setTeamInvitations([]);
+    setTeamErrorsByWorkspace({});
     setReminderLogs([]);
     setNotifications([]);
   }, []);
@@ -947,6 +960,9 @@ export function useWorkspaceController(
     setExpenses(DEMO_EXPENSES);
     setSuppliers([]);
     setRecurringExpenses(DEMO_RECURRING_EXPENSES);
+    setTeamMembers(DEMO_TEAM);
+    setTeamInvitations([]);
+    setTeamErrorsByWorkspace({});
     setReminderLogs(DEMO_REMINDER_LOGS);
     setNotifications(DEMO_NOTIFICATIONS);
     setModuleStates({
@@ -956,6 +972,7 @@ export function useWorkspaceController(
       budgets: { status: 'ready', error: null, retryable: true, updatedAt: now },
       savings: { status: 'ready', error: null, retryable: true, updatedAt: now },
       businessOps: { status: 'ready', error: null, retryable: true, updatedAt: now },
+      team: { status: 'ready', error: null, retryable: true, updatedAt: now },
     });
   }, []);
 
