@@ -35,8 +35,8 @@ create table if not exists public.personal_savings_goals (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   constraint personal_savings_goal_account_fk
-    foreign key (linked_account_id, workspace_id)
-    references public.financial_accounts(id, workspace_id),
+    foreign key (linked_account_id)
+    references public.financial_accounts(id),
   constraint personal_savings_linked_mode_check
     check ((mode = 'LINKED_ACCOUNT' and linked_account_id is not null)
         or (mode = 'VIRTUAL_ENVELOPE' and linked_account_id is null))
