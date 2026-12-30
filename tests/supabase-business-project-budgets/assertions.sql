@@ -196,6 +196,30 @@ begin
     or has_function_privilege('anon','public.set_business_expense_project_budget(uuid,uuid,uuid,uuid)','EXECUTE') then
     raise exception 'Anonymous project budget RPC execution must be denied';
   end if;
+  execute $permission_stub$
+    create or replace function app_private.has_permission(
+      target_permission text, target_workspace_id uuid, target_activity_id uuid default null
+    ) returns boolean language sql stable security definer set search_path to ''
+    as $ select (select auth.uid()) is not null and target_permission='budgets.read' $
+  $permission_stub$;
+  begin
+    perform public.upsert_business_project_budget(
+      '20000000-0000-0000-0000-000000000001',
+      '30000000-0000-0000-0000-000000000001',
+      v_budget_id,'Denied budget update','Client','XOF','active',
+      '[{"label":"Denied","allocated_amount":1}]'::jsonb,
+      '40000000-0000-0000-0000-000000000009'
+    );
+    raise exception 'Budget update without budgets.manage unexpectedly succeeded';
+  exception when sqlstate '42501' then null;
+  end;
+  begin
+    perform public.set_business_expense_project_budget(
+      expense_id,null,null,'60000000-0000-0000-0000-000000000009'
+    );
+    raise exception 'Expense assignment without budgets.manage unexpectedly succeeded';
+  exception when sqlstate '42501' then null;
+  end;
 end;
 $project_budget_test$;
 select 'business project budgets SQL integration tests passed' as result;
