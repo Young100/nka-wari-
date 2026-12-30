@@ -155,6 +155,7 @@ export interface ProjectBudget {
   clientName: string;
   totalAllocated: number;
   currency: CurrencyCode;
+  status?: 'active' | 'archived';
   lines: ProjectBudgetLine[];
 }
 
