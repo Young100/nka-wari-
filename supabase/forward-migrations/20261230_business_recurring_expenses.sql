@@ -2,6 +2,8 @@
 -- Recording an occurrence is an explicit user action and creates a payable only;
 -- it never debits an account or posts a ledger transaction automatically.
 
+begin;
+
 create table if not exists public.business_recurring_expenses (
   id uuid primary key default gen_random_uuid(),
   workspace_id uuid not null,
@@ -367,3 +369,5 @@ revoke all on function public.record_business_recurring_expense(uuid,date,uuid) 
 grant execute on function public.list_business_recurring_expenses(uuid) to authenticated;
 grant execute on function public.upsert_business_recurring_expense(uuid,uuid,uuid,text,text,text,numeric,text,text,date,text,uuid) to authenticated;
 grant execute on function public.record_business_recurring_expense(uuid,date,uuid) to authenticated;
+
+commit;
