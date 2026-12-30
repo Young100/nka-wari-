@@ -1029,7 +1029,7 @@ export const VerifyEmailPage: React.FC = () => {
     workspaceReady && (spacesStatus === 'ready' || spacesStatus === 'error');
   const postAuthTarget =
     spacesStatus === 'error'
-      ? getPendingInvitationPath() ?? getPendingInvitationPath() ?? ROUTES.ROOT
+      ? getPendingInvitationPath() ?? ROUTES.ROOT
       : resolvePostAuthDestination(location.state, { personalSpace, businessSpaces });
 
   const emailFromState = (location.state as { email?: string } | null)?.email ?? '';
