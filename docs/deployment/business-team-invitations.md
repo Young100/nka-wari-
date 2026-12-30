@@ -6,7 +6,7 @@
 - Le Worker génère un jeton aléatoire de 256 bits. Seul son SHA-256 est enregistré dans `business_workspace_invitations`.
 - Le jeton expire après 7 jours et ne peut être accepté qu’une seule fois.
 - L’adresse e-mail du compte connecté doit correspondre à l’adresse invitée et être confirmée dans Supabase Auth.
-- Les rôles d’espace disponibles sont Administrateur, Comptable et Membre. Seul le propriétaire peut inviter, promouvoir, révoquer une invitation d’administrateur ou modifier un administrateur (rôle, accès aux activités et permissions personnalisées).
+- Les rôles d’espace disponibles sont Administrateur, Comptable et Membre. Seul le propriétaire peut inviter, promouvoir, révoquer ou remplacer une invitation d’administrateur, ou modifier un administrateur (rôle, accès aux activités et permissions personnalisées). La limite de 50 affectations d’activité est également contrôlée dans la RPC SQL.
 - Les rôles d’activité sont Responsable, Comptable et Membre.
 - La suspension du membre bloque son accès à l’ensemble de l’espace sans supprimer son historique ni ses affectations.
 - Les écritures de membres passent par des RPC SECURITY DEFINER à `search_path` vide. Les contrôles serveur protègent aussi les administrateurs contre les modifications par un autre administrateur, y compris les permissions personnalisées et les affectations d’activité. Les accès directs en écriture aux tables `workspace_members` et `activity_members` sont retirés ; les lectures RLS existantes sont conservées.
