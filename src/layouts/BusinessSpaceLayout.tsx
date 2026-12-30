@@ -258,6 +258,8 @@ export const BusinessSpaceLayout: React.FC = () => {
       channel: TransactionChannel;
       accountId?: string | null;
       idempotencyKey: string;
+      projectBudgetId?: string | null;
+      projectBudgetLineId?: string | null;
     }) => {
       if (!resolvedBusiness) {
         throw new AppError('Espace professionnel introuvable ou inaccessible.', {
