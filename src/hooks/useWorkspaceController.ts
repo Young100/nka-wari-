@@ -2649,7 +2649,12 @@ export function useWorkspaceController(
       accountId?: string | null;
       dueDate?: string | null;
       idempotencyKey?: string;
+      projectBudgetId?: string | null;
+      projectBudgetLineId?: string | null;
     }) => {
+      if (Boolean(payload.projectBudgetId) !== Boolean(payload.projectBudgetLineId)) {
+        throw new AppError('Sélectionnez un budget projet et une ligne budgétaire compatibles.', { code: 'VALIDATION' });
+      }
       const draftExp = buildBusinessExpenseRecord({
         businessSpaces,
         workspaceId: payload.workspaceId,
@@ -2676,6 +2681,40 @@ export function useWorkspaceController(
         idempotencyKey: payload.idempotencyKey,
       });
       setExpenses((prev) => [newExp, ...prev]);
+      if (payload.projectBudgetId && payload.projectBudgetLineId) {
+        try {
+          await repositories.projectBudgets.assignExpense({
+            expenseId: newExp.id, budgetId: payload.projectBudgetId, lineId: payload.projectBudgetLineId,
+            idempotencyKey: crypto.randomUUID(), workspaceId: newExp.businessSpaceId,
+            activityId: newExp.activityId, currency: newExp.currency, amount: newExp.amount,
+            previousBudgetId: null, previousLineId: null,
+          });
+          if (isDemoMode) {
+            setExpenses((current) => current.map((item) => item.id === newExp.id
+              ? { ...item, projectBudgetId: payload.projectBudgetId ?? null, projectBudgetLineId: payload.projectBudgetLineId ?? null } : item));
+            const refreshedBudgets = await repositories.projectBudgets.load(newExp.businessSpaceId);
+            setProjectBudgets((current) => [
+              ...current.filter((budget) => budget.businessSpaceId !== newExp.businessSpaceId),
+              ...refreshedBudgets,
+            ]);
+          } else {
+            const [refreshedExpenses, refreshedBudgets] = await Promise.all([
+              repositories.expenses.loadBusinessExpenses(),
+              repositories.projectBudgets.load(newExp.businessSpaceId),
+            ]);
+            setExpenses(refreshedExpenses);
+            setProjectBudgets((current) => [
+              ...current.filter((budget) => budget.businessSpaceId !== newExp.businessSpaceId),
+              ...refreshedBudgets,
+            ]);
+          }
+          setFeedback({ kind: 'success', message: `La dépense « ${payload.label} » a été enregistrée et rattachée au projet.` });
+          return;
+        } catch {
+          setFeedback({ kind: 'error', message: `La dépense « ${payload.label} » est enregistrée, mais son rattachement au budget n’a pas été confirmé. Vous pouvez le reprendre depuis le tableau des dépenses.` });
+          return;
+        }
+      }
       setFeedback({
         kind: 'success',
         message: `La dépense « ${payload.label} » (${payload.stage}) a bien été enregistrée.`,
