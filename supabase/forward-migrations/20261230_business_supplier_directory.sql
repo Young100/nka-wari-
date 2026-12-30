@@ -31,6 +31,28 @@ create index if not exists business_suppliers_active_workspace_idx
   on public.business_suppliers(workspace_id, name)
   where archived_at is null;
 
+
+-- A later expense entered by supplier name reactivates an archived canonical
+-- supplier record. Historical expenses remain linked to the same supplier ID.
+create or replace function app_private.reactivate_business_supplier_for_expense()
+returns trigger
+language plpgsql
+security definer
+set search_path to ''
+as $$
+begin
+  update public.business_suppliers
+  set archived_at = null, updated_at = now()
+  where id = new.supplier_id and workspace_id = new.workspace_id and archived_at is not null;
+  return new;
+end;
+$$;
+revoke all on function app_private.reactivate_business_supplier_for_expense() from public, anon, authenticated;
+drop trigger if exists business_expenses_reactivate_supplier on public.business_expenses;
+create trigger business_expenses_reactivate_supplier
+  before insert on public.business_expenses
+  for each row execute function app_private.reactivate_business_supplier_for_expense();
+
 create or replace function public.list_business_suppliers(target_workspace_id uuid)
 returns jsonb
 language plpgsql
@@ -77,7 +99,7 @@ begin
         left join lateral (
           select sum(ep.amount)::numeric(20,4) as paid_amount
           from public.business_expense_payments ep
-          where ep.expense_id = e.id
+          where ep.expense_id = e.id and ep.currency = e.currency
         ) p on true
         where e.supplier_id = s.id and e.workspace_id = s.workspace_id
           and e.status <> 'cancelled'
@@ -139,6 +161,10 @@ begin
       nullif(btrim(coalesce(target_city, '')), ''),
       nullif(btrim(coalesce(target_notes, '')), '')
     )
+    on conflict (workspace_id, normalized_name) do update
+      set name = excluded.name, category = excluded.category, phone = excluded.phone,
+        email = excluded.email, city = excluded.city, notes = excluded.notes,
+        archived_at = null, updated_at = now()
     returning * into supplier_row;
   else
     update public.business_suppliers s
@@ -179,7 +205,10 @@ declare actor_id uuid := (select auth.uid());
 declare archived_id uuid;
 begin
   if actor_id is null then raise exception 'Authentication required' using errcode = '42501'; end if;
-  if not app_private.has_permission('transactions.create', target_workspace_id, null) then
+  if not exists (
+    select 1 from public.workspaces w
+    where w.id = target_workspace_id and w.type = 'business' and w.status = 'active'
+  ) or not app_private.has_permission('transactions.create', target_workspace_id, null) then
     raise exception 'Business workspace write permission required' using errcode = '42501';
   end if;
   update public.business_suppliers s
