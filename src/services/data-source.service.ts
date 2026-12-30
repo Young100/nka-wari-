@@ -11,6 +11,7 @@ import { AuthenticatedBusinessExpensesRepository, DemoBusinessExpensesRepository
 import { AuthenticatedBusinessSuppliersRepository, DemoBusinessSuppliersRepository } from '../repositories/business-suppliers.repository.ts';
 import { AuthenticatedBusinessProjectBudgetsRepository, DemoBusinessProjectBudgetsRepository } from '../repositories/business-project-budgets.repository.ts';
 import { AuthenticatedBusinessRecurringExpensesRepository, DemoBusinessRecurringExpensesRepository } from '../repositories/business-recurring-expenses.repository.ts';
+import { AuthenticatedBusinessTeamRepository, DemoBusinessTeamRepository } from '../repositories/business-team.repository.ts';
 import {
   AuthenticatedSpacesRepository,
   DemoSpacesRepository,
@@ -27,6 +28,7 @@ import {
   DEMO_SUPPLIERS,
   DEMO_PROJECT_BUDGETS,
   DEMO_RECURRING_EXPENSES,
+  DEMO_TEAM,
 } from '../shared/demoData.ts';
 import type {
   DataSourceMode,
@@ -150,6 +152,7 @@ export function createWorkspaceRepositories(
       suppliers: new DemoBusinessSuppliersRepository(DEMO_SUPPLIERS),
       projectBudgets: new DemoBusinessProjectBudgetsRepository(DEMO_PROJECT_BUDGETS),
       recurringExpenses: new DemoBusinessRecurringExpensesRepository(DEMO_RECURRING_EXPENSES, expenses),
+      team: new DemoBusinessTeamRepository(DEMO_TEAM),
     };
   }
 
@@ -165,5 +168,6 @@ export function createWorkspaceRepositories(
     suppliers: new AuthenticatedBusinessSuppliersRepository(api),
     projectBudgets: new AuthenticatedBusinessProjectBudgetsRepository(api),
     recurringExpenses: new AuthenticatedBusinessRecurringExpensesRepository(api),
+    team: new AuthenticatedBusinessTeamRepository(api),
   };
 }
