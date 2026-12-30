@@ -93,6 +93,7 @@ test('expense assignment uses the dedicated authenticated endpoint', async () =>
   } as unknown as ApiService;
   await new AuthenticatedBusinessProjectBudgetsRepository(api, makeStorage()).assignExpense({
     expenseId: 'expense-1', budgetId: 'budget-1', lineId: 'line-1', idempotencyKey: '71000000-0000-4000-8000-000000000002',
+    workspaceId: 'business-1', activityId: 'activity-1', currency: 'XOF', amount: 30000,
   });
   assert.equal(received[0].path, '/api/business/expenses/expense-1/project-budget');
   assert.deepEqual(received[0].body, { budgetId: 'budget-1', lineId: 'line-1', idempotencyKey: '71000000-0000-4000-8000-000000000002' });
