@@ -1,5 +1,83 @@
 import type { ApiService } from '../services/api.service.ts';
+import { AppError } from '../utils/errors.ts';
 import type { BudgetItem, SavingsContribution, SavingsGoal } from '../shared/types.ts';
+
+interface DurableSavingsStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+function resolveSavingsStorage(): DurableSavingsStorage {
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage) throw new Error('localStorage unavailable');
+    const probe = 'nkawari:personal-savings:probe';
+    storage.setItem(probe, 'ok');
+    if (storage.getItem(probe) !== 'ok') throw new Error('storage read-back failed');
+    storage.removeItem(probe);
+    return storage;
+  } catch {
+    throw new AppError(
+      'Le stockage de reprise est indisponible. Aucun versement n’a été envoyé. Autorisez le stockage du navigateur puis réessayez.',
+      { code: 'SERVER', retryable: true }
+    );
+  }
+}
+
+async function hashSavingsKey(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function durableSavingsAttempt(
+  storage: DurableSavingsStorage,
+  storageKey: string,
+  fingerprint: string
+): Promise<string> {
+  let existing: { key: string; fingerprint: string } | null = null;
+  try {
+    const raw = storage.getItem(storageKey);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object'
+        && 'key' in parsed && typeof parsed.key === 'string'
+        && /^[0-9a-f-]{36}$/i.test(parsed.key)
+        && 'fingerprint' in parsed && typeof parsed.fingerprint === 'string') {
+        existing = { key: parsed.key, fingerprint: parsed.fingerprint };
+      } else throw new Error('invalid savings idempotency record');
+    }
+  } catch {
+    throw new AppError('Impossible de lire le versement en attente. Aucune nouvelle opération n’a été envoyée.', {
+      code: 'SERVER', retryable: true,
+    });
+  }
+  if (existing) {
+    if (existing.fingerprint !== fingerprint) {
+      throw new AppError(
+        'Un versement précédent attend encore sa confirmation. Reprenez-le avec le même montant et la même note avant de commencer un autre versement.',
+        { code: 'VALIDATION', retryable: false }
+      );
+    }
+    return existing.key;
+  }
+  const key = crypto.randomUUID();
+  const record = JSON.stringify({ key, fingerprint });
+  try {
+    storage.setItem(storageKey, record);
+    if (storage.getItem(storageKey) !== record) throw new Error('savings idempotency read-back failed');
+    return key;
+  } catch {
+    throw new AppError('Impossible de conserver la clé de reprise du versement. Aucun versement n’a été envoyé.', {
+      code: 'SERVER', retryable: true,
+    });
+  }
+}
+
+function clearSavingsAttempt(storage: DurableSavingsStorage, storageKey: string): void {
+  try { storage.removeItem(storageKey); } catch { /* The confirmed operation must not be repeated. */ }
+}
 
 interface PersonalSnapshotDto {
   budgets: Array<Record<string, unknown>>;
@@ -55,10 +133,12 @@ export class AuthenticatedPersonalOperationsRepository {
   readonly mode = 'AUTHENTICATED' as const;
   private readonly api: ApiService;
   private readonly getPersonalWorkspaceId: () => Promise<string | null>;
+  private readonly storage?: DurableSavingsStorage;
 
-  constructor(api: ApiService, getPersonalWorkspaceId: () => Promise<string | null>) {
+  constructor(api: ApiService, getPersonalWorkspaceId: () => Promise<string | null>, storage?: DurableSavingsStorage) {
     this.api = api;
     this.getPersonalWorkspaceId = getPersonalWorkspaceId;
+    this.storage = storage;
   }
 
   private async workspaceId(): Promise<string> {
@@ -115,11 +195,18 @@ export class AuthenticatedPersonalOperationsRepository {
   }
 
   async addSavingsContribution(goalId: string, amount: number, note: string): Promise<SavingsContribution> {
+    const storage = this.storage ?? resolveSavingsStorage();
+    const fingerprint = await hashSavingsKey(JSON.stringify({
+      goalId, amount, note: note.trim() || 'Versement d’épargne',
+    }));
+    const storageKey = 'nkawari:personal-savings:contribution:' + await hashSavingsKey(goalId);
+    const requestId = await durableSavingsAttempt(storage, storageKey, fingerprint);
     const row = await this.api.post<Record<string, unknown>>(
       `/api/personal/savings-goals/${encodeURIComponent(goalId)}/contributions`,
-      { amount, note, requestId: crypto.randomUUID() },
+      { amount, note, requestId },
       'Impossible d’enregistrer ce versement d’épargne.'
     );
+    clearSavingsAttempt(storage, storageKey);
     return toContribution(row);
   }
 
