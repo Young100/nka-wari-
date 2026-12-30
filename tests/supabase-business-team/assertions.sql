@@ -6,7 +6,7 @@ declare
   other_id uuid := '20000000-0000-0000-0000-000000000004';
   unverified_id uuid := '20000000-0000-0000-0000-000000000005';
   owner_two_id uuid := '20000000-0000-0000-0000-000000000006';
-  workspace_id uuid := '30000000-0000-0000-0000-000000000001';
+  v_workspace_id uuid := '30000000-0000-0000-0000-000000000001';
   other_workspace_id uuid := '30000000-0000-0000-0000-000000000002';
   activity_one uuid := '40000000-0000-0000-0000-000000000001';
   activity_two uuid := '40000000-0000-0000-0000-000000000002';
@@ -29,17 +29,17 @@ begin
   on conflict(id) do update set email=excluded.email,email_confirmed_at=excluded.email_confirmed_at;
 
   insert into public.workspaces(id,type,status) values
-    (workspace_id,'business','active'),(other_workspace_id,'business','active')
+    (v_workspace_id,'business','active'),(other_workspace_id,'business','active')
   on conflict do nothing;
   insert into public.business_activities(id,workspace_id,status,name) values
-    (activity_one,workspace_id,'active','Commerce'),
-    (activity_two,workspace_id,'active','Services'),
+    (activity_one,v_workspace_id,'active','Commerce'),
+    (activity_two,v_workspace_id,'active','Services'),
     (other_activity,other_workspace_id,'active','Autre espace')
   on conflict(id) do update set name=excluded.name,status=excluded.status;
 
   insert into public.workspace_members(workspace_id,user_id,role,status) values
-    (workspace_id,owner_id,'owner','active'),
-    (workspace_id,admin_id,'admin','active'),
+    (v_workspace_id,owner_id,'owner','active'),
+    (v_workspace_id,admin_id,'admin','active'),
     (other_workspace_id,owner_two_id,'owner','active')
   on conflict(workspace_id,user_id) do nothing;
   insert into public.user_profiles(id,display_name) values
@@ -50,7 +50,7 @@ begin
 
   -- Workspace owner can invite an accountant scoped to selected activities.
   result_json:=public.create_business_workspace_invitation(
-    workspace_id,'Invitee@Example.com','accountant',
+    v_workspace_id,'Invitee@Example.com','accountant',
     jsonb_build_array(
       jsonb_build_object('activityId',activity_one,'role','accountant'),
       jsonb_build_object('activityId',activity_two,'role','manager')
@@ -62,7 +62,7 @@ begin
 
   -- Reissuing an invitation invalidates the older token and leaves one pending invite.
   result_json:=public.create_business_workspace_invitation(
-    workspace_id,'invitee@example.com','accountant',
+    v_workspace_id,'invitee@example.com','accountant',
     jsonb_build_array(
       jsonb_build_object('activityId',activity_one,'role','accountant'),
       jsonb_build_object('activityId',activity_two,'role','manager')
@@ -74,7 +74,7 @@ begin
     raise exception 'Reissuing an invitation must revoke the previous token';
   end if;
 
-  result_json:=public.list_business_workspace_team(workspace_id);
+  result_json:=public.list_business_workspace_team(v_workspace_id);
   if jsonb_array_length(result_json->'members')<>2
     or jsonb_array_length(result_json->'invitations')<>1
     or position('token_hash' in result_json::text)>0 then
@@ -85,19 +85,19 @@ begin
   perform set_config('request.jwt.claim.sub',admin_id::text,true);
   begin
     perform public.create_business_workspace_invitation(
-      workspace_id,'other@example.com','admin','[]'::jsonb,
+      v_workspace_id,'other@example.com','admin','[]'::jsonb,
       repeat('c',64),now()+interval '7 days'
     );
     raise exception 'Workspace administrator unexpectedly invited another administrator';
   exception when sqlstate '42501' then null;
   end;
   result_json:=public.create_business_workspace_invitation(
-    workspace_id,'other@example.com','member',
+    v_workspace_id,'other@example.com','member',
     jsonb_build_array(jsonb_build_object('activityId',activity_one,'role','member')),
     repeat('d',64),now()+interval '7 days'
   );
   admin_invitation:=(result_json->>'invitation_id')::uuid;
-  perform public.revoke_business_workspace_invitation(workspace_id,admin_invitation);
+  perform public.revoke_business_workspace_invitation(v_workspace_id,admin_invitation);
   if (select status from public.business_workspace_invitations where id=admin_invitation)<>'revoked' then
     raise exception 'Administrator could not revoke a pending invitation';
   end if;
@@ -105,18 +105,18 @@ begin
   -- Invite acceptance requires a confirmed, matching email and creates all activity assignments atomically.
   perform set_config('request.jwt.claim.sub',invitee_id::text,true);
   result_json:=public.accept_business_workspace_invitation(repeat('b',64));
-  if (result_json->>'workspace_id')::uuid<>workspace_id or result_json->>'role'<>'accountant'
+  if (result_json->>'workspace_id')::uuid<>v_workspace_id or result_json->>'role'<>'accountant'
     or jsonb_array_length(result_json->'activity_ids')<>2 then
     raise exception 'Invitation acceptance returned an unexpected workspace scope';
   end if;
-  if not exists(select 1 from public.workspace_members where workspace_id=workspace_id and user_id=invitee_id and role='accountant' and status='active')
-    or not exists(select 1 from public.activity_members where workspace_id=workspace_id and activity_id=activity_one and user_id=invitee_id and role='accountant')
-    or not exists(select 1 from public.activity_members where workspace_id=workspace_id and activity_id=activity_two and user_id=invitee_id and role='manager') then
+  if not exists(select 1 from public.workspace_members where workspace_id=v_workspace_id and user_id=invitee_id and role='accountant' and status='active')
+    or not exists(select 1 from public.activity_members where workspace_id=v_workspace_id and activity_id=activity_one and user_id=invitee_id and role='accountant')
+    or not exists(select 1 from public.activity_members where workspace_id=v_workspace_id and activity_id=activity_two and user_id=invitee_id and role='manager') then
     raise exception 'Invitation acceptance did not create the expected member and activity assignments';
   end if;
-  if not app_private.has_permission('transactions.read',workspace_id,activity_one)
-    or not app_private.has_permission('budgets.manage',workspace_id,activity_two)
-    or app_private.has_permission('collaborators.invite',workspace_id,null) then
+  if not app_private.has_permission('transactions.read',v_workspace_id,activity_one)
+    or not app_private.has_permission('budgets.manage',v_workspace_id,activity_two)
+    or app_private.has_permission('collaborators.invite',v_workspace_id,null) then
     raise exception 'Accepted activity roles did not produce the expected permission scope';
   end if;
   begin
@@ -132,13 +132,13 @@ begin
 
   -- A non-admin member cannot list or invite collaborators.
   begin
-    perform public.list_business_workspace_team(workspace_id);
+    perform public.list_business_workspace_team(v_workspace_id);
     raise exception 'A member without collaborators.read unexpectedly listed the team';
   exception when sqlstate '42501' then null;
   end;
   begin
     perform public.create_business_workspace_invitation(
-      workspace_id,'other@example.com','member',
+      v_workspace_id,'other@example.com','member',
       jsonb_build_array(jsonb_build_object('activityId',activity_one,'role','member')),
       repeat('e',64),now()+interval '7 days'
     );
@@ -148,43 +148,43 @@ begin
 
   -- Owner can suspend/reactivate, change roles and activity access; every action is audited.
   perform set_config('request.jwt.claim.sub',owner_id::text,true);
-  perform public.set_business_workspace_member_status(workspace_id,invitee_id,'suspended');
-  if app_private.has_permission('transactions.read',workspace_id,activity_one) then
+  perform public.set_business_workspace_member_status(v_workspace_id,invitee_id,'suspended');
+  if app_private.has_permission('transactions.read',v_workspace_id,activity_one) then
     raise exception 'Suspended workspace member retained activity permissions';
   end if;
-  perform public.set_business_workspace_member_status(workspace_id,invitee_id,'active');
-  perform public.set_business_workspace_member_role(workspace_id,invitee_id,'member');
-  perform public.set_business_activity_member_role(workspace_id,invitee_id,activity_one,'manager');
-  if not app_private.has_permission('budgets.manage',workspace_id,activity_one) then
+  perform public.set_business_workspace_member_status(v_workspace_id,invitee_id,'active');
+  perform public.set_business_workspace_member_role(v_workspace_id,invitee_id,'member');
+  perform public.set_business_activity_member_role(v_workspace_id,invitee_id,activity_one,'manager');
+  if not app_private.has_permission('budgets.manage',v_workspace_id,activity_one) then
     raise exception 'Updated activity manager role did not grant its expected permission';
   end if;
 
   perform public.set_member_permission_overrides(
-    workspace_id,invitee_id,jsonb_build_object('transactions.read',false),activity_one
+    v_workspace_id,invitee_id,jsonb_build_object('transactions.read',false),activity_one
   );
-  if app_private.has_permission('transactions.read',workspace_id,activity_one) then
+  if app_private.has_permission('transactions.read',v_workspace_id,activity_one) then
     raise exception 'Explicit deny override was not enforced';
   end if;
-  perform public.set_member_permission_overrides(workspace_id,invitee_id,'{}'::jsonb,activity_one);
-  if not app_private.has_permission('transactions.read',workspace_id,activity_one) then
+  perform public.set_member_permission_overrides(v_workspace_id,invitee_id,'{}'::jsonb,activity_one);
+  if not app_private.has_permission('transactions.read',v_workspace_id,activity_one) then
     raise exception 'Clearing a permission override did not restore the activity role default';
   end if;
-  perform public.set_business_activity_member_role(workspace_id,invitee_id,activity_two,null);
-  if app_private.has_permission('budgets.manage',workspace_id,activity_two) then
+  perform public.set_business_activity_member_role(v_workspace_id,invitee_id,activity_two,null);
+  if app_private.has_permission('budgets.manage',v_workspace_id,activity_two) then
     raise exception 'Removed activity assignment retained permissions';
   end if;
 
   -- Only the owner can grant administrator status. Admins cannot suspend the owner or modify peer admins.
-  perform public.set_business_workspace_member_role(workspace_id,invitee_id,'admin');
-  perform public.set_business_workspace_member_role(workspace_id,invitee_id,'member');
+  perform public.set_business_workspace_member_role(v_workspace_id,invitee_id,'admin');
+  perform public.set_business_workspace_member_role(v_workspace_id,invitee_id,'member');
   perform set_config('request.jwt.claim.sub',admin_id::text,true);
   begin
-    perform public.set_business_workspace_member_role(workspace_id,invitee_id,'admin');
+    perform public.set_business_workspace_member_role(v_workspace_id,invitee_id,'admin');
     raise exception 'Administrator unexpectedly promoted a member to administrator';
   exception when sqlstate '42501' then null;
   end;
   begin
-    perform public.set_business_workspace_member_status(workspace_id,owner_id,'suspended');
+    perform public.set_business_workspace_member_status(v_workspace_id,owner_id,'suspended');
     raise exception 'Administrator unexpectedly suspended the workspace owner';
   exception when sqlstate '42501' then null;
   end;
@@ -192,7 +192,7 @@ begin
   -- Invite acceptance rejects email mismatches and unverified accounts.
   perform set_config('request.jwt.claim.sub',owner_id::text,true);
   result_json:=public.create_business_workspace_invitation(
-    workspace_id,'other@example.com','member',
+    v_workspace_id,'other@example.com','member',
     jsonb_build_array(jsonb_build_object('activityId',activity_one,'role','member')),
     repeat('f',64),now()+interval '7 days'
   );
@@ -205,7 +205,7 @@ begin
   end;
   perform set_config('request.jwt.claim.sub',owner_id::text,true);
   result_json:=public.create_business_workspace_invitation(
-    workspace_id,'unverified@example.com','member',
+    v_workspace_id,'unverified@example.com','member',
     jsonb_build_array(jsonb_build_object('activityId',activity_one,'role','member')),
     repeat('1',64),now()+interval '7 days'
   );
@@ -217,10 +217,10 @@ begin
   end;
 
   perform set_config('request.jwt.claim.sub',owner_id::text,true);
-  perform public.revoke_business_workspace_invitation(workspace_id,mismatch_invitation);
-  perform public.revoke_business_workspace_invitation(workspace_id,(result_json->>'invitation_id')::uuid);
+  perform public.revoke_business_workspace_invitation(v_workspace_id,mismatch_invitation);
+  perform public.revoke_business_workspace_invitation(v_workspace_id,(result_json->>'invitation_id')::uuid);
 
-  if (select count(*) from public.permission_audit_logs where workspace_id=workspace_id)<5 then
+  if (select count(*) from public.permission_audit_logs where workspace_id=v_workspace_id)<5 then
     raise exception 'Member and permission changes were not written to the audit log';
   end if;
   if app_private.has_permission('collaborators.read',other_workspace_id,null) then
