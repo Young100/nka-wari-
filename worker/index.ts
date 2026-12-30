@@ -1793,7 +1793,8 @@ async function sendWorkspaceInvitationEmail(
   const from = env.RESEND_FROM_EMAIL?.trim();
   if (!apiKey || !from) return false;
   const safeUrl = escapeHtml(invitationUrl);
-  const safeRole = escapeHtml(role);
+  const roleLabel = role === "admin" ? "administrateur" : role === "accountant" ? "comptable" : "membre";
+  const safeRole = escapeHtml(roleLabel);
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
@@ -1804,7 +1805,7 @@ async function sendWorkspaceInvitationEmail(
       from,
       to: [recipient],
       subject: "Invitation à rejoindre un espace professionnel Nka Wari",
-      text: "Vous êtes invité à rejoindre un espace professionnel Nka Wari comme " + role
+      text: "Vous êtes invité à rejoindre un espace professionnel Nka Wari comme " + roleLabel
         + ". Acceptez l'invitation en ouvrant ce lien : " + invitationUrl
         + ". Ce lien expire dans 7 jours.",
       html: "<p>Vous êtes invité à rejoindre un espace professionnel Nka Wari comme <strong>" + safeRole
