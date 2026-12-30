@@ -138,7 +138,8 @@ begin
     'id',r.id,'workspace_id',r.workspace_id,'activity_id',r.activity_id,
     'label',r.label,'supplier_name',r.supplier_name,'category',r.category,
     'amount',r.amount,'currency',r.currency,'cadence',r.cadence,
-    'next_due_date',r.next_due_date,'status',r.status,
+    'next_due_date',r.next_due_date,'schedule_day',r.schedule_day,
+    'schedule_month',r.schedule_month,'is_month_end',r.is_month_end,'status',r.status,
     'last_recorded_at',r.last_recorded_at,'last_expense_id',r.last_expense_id,
     'created_at',r.created_at,'updated_at',r.updated_at
   ) order by r.next_due_date,r.label,r.id),'[]'::jsonb)
