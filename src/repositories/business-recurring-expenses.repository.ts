@@ -312,12 +312,21 @@ export class DemoBusinessRecurringExpensesRepository implements BusinessRecurrin
       amount: input.amount, currency: input.currency, cadence: input.cadence,
       nextDueDate: input.nextDueDate, status: input.status ?? 'active',
       isActive: (input.status ?? 'active') === 'active',
-      scheduleDay: Number(input.nextDueDate.slice(8, 10)),
-      scheduleMonth: Number(input.nextDueDate.slice(5, 7)),
-      isMonthEnd: (() => {
-        const date = new Date(input.nextDueDate + 'T00:00:00Z');
-        return date.getUTCDate() === new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
-      })(),
+      scheduleDay: current && current.nextDueDate === input.nextDueDate
+        ? current.scheduleDay ?? Number(input.nextDueDate.slice(8, 10))
+        : Number(input.nextDueDate.slice(8, 10)),
+      scheduleMonth: current && current.nextDueDate === input.nextDueDate
+        ? current.scheduleMonth ?? Number(input.nextDueDate.slice(5, 7))
+        : Number(input.nextDueDate.slice(5, 7)),
+      isMonthEnd: current && current.nextDueDate === input.nextDueDate
+        ? current.isMonthEnd ?? (() => {
+          const date = new Date(input.nextDueDate + 'T00:00:00Z');
+          return date.getUTCDate() === new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+        })()
+        : (() => {
+          const date = new Date(input.nextDueDate + 'T00:00:00Z');
+          return date.getUTCDate() === new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+        })(),
       lastRecordedAt: current?.lastRecordedAt ?? null,
       lastExpenseId: current?.lastExpenseId ?? null,
     };
