@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  AuthenticatedBusinessProjectBudgetsRepository,
+  DemoBusinessProjectBudgetsRepository,
+} from '../business-project-budgets.repository.ts';
+import type { ApiService } from '../../services/api.service.ts';
+import type { ProjectBudget } from '../../shared/types.ts';
+
+const rawBudget = {
+  id: 'budget-1',
+  workspace_id: 'business-1',
+  activity_id: 'activity-1',
+  title: 'Projet Alpha',
+  client_name: 'Client test',
+  currency: 'XOF' as const,
+  status: 'active' as const,
+  lines: [{ id: 'line-1', label: 'Matières premières', allocated_amount: '100000', spent: '30000', available: '70000' }],
+};
+
+test('authenticated project budgets map server-derived totals and archive status', async () => {
+  const api = { get: async () => [rawBudget] } as unknown as ApiService;
+  const budgets = await new AuthenticatedBusinessProjectBudgetsRepository(api).load('business-1');
+  assert.equal(budgets.length, 1);
+  assert.equal(budgets[0].totalAllocated, 100000);
+  assert.equal(budgets[0].lines[0].spent, 30000);
+  assert.equal(budgets[0].status, 'active');
+  assert.equal(budgets[0].activityId, 'activity-1');
+});
+
+test('authenticated project budget upsert re-reads the saved record before reporting success', async () => {
+  const calls: Array<{ path: string; options: { method?: string; body?: unknown } }> = [];
+  const api = {
+    request: async (path: string, options: { method?: string; body?: unknown }) => {
+      calls.push({ path, options });
+      return { id: 'budget-1' };
+    },
+    get: async () => [rawBudget],
+  } as unknown as ApiService;
+  const saved = await new AuthenticatedBusinessProjectBudgetsRepository(api).upsert({
+    workspaceId: 'business-1', activityId: 'activity-1', title: 'Projet Alpha',
+    currency: 'XOF', lines: [{ id: 'line-1', label: 'Matières premières', allocatedAmount: 100000 }],
+    idempotencyKey: 'request-1',
+  });
+  assert.equal(saved.id, 'budget-1');
+  assert.equal(calls[0].path, '/api/business/project-budgets');
+  assert.equal(calls[0].options.method, 'POST');
+  assert.equal((calls[0].options.body as { idempotencyKey: string }).idempotencyKey, 'request-1');
+});
+
+test('expense assignment uses the dedicated authenticated endpoint', async () => {
+  let received: { path: string; body: unknown } | null = null;
+  const api = {
+    post: async (path: string, body: unknown) => { received = { path, body }; return {}; },
+  } as unknown as ApiService;
+  await new AuthenticatedBusinessProjectBudgetsRepository(api).assignExpense({
+    expenseId: 'expense-1', budgetId: 'budget-1', lineId: 'line-1', idempotencyKey: 'request-2',
+  });
+  assert.equal(received?.path, '/api/business/expenses/expense-1/project-budget');
+  assert.deepEqual(received?.body, { budgetId: 'budget-1', lineId: 'line-1', idempotencyKey: 'request-2' });
+});
+
+test('demo project budget updates cannot edit another workspace or reuse another budget line', async () => {
+  const initial: ProjectBudget[] = [{
+    id: 'budget-1', businessSpaceId: 'business-1', activityId: 'activity-1',
+    title: 'Projet Alpha', clientName: '', totalAllocated: 100000, currency: 'XOF',
+    lines: [{ id: 'line-1', label: 'Matières premières', allocated: 100000, spent: 0 }],
+  }];
+  const repository = new DemoBusinessProjectBudgetsRepository(initial);
+  await assert.rejects(repository.upsert({
+    workspaceId: 'business-2', activityId: 'activity-2', budgetId: 'budget-1',
+    title: 'Intrusion', currency: 'XOF', lines: [{ label: 'Test', allocatedAmount: 1 }],
+  }), /introuvable/);
+  await assert.rejects(repository.upsert({
+    workspaceId: 'business-1', activityId: 'activity-1', budgetId: 'budget-1',
+    title: 'Projet Alpha', currency: 'XOF', lines: [{ id: 'foreign-line', label: 'Test', allocatedAmount: 1 }],
+  }), /Ligne budgétaire introuvable/);
+});
