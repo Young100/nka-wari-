@@ -22,6 +22,7 @@ export const InviteAcceptancePage: React.FC = () => {
   const [accepted, setAccepted] = useState<AcceptanceResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [changingAccount, setChangingAccount] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     if (!token) return;
@@ -54,7 +55,7 @@ export const InviteAcceptancePage: React.FC = () => {
       if (!cancelled) setAccepting(false);
     });
     return () => { cancelled = true; };
-  }, [accepted, api, authReady, loading, token, user]);
+  }, [accepted, api, authReady, loading, retryCount, token, user?.uid]);
 
   const changeAccount = async () => {
     setChangingAccount(true);
@@ -135,10 +136,19 @@ export const InviteAcceptancePage: React.FC = () => {
       {error && (
         <div className="rounded-lg border border-[#B9314F]/30 bg-[#B9314F]/5 p-3 space-y-3">
           <p role="alert" className="text-sm text-[#B9314F]">{error}</p>
-          <button type="button" disabled={changingAccount} onClick={() => void changeAccount()}
-            className="text-xs font-semibold text-[#176C89] dark:text-[#48A9C9] disabled:opacity-50">
-            {changingAccount ? 'Déconnexion…' : 'Changer de compte'}
-          </button>
+          <div className="flex flex-wrap gap-4">
+            <button type="button" onClick={() => {
+              attemptedUser.current = null;
+              setRetryCount((value) => value + 1);
+              setError(null);
+            }} className="text-xs font-semibold text-[#176C89] dark:text-[#48A9C9]">
+              Réessayer
+            </button>
+            <button type="button" disabled={changingAccount} onClick={() => void changeAccount()}
+              className="text-xs font-semibold text-[#176C89] dark:text-[#48A9C9] disabled:opacity-50">
+              {changingAccount ? 'Déconnexion…' : 'Changer de compte'}
+            </button>
+          </div>
         </div>
       )}
     </div>
