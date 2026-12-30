@@ -343,4 +343,4 @@ revoke all on function public.upsert_business_recurring_expense(uuid,uuid,uuid,t
 revoke all on function public.record_business_recurring_expense(uuid,date,uuid) from public,anon,authenticated;
 grant execute on function public.list_business_recurring_expenses(uuid) to authenticated;
 grant execute on function public.upsert_business_recurring_expense(uuid,uuid,uuid,text,text,text,numeric,text,text,date,text,uuid) to authenticated;
-grant execute on function public.record_business_recurring_expense(uuid,uuid) to authenticated;
+grant execute on function public.record_business_recurring_expense(uuid,date,uuid) to authenticated;
