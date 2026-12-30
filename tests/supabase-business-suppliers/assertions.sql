@@ -1,8 +1,12 @@
 -- Additive supplier directory integration checks; run after the expense lifecycle migration.
 select set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000001',false);
+insert into auth.users(id) values ('10000000-0000-0000-0000-000000000001');
+insert into public.workspaces(id,type,status) values
+ ('20000000-0000-0000-0000-000000000001','business','active'),
+ ('20000000-0000-0000-0000-000000000002','business','active');
 
 do $supplier_directory_test$
-declare created jsonb; updated jsonb; listed jsonb; supplier_id uuid;
+declare created jsonb; updated jsonb; listed jsonb; duplicate jsonb; supplier_id uuid;
 begin
   created := public.upsert_business_supplier(
     '20000000-0000-0000-0000-000000000001', null,
@@ -10,6 +14,12 @@ begin
   );
   supplier_id := (created->>'id')::uuid;
   if created->>'name' <> 'Atelier Test' then raise exception 'Supplier creation failed'; end if;
+
+  duplicate := public.upsert_business_supplier(
+    '20000000-0000-0000-0000-000000000001', null,
+    ' atelier test ', 'Services', null, null, null, null
+  );
+  if duplicate->>'id' <> supplier_id::text then raise exception 'Normalized duplicate must reuse canonical supplier'; end if;
 
   updated := public.upsert_business_supplier(
     '20000000-0000-0000-0000-000000000001', supplier_id,
@@ -30,6 +40,12 @@ begin
   if exists (select 1 from jsonb_array_elements(listed) item where item->>'id' = supplier_id::text) then
     raise exception 'Archived supplier must not appear in active directory';
   end if;
+
+  duplicate := public.upsert_business_supplier(
+    '20000000-0000-0000-0000-000000000001', null,
+    'Atelier Test SARL', 'Prestations', null, null, null, null
+  );
+  if duplicate->>'id' <> supplier_id::text then raise exception 'Archived supplier should be reactivated instead of duplicated'; end if;
 
   if has_function_privilege('anon','public.list_business_suppliers(uuid)','EXECUTE')
     or has_function_privilege('anon','public.upsert_business_supplier(uuid,uuid,text,text,text,text,text,text)','EXECUTE')
