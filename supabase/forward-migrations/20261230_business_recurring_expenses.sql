@@ -283,6 +283,14 @@ begin
   select * into template_row from public.business_recurring_expenses
     where id=target_template_id;
   if not found then raise exception 'Recurring expense template not found' using errcode='P0002'; end if;
+  if not exists(
+    select 1 from public.workspaces w
+    join public.business_activities a on a.workspace_id=w.id
+    where w.id=template_row.workspace_id and w.type='business' and w.status='active'
+      and a.id=template_row.activity_id and a.status='active'
+  ) then
+    raise exception 'Business workspace or activity is inactive' using errcode='42501';
+  end if;
   if not app_private.has_permission('transactions.create',template_row.workspace_id,template_row.activity_id) then
     raise exception 'Missing transactions.create permission' using errcode='42501';
   end if;
