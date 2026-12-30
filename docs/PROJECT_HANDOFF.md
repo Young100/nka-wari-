@@ -252,7 +252,7 @@ Les consignes de travail à respecter sont les suivantes :
 
 | Date | Mise à jour |
 |---|---|
-| 2026-12-30 | Dossier de passation créé puis enrichi ; PR #71 : correction TypeScript (`e649df8`), UUID de fixtures SQL non conformes corrigés (`d60a0b5`). CI #477 : assertion de suspension exécutée sous le JWT du propriétaire au lieu du membre suspendu ; corrigée dans `710d7e6`. CI #479 : la suspension passe désormais, mais les assertions de rôle/permissions étaient elles aussi évaluées sous le JWT du propriétaire ; corrigées en exécutant chaque vérification effective sous le sujet du membre cible, puis en revenant au propriétaire pour les mutations administratives. Commit `3ae3411`; nouvelle CI déclenchée. Aucun changement à la logique de production pour ces corrections de contexte JWT dans les tests. |
+| 2026-12-30 | Dossier de passation créé puis enrichi ; PR #71 : correction TypeScript (`e649df8`), UUID de fixtures SQL non conformes corrigés (`d60a0b5`). CI #477 : assertion de suspension sous le JWT propriétaire au lieu du membre suspendu, corrigée dans `710d7e6`. CI #479 : assertions de permissions encore évaluées sous le JWT propriétaire ; contexte JWT des tests corrigé dans `3ae3411`. **CI #482 réussie** sur le commit `3ae341135ccb89ff35c250953a4d0a23772d8155` : type-check, cinq tests repository, six tests SQL PostgreSQL 17 isolé (dont gestion équipe), build frontend et validation bundle Cloudflare Worker dry-run tous verts. Les deux dernières corrections touchent uniquement les assertions de test, pas la logique de production. PR #71 reste ouverte en brouillon et empilée sur #70 ; aucune fusion, migration de production ni mise en production effectuée. |
 
 ---
 
