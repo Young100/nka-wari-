@@ -20,7 +20,7 @@ function toBudget(row: Record<string, unknown>): BudgetItem {
     spaceScope: 'PERSONAL',
     rollover: Boolean(row.rollover),
     alertThreshold: row.alert_threshold === 50 || row.alert_threshold === 100 ? row.alert_threshold : 80,
-    alertThresholds: Array.isArray(row.alert_thresholds) ? row.alert_thresholds.map(String).filter((value): value is '50' | '80' | '100' | 'OVER' => ['50','80','100','OVER'].includes(value)) : undefined,
+    alertThresholds: Array.isArray(row.alert_thresholds) ? row.alert_thresholds.map((value) => String(value) === 'OVER' ? 'OVER' as const : Number(value) as 50 | 80 | 100).filter((value) => value === 'OVER' || [50,80,100].includes(value)) : undefined,
   };
 }
 
