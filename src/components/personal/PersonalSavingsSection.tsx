@@ -127,13 +127,19 @@ export const PersonalSavingsSection: React.FC<PersonalSavingsSectionProps> = ({
                 </div>
 
                 <div className="pt-3 border-t border-[#E4E7EC] dark:border-[#29384A] flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onSelectGoal(goal)}
-                    className="text-xs font-semibold text-[#176C89] dark:text-[#48A9C9] hover:underline"
-                  >
-                    Ajouter une contribution & historique
-                  </button>
+                  {goal.mode === 'VIRTUAL_ENVELOPE' ? (
+                    <button
+                      type="button"
+                      onClick={() => onSelectGoal(goal)}
+                      className="text-xs font-semibold text-[#176C89] dark:text-[#48A9C9] hover:underline"
+                    >
+                      Ajouter une contribution & historique
+                    </button>
+                  ) : (
+                    <span className="text-[11px] text-[#667085] dark:text-[#AAB6C5]">
+                      Solde synchronisé depuis le compte associé
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => onRequestSwitchMode(goal)}
