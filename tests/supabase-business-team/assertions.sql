@@ -88,6 +88,18 @@ begin
     raise exception 'Team listing must return scoped members and safe pending invitation metadata only';
   end if;
 
+  -- Enforce the Worker assignment cap at the database RPC boundary too.
+  begin
+    perform public.create_business_workspace_invitation(
+      v_workspace_id,'too-many-activities@example.com','member',
+      (select jsonb_agg(jsonb_build_object('activityId',activity_one,'role','member'))
+       from generate_series(1,51)),
+      repeat('8',64),now()+interval '7 days'
+    );
+    raise exception 'An invitation with more than 50 activity assignments was unexpectedly accepted';
+  exception when sqlstate '22023' then null;
+  end;
+
   -- Only the owner may issue or revoke administrator invitations.
   perform set_config('request.jwt.claim.sub',owner_id::text,true);
   result_json:=public.create_business_workspace_invitation(
