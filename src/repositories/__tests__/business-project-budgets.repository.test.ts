@@ -7,6 +7,16 @@ import {
 import type { ApiService } from '../../services/api.service.ts';
 import type { ProjectBudget } from '../../shared/types.ts';
 
+function makeStorage() {
+  const values = new Map<string, string>();
+  return {
+    values,
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+    removeItem: (key: string) => { values.delete(key); },
+  };
+}
+
 const rawBudget = {
   id: 'budget-1',
   workspace_id: 'business-1',
@@ -37,7 +47,7 @@ test('authenticated project budget upsert re-reads the saved record before repor
     },
     get: async () => [rawBudget],
   } as unknown as ApiService;
-  const saved = await new AuthenticatedBusinessProjectBudgetsRepository(api).upsert({
+  const saved = await new AuthenticatedBusinessProjectBudgetsRepository(api, makeStorage()).upsert({
     workspaceId: 'business-1', activityId: 'activity-1', title: 'Projet Alpha',
     currency: 'XOF', lines: [{ id: 'line-1', label: 'Matières premières', allocatedAmount: 100000 }],
     idempotencyKey: 'request-1',
@@ -53,7 +63,7 @@ test('expense assignment uses the dedicated authenticated endpoint', async () =>
   const api = {
     post: async (path: string, body: unknown) => { received = { path, body }; return {}; },
   } as unknown as ApiService;
-  await new AuthenticatedBusinessProjectBudgetsRepository(api).assignExpense({
+  await new AuthenticatedBusinessProjectBudgetsRepository(api, makeStorage()).assignExpense({
     expenseId: 'expense-1', budgetId: 'budget-1', lineId: 'line-1', idempotencyKey: 'request-2',
   });
   assert.equal(received?.path, '/api/business/expenses/expense-1/project-budget');
