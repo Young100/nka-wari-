@@ -1147,6 +1147,59 @@ export function useWorkspaceController(
     [repositories, setModuleLoading]
   );
 
+  const loadTeamModule = useCallback(
+    async (epoch: number, suppliedSpaces?: BusinessSpace[]): Promise<{ ok: boolean; error: string | null }> => {
+      setModuleLoading(['team']);
+      try {
+        const spaces = suppliedSpaces ?? await repositories.spaces.getBusinessSpaces();
+        const results = await Promise.allSettled(spaces.map((space) => repositories.team.load(space.id)));
+        if (epoch !== sessionEpochRef.current) return { ok: false, error: null };
+        const members: TeamMember[] = [];
+        const invitations: BusinessWorkspaceInvitation[] = [];
+        const errors: Record<string, string> = {};
+        results.forEach((result, index) => {
+          const workspaceId = spaces[index]?.id;
+          if (result.status === 'fulfilled') {
+            members.push(...result.value.members);
+            invitations.push(...result.value.invitations);
+          } else if (workspaceId) {
+            errors[workspaceId] = normalizeAppError(
+              result.reason,
+              'Impossible de charger les collaborateurs de cet espace.'
+            ).message;
+          }
+        });
+        const firstError = Object.values(errors)[0] ?? null;
+        const now = Date.now();
+        setTeamMembers(members);
+        setTeamInvitations(invitations);
+        setTeamErrorsByWorkspace(errors);
+        setModuleStates((prev) => ({
+          ...prev,
+          team: {
+            status: firstError ? 'error' : 'ready',
+            error: firstError,
+            retryable: true,
+            updatedAt: now,
+          },
+        }));
+        return { ok: !firstError, error: firstError };
+      } catch (error: unknown) {
+        if (epoch !== sessionEpochRef.current) return { ok: false, error: null };
+        const appErr = normalizeAppError(error, 'Impossible de charger les collaborateurs.');
+        setTeamMembers([]);
+        setTeamInvitations([]);
+        setTeamErrorsByWorkspace({});
+        setModuleStates((prev) => ({
+          ...prev,
+          team: { status: 'error', error: appErr.message, retryable: appErr.retryable, updatedAt: prev.team.updatedAt },
+        }));
+        return { ok: false, error: appErr.message };
+      }
+    },
+    [loadTeamModule, repositories, setModuleLoading]
+  );
+
   const loadOperationsModule = useCallback(
     async (epoch: number): Promise<{ ok: boolean; error: string | null }> => {
       let projectBudgetError: string | null = null;
@@ -1158,6 +1211,7 @@ export function useWorkspaceController(
         if (epoch !== sessionEpochRef.current) return { ok: false, error: null };
         projectBudgetError = normalizeAppError(error, 'Impossible de charger les espaces professionnels.').message;
       }
+      await loadTeamModule(epoch, businessSpaceList);
       if (businessSpaceList.length > 0) {
         try {
           const projectBudgetPages = await Promise.all(
