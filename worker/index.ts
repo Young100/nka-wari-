@@ -1691,11 +1691,11 @@ const worker = {
     if (pathname === "/api/business/project-budgets" && request.method === "POST") {
       return upsertBusinessProjectBudget(request, env, null);
     }
-    const projectBudgetMatch = /^\\/api\\/business\\/project-budgets\\/([0-9a-f-]{36})$/i.exec(pathname);
+    const projectBudgetMatch = /^\/api\/business\/project-budgets\/([0-9a-f-]{36})$/i.exec(pathname);
     if (projectBudgetMatch && request.method === "PATCH") {
       return upsertBusinessProjectBudget(request, env, projectBudgetMatch[1]);
     }
-    const expenseBudgetMatch = /^\\/api\\/business\\/expenses\\/([0-9a-f-]{36})\\/project-budget$/i.exec(pathname);
+    const expenseBudgetMatch = /^\/api\/business\/expenses\/([0-9a-f-]{36})\/project-budget$/i.exec(pathname);
     if (expenseBudgetMatch && request.method === "POST") {
       return setBusinessExpenseProjectBudget(request, env, expenseBudgetMatch[1]);
     }
