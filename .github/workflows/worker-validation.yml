@@ -73,6 +73,9 @@ jobs:
       - name: Test personal operations repository
         run: npm run test:personal-operations
 
+      - name: Test business project budgets repository
+        run: npm run test:business-project-budgets
+
       - name: Test business expense SQL migration on isolated PostgreSQL
         env:
           PGPASSWORD: postgres
