@@ -1442,7 +1442,7 @@ async function updatePersonalSavingsMode(request: Request, env: Env, goalId: str
     }
     const rows = await personalRestMutation(config, auth.token, "personal_savings_goals", "PATCH", {
       mode, linked_account_id: linkedAccountId, linked_account_name: linkedAccountName,
-      current_amount: String(currentAmount),
+      current_amount: String(currentAmount), updated_at: new Date().toISOString(),
     }, { id: "eq." + goalId });
     if (!rows[0]) return json({ error: "SAVINGS_GOAL_NOT_FOUND" }, 404);
     return json(rows[0]);
