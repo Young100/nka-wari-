@@ -53,21 +53,21 @@ function toGoal(row: Record<string, unknown>, contributions: SavingsContribution
 export class AuthenticatedPersonalOperationsRepository {
   readonly mode = 'AUTHENTICATED' as const;
   private readonly api: ApiService;
-  private readonly getPersonalWorkspaceId: () => string | null;
+  private readonly getPersonalWorkspaceId: () => Promise<string | null>;
 
-  constructor(api: ApiService, getPersonalWorkspaceId: () => string | null) {
+  constructor(api: ApiService, getPersonalWorkspaceId: () => Promise<string | null>) {
     this.api = api;
     this.getPersonalWorkspaceId = getPersonalWorkspaceId;
   }
 
-  private workspaceId(): string {
-    const id = this.getPersonalWorkspaceId();
+  private async workspaceId(): Promise<string> {
+    const id = await this.getPersonalWorkspaceId();
     if (!id) throw new Error('Votre espace personnel est introuvable. Rechargez votre espace.');
     return id;
   }
 
   async loadPersonalSnapshot(): Promise<{ budgets: BudgetItem[]; savingsGoals: SavingsGoal[] }> {
-    const workspaceId = encodeURIComponent(this.workspaceId());
+    const workspaceId = encodeURIComponent(await this.workspaceId());
     const snapshot = await this.api.get<PersonalSnapshotDto>(
       `/api/personal/operations?workspaceId=${workspaceId}`,
       'Impossible de charger vos budgets et objectifs d’épargne.'
@@ -81,7 +81,7 @@ export class AuthenticatedPersonalOperationsRepository {
 
   async addBudget(input: Omit<BudgetItem, 'id' | 'spent'>): Promise<BudgetItem> {
     const row = await this.api.post<Record<string, unknown>>('/api/personal/budgets', {
-      workspaceId: this.workspaceId(),
+      workspaceId: await this.workspaceId(),
       name: input.name ?? null,
       category: input.category,
       allocated: input.allocated,
@@ -99,7 +99,7 @@ export class AuthenticatedPersonalOperationsRepository {
     initialCurrentAmount: number
   ): Promise<SavingsGoal> {
     const row = await this.api.post<Record<string, unknown>>('/api/personal/savings-goals', {
-      workspaceId: this.workspaceId(),
+      workspaceId: await this.workspaceId(),
       title: input.title,
       mode: input.mode,
       linkedAccountId: input.linkedAccountId ?? null,
