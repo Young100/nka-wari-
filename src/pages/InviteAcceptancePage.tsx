@@ -26,7 +26,7 @@ export const InviteAcceptancePage: React.FC = () => {
 
   useEffect(() => {
     if (!token) return;
-    try { window.localStorage.setItem(PENDING_INVITATION_PATH_KEY, invitePath); } catch { /* URL remains available for manual return. */ }
+    try { window.sessionStorage.setItem(PENDING_INVITATION_PATH_KEY, invitePath); } catch { /* URL remains available for manual return. */ }
   }, [invitePath, token]);
 
   useEffect(() => {
@@ -47,7 +47,7 @@ export const InviteAcceptancePage: React.FC = () => {
       if (cancelled) return;
       if (!result.workspace_id) throw new Error('La réponse du serveur ne contient pas l’espace invité.');
       setAccepted(result);
-      try { window.localStorage.removeItem(PENDING_INVITATION_PATH_KEY); } catch { /* Ignore unavailable storage. */ }
+      try { window.sessionStorage.removeItem(PENDING_INVITATION_PATH_KEY); } catch { /* Ignore unavailable storage. */ }
     }).catch((cause: unknown) => {
       if (cancelled) return;
       setError(cause instanceof Error ? cause.message : 'Cette invitation n’a pas pu être acceptée.');
