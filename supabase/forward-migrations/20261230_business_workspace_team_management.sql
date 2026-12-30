@@ -55,7 +55,7 @@ begin
     'user_id',wm.user_id,
     'workspace_id',wm.workspace_id,
     'email',coalesce(au.email,''),
-    'full_name',coalesce(nullif(btrim(up.display_name),''),split_part(coalesce(au.email,''),'@',1),'Collaborateur'),
+    'full_name',coalesce(nullif(btrim(up.display_name),''),nullif(split_part(coalesce(au.email,''),'@',1),''),'Collaborateur'),
     'avatar_path',up.avatar_path,
     'role',wm.role,
     'status',wm.status,
@@ -88,8 +88,7 @@ begin
   ) order by i.created_at desc,i.id),'[]'::jsonb)
   into invitations_json
   from public.business_workspace_invitations i
-  where i.workspace_id=target_workspace_id and i.status in ('pending','expired')
-    and (i.status='expired' or i.expires_at>now());
+  where i.workspace_id=target_workspace_id and i.status in ('pending','expired');
 
   return jsonb_build_object('members',members_json,'invitations',invitations_json);
 end;
@@ -119,7 +118,7 @@ begin
   if actor_id is null then raise exception 'Authentication required' using errcode='42501'; end if;
   if target_workspace_id is null or clean_email !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$'
     or char_length(clean_email)>254
-    or target_role not in ('admin','accountant','member')
+    or target_role is null or target_role not in ('admin','accountant','member')
     or target_token_hash is null or target_token_hash !~ '^[a-f0-9]{64}$'
     or target_expires_at is null or target_expires_at<=now()
     or target_expires_at>now()+interval '8 days'
@@ -315,7 +314,7 @@ declare
   old_status text;
 begin
   if actor_id is null then raise exception 'Authentication required' using errcode='42501'; end if;
-  if target_status not in ('active','suspended') then raise exception 'Invalid member status' using errcode='22023'; end if;
+  if target_status is null or target_status not in ('active','suspended') then raise exception 'Invalid member status' using errcode='22023'; end if;
   select wm.role into actor_role from public.workspace_members wm
   where wm.workspace_id=target_workspace_id and wm.user_id=actor_id and wm.status='active';
   if not found or not app_private.has_permission('collaborators.suspend',target_workspace_id,null) then
@@ -354,7 +353,7 @@ declare
   old_role text;
 begin
   if actor_id is null then raise exception 'Authentication required' using errcode='42501'; end if;
-  if target_role not in ('admin','accountant','member') then raise exception 'Invalid workspace role' using errcode='22023'; end if;
+  if target_role is null or target_role not in ('admin','accountant','member') then raise exception 'Invalid workspace role' using errcode='22023'; end if;
   select wm.role into actor_role from public.workspace_members wm
   where wm.workspace_id=target_workspace_id and wm.user_id=actor_id and wm.status='active';
   if not found or not app_private.has_permission('collaborators.permissions.manage',target_workspace_id,null) then
