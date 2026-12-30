@@ -160,3 +160,27 @@ Revue des composants d'interface professionnels et de leurs points d'entrée dan
 6. Calendrier fiscal : conserver le caractère indicatif et valider les échéances avec les sources officielles avant toute automatisation.
 
 Ces modules exigent des contrats de données et, pour plusieurs d'entre eux, des migrations SQL. Le présent audit ne modifie pas le schéma et n'autorise pas l'application de migrations en production.
+
+
+## Cinquième passe — modèle réel du référentiel fournisseurs
+
+Date : 30 décembre 2026. Vérification croisée de la migration candidate du cycle dépenses, du Worker et de l'interface, sans écriture Supabase.
+
+### Ce qui existe réellement
+
+- La migration candidate `20261229_business_expense_lifecycle.sql` crée déjà `public.business_suppliers`, avec une identité canonique par couple workspace/nom normalisé.
+- La RPC `create_business_expense` crée ou réutilise cette identité au moment de la création d'une dépense. Le fournisseur n'est donc pas seulement un libellé libre, mais il n'existe que parce qu'une dépense l'a référencé.
+- La table fournisseur n'expose pas de coordonnées ni de métadonnées métier (téléphone, e-mail, ville, catégorie, notes). Les privilèges directs sont révoqués; aucun contrat API CRUD autonome n'est raccordé au Worker.
+- Dans `BusinessViews`, les fiches visibles sont calculées depuis les dépenses, groupées par `supplierId + currency`. Les dépenses engagées/prévues sont écartées de cette projection. Les montants totaux et payés sont dérivés des dépenses et paiements, ce qui est préférable à un solde stocké en double.
+- Dans `BusinessExpensesSection`, les fiches n'offrent ni création, ni modification, ni archivage, ni consultation des coordonnées. Elles sont une vue de dettes par fournisseur/devise, pas un répertoire de contacts.
+
+### Décision d'architecture pour l'implémentation
+
+Conserver `business_suppliers` comme référentiel canonique au niveau workspace et ne jamais stocker un solde fournisseur dans cette table. Les soldes restent calculés à partir des dépenses et paiements comptabilisés, séparément par devise. Ajouter les champs de contact facultatifs uniquement dans une migration dédiée, puis exposer des contrats Worker/RPC qui vérifient les permissions de l'espace et de l'activité. Les fiches sans dette doivent pouvoir exister indépendamment d'une dépense. Les écritures historiques doivent conserver leur fournisseur lié; la normalisation ne doit jamais fusionner deux espaces.
+
+### Garde-fous avant livraison
+
+- Migration additive, testée sur PostgreSQL 17 isolé avec le schéma de base des dépenses.
+- Tests d'isolation entre deux workspaces, de permission lecture/écriture, de doublon de nom normalisé et de calcul des soldes par devise.
+- Aucun droit direct d'écriture accordé à `anon` ou `authenticated`; privilégier des RPC contrôlées et `search_path = ''`.
+- Aucune migration appliquée au projet Supabase de production sans autorisation distincte.
