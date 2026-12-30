@@ -32,10 +32,10 @@ test('personal snapshot maps budgets and contributions without business scope', 
 });
 
 test('budget creation always sends the personal workspace identifier', async () => {
-  let captured: { path: string; body: Record<string, unknown> } | null = null;
+  const captured: { value?: { path: string; body: Record<string, unknown> } } = {};
   const api = {
     post: async (path: string, body: Record<string, unknown>) => {
-      captured = { path, body };
+      captured.value = { path, body };
       return {
         id: 'budget-2', category: body.category, allocated: body.allocated,
         currency: body.currency, period: body.period, period_kind: body.periodKind,
@@ -48,15 +48,15 @@ test('budget creation always sends the personal workspace identifier', async () 
     category: 'Transport', allocated: 10000, currency: 'XOF', period: 'Décembre 2026',
     periodKind: 'Mois', spaceScope: 'PERSONAL', alertThreshold: 80,
   });
-  assert.equal(captured?.path, '/api/personal/budgets');
-  assert.equal(captured?.body.workspaceId, 'personal-only-id');
+  assert.equal(captured.value?.path, '/api/personal/budgets');
+  assert.equal(captured.value?.body.workspaceId, 'personal-only-id');
 });
 
 test('savings contribution sends a fresh UUID idempotency key', async () => {
-  let requestBody: Record<string, unknown> | null = null;
+  const requestBody: { value?: Record<string, unknown> } = {};
   const api = {
     post: async (_path: string, body: Record<string, unknown>) => {
-      requestBody = body;
+      requestBody.value = body;
       return {
         id: 'contrib-2', goal_id: 'goal-1', amount: 5000,
         currency: 'XOF', contribution_date: '2026-12-30', note: 'Versement',
@@ -65,5 +65,5 @@ test('savings contribution sends a fresh UUID idempotency key', async () => {
   } as unknown as ApiService;
   const repository = new AuthenticatedPersonalOperationsRepository(api, async () => 'personal-only-id');
   await repository.addSavingsContribution('goal-1', 5000, 'Versement');
-  assert.match(String(requestBody?.requestId), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+  assert.match(String(requestBody.value?.requestId), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
 });
