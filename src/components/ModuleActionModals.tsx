@@ -1765,7 +1765,7 @@ export const BusinessExpenseModal: React.FC<{
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#667085] mb-1">Montant (FCFA)</label>
+              <label className="block text-xs font-medium text-[#667085] mb-1">Montant ({currency === "XOF" ? "FCFA" : currency})</label>
               <input required type="number" min="1" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className={inputClass} />
               {fieldErrors.amount && (
                 <p className="mt-1 text-[11px] text-[#B9314F] dark:text-[#F07891]">{fieldErrors.amount}</p>
@@ -1837,7 +1837,7 @@ export const BusinessExpenseModal: React.FC<{
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || (!!projectBudgetId && !projectBudgetLineId)}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#172A3A] dark:bg-[#208AAE] text-xs font-semibold text-white disabled:opacity-50"
             >
               {submitting && (
