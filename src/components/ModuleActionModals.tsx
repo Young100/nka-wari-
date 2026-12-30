@@ -1578,6 +1578,7 @@ export const BusinessExpenseModal: React.FC<{
     vendor: string;
     category: string;
     amount: number;
+    currency: CurrencyCode;
     stage: 'Payée' | 'Dette fournisseur' | 'Engagée';
     channel: TransactionChannel;
     accountId?: string | null;
