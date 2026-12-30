@@ -306,7 +306,7 @@ export class DemoBusinessRecurringExpensesRepository implements BusinessRecurrin
       : undefined;
     if (input.templateId && !current) throw new AppError('Modèle de charge récurrente introuvable dans cet espace.', { code: 'NOT_FOUND' });
     const next: RecurringExpenseTemplate = {
-      id: current?.id ?? createTechnicalId('rec'),
+      id: current?.id ?? createTechnicalId('exp'),
       businessSpaceId: input.workspaceId, activityId: input.activityId,
       label: input.label.trim(), vendor: input.vendor.trim(), category: input.category.trim(),
       amount: input.amount, currency: input.currency, cadence: input.cadence,
