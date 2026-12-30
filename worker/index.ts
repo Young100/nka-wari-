@@ -1584,7 +1584,8 @@ async function upsertBusinessProjectBudget(request: Request, env: Env, budgetId:
     return json({ error: "INVALID_PROJECT_BUDGET", message: "Les informations du budget projet sont invalides." }, 400);
   }
   const title = body.title.trim();
-  if (!title || title.length > 180) return json({ error: "INVALID_PROJECT_BUDGET_TITLE" }, 400);
+  const clientName = typeof body.clientName === "string" ? body.clientName.trim() : "";
+  if (!title || title.length > 180 || clientName.length > 180) return json({ error: "INVALID_PROJECT_BUDGET_TITLE_OR_CLIENT" }, 400);
   const lines: JsonRecord[] = [];
   for (let index = 0; index < body.lines.length; index++) {
     const raw = body.lines[index];
@@ -1593,6 +1594,7 @@ async function upsertBusinessProjectBudget(request: Request, env: Env, budgetId:
     const amount = typeof raw.allocatedAmount === "number" ? raw.allocatedAmount : Number(raw.allocatedAmount);
     if (!Number.isFinite(amount) || amount <= 0 || amount > 9_999_999_999_999_999.99
       || (body.currency === "XOF" && !Number.isInteger(amount))
+      || (body.currency !== "XOF" && Math.round(amount * 100) !== Math.round(amount * 10000) / 100)
       || (raw.id !== undefined && raw.id !== null && !validUuid(raw.id))) {
       return json({ error: "INVALID_PROJECT_BUDGET_LINE_AMOUNT" }, 400);
     }
@@ -1609,7 +1611,7 @@ async function upsertBusinessProjectBudget(request: Request, env: Env, budgetId:
       target_activity_id: body.activityId,
       target_budget_id: budgetId,
       target_title: title,
-      target_client_name: typeof body.clientName === "string" ? body.clientName.trim() : null,
+      target_client_name: clientName || null,
       target_currency: body.currency,
       target_status: body.status ?? "active",
       target_lines: lines,
