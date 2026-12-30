@@ -270,7 +270,8 @@ export const InitialSpaceSetupPage: React.FC = () => {
       return;
     }
 
-    businessRequestIdRef.current ??= crypto.randomUUID();
+    const requestId = businessRequestIdRef.current ?? crypto.randomUUID();
+    businessRequestIdRef.current = requestId;
     setSubmittingBiz(true);
     try {
       const created = await handleCreateBusiness({
@@ -280,7 +281,7 @@ export const InitialSpaceSetupPage: React.FC = () => {
         rccmNumber: validation.data.rccmNumber ?? '',
         activityName: validation.data.activityName,
         sector: validation.data.sector,
-        requestId: businessRequestIdRef.current,
+        requestId,
       });
       businessRequestIdRef.current = null;
       const destination = getBusinessModulePath(created.id, 'overview');
