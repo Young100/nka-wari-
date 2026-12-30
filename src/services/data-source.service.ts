@@ -10,6 +10,7 @@ import {
 import { AuthenticatedBusinessExpensesRepository, DemoBusinessExpensesRepository } from '../repositories/business-expenses.repository.ts';
 import { AuthenticatedBusinessSuppliersRepository, DemoBusinessSuppliersRepository } from '../repositories/business-suppliers.repository.ts';
 import { AuthenticatedBusinessProjectBudgetsRepository, DemoBusinessProjectBudgetsRepository } from '../repositories/business-project-budgets.repository.ts';
+import { AuthenticatedBusinessRecurringExpensesRepository, DemoBusinessRecurringExpensesRepository } from '../repositories/business-recurring-expenses.repository.ts';
 import {
   AuthenticatedSpacesRepository,
   DemoSpacesRepository,
@@ -25,6 +26,7 @@ import {
   DEMO_TRANSACTIONS,
   DEMO_SUPPLIERS,
   DEMO_PROJECT_BUDGETS,
+  DEMO_RECURRING_EXPENSES,
 } from '../shared/demoData.ts';
 import type {
   DataSourceMode,
@@ -138,14 +140,16 @@ export function createWorkspaceRepositories(
 ): WorkspaceRepositories {
   if (options.mode === 'DEMO') {
     const store = options.demoStore ?? createDemoWorkspaceStore();
+    const expenses = new DemoBusinessExpensesRepository(store);
     return {
       mode: 'DEMO',
       spaces: new DemoSpacesRepository(store),
       accounts: new DemoAccountsRepository(store),
       ledger: new DemoLedgerRepository(store),
-      expenses: new DemoBusinessExpensesRepository(store),
+      expenses,
       suppliers: new DemoBusinessSuppliersRepository(DEMO_SUPPLIERS),
       projectBudgets: new DemoBusinessProjectBudgetsRepository(DEMO_PROJECT_BUDGETS),
+      recurringExpenses: new DemoBusinessRecurringExpensesRepository(DEMO_RECURRING_EXPENSES, expenses),
     };
   }
 
@@ -160,5 +164,6 @@ export function createWorkspaceRepositories(
     expenses: new AuthenticatedBusinessExpensesRepository(api),
     suppliers: new AuthenticatedBusinessSuppliersRepository(api),
     projectBudgets: new AuthenticatedBusinessProjectBudgetsRepository(api),
+    recurringExpenses: new AuthenticatedBusinessRecurringExpensesRepository(api),
   };
 }
