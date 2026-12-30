@@ -143,6 +143,7 @@ interface BusinessViewsProps {
     vendor: string;
     category: string;
     amount: number;
+    currency?: 'XOF' | 'EUR' | 'USD';
     stage: 'Payée' | 'Dette fournisseur' | 'Engagée';
     channel: TransactionChannel;
     accountId?: string | null;
@@ -776,6 +777,7 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
         onClose={() => setExpenseModalOpen(false)}
         accounts={scopedAccounts}
         currency={business?.primaryCurrency ?? 'XOF'}
+        availableCurrencies={Array.from(new Set([business?.primaryCurrency ?? 'XOF', ...scopedAccounts.map((account) => account.currency), ...scopedProjectBudgets.map((budget) => budget.currency)]))}
         activityId={defaultActivityId}
         projectBudgets={scopedProjectBudgets}
         onSave={onAddBusinessExpense}
