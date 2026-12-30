@@ -165,7 +165,6 @@ function mapRecurring(row: RawRecurringExpense): RecurringExpenseTemplate {
 
 function advanceDate(template: RecurringExpenseTemplate): string {
   const [year, month, day] = template.nextDueDate.split('-').map(Number);
-  const current = new Date(Date.UTC(year, month - 1, day));
   const currentMonthLast = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const scheduleDay = template.scheduleDay ?? day;
   const scheduleMonth = template.scheduleMonth ?? month;
@@ -244,7 +243,7 @@ export class AuthenticatedBusinessRecurringExpensesRepository implements Busines
     if (!result || typeof result.id !== 'string') throw new AppError('La confirmation du modèle de charge récurrente est invalide.', { code: 'SERVER' });
     const refreshed = await this.load(input.workspaceId);
     const saved = refreshed.find((item) => item.id === result.id);
-    storage.removeItem(attempt.storageKey);
+    try { storage.removeItem(attempt.storageKey); } catch { /* A confirmed write remains safe to replay with the same key. */ }
     return saved ?? {
       id: result.id, businessSpaceId: input.workspaceId, activityId: input.activityId,
       label: input.label.trim(), vendor: input.vendor.trim(), category: input.category.trim(),
@@ -276,7 +275,7 @@ export class AuthenticatedBusinessRecurringExpensesRepository implements Busines
       || typeof result.due_date !== 'string' || typeof result.next_due_date !== 'string') {
       throw new AppError('La confirmation de l’échéance récurrente est invalide.', { code: 'SERVER', retryable: true });
     }
-    storage.removeItem(attempt.storageKey);
+    try { storage.removeItem(attempt.storageKey); } catch { /* A confirmed occurrence remains safe to replay with the same key. */ }
     return {
       templateId: result.template_id, expenseId: result.expense_id,
       dueDate: result.due_date, nextDueDate: result.next_due_date,
