@@ -222,7 +222,7 @@ export class AuthenticatedBusinessTeamRepository implements BusinessTeamReposito
       fallbackErrorMessage: 'Impossible de créer cette invitation.',
     });
     if (!result.invitationId || typeof result.invitationUrl !== 'string' || typeof result.emailSent !== 'boolean' || !result.expiresAt) {
-      throw new AppError('Réponse invalide lors de la création de l’invitation.', { code: 'INVALID_RESPONSE' });
+      throw new AppError('Réponse invalide lors de la création de l’invitation.', { code: 'SERVER' });
     }
     return {
       invitationId: result.invitationId,
@@ -239,7 +239,7 @@ export class AuthenticatedBusinessTeamRepository implements BusinessTeamReposito
       'Impossible d’accepter cette invitation.'
     );
     if (!result.workspace_id || !['owner', 'admin', 'accountant', 'member'].includes(String(result.role))) {
-      throw new AppError('Réponse invalide lors de l’acceptation de l’invitation.', { code: 'INVALID_RESPONSE' });
+      throw new AppError('Réponse invalide lors de l’acceptation de l’invitation.', { code: 'SERVER' });
     }
     return { workspaceId: result.workspace_id, role: result.role as WorkspaceMemberRole };
   }
