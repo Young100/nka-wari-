@@ -96,7 +96,8 @@ begin
     'capabilities',jsonb_build_object(
       'invite',app_private.has_permission('collaborators.invite',target_workspace_id,null),
       'suspend',app_private.has_permission('collaborators.suspend',target_workspace_id,null),
-      'manage_permissions',app_private.has_permission('collaborators.permissions.manage',target_workspace_id,null)
+      'manage_permissions',app_private.has_permission('collaborators.permissions.manage',target_workspace_id,null),
+      'manage_administrators',exists(select 1 from public.workspace_members wm where wm.workspace_id=target_workspace_id and wm.user_id=actor_id and wm.role='owner' and wm.status='active')
     )
   );
 end;
