@@ -27,6 +27,7 @@ create table if not exists public.business_recurring_expenses (
     foreign key (workspace_id,workspace_type) references public.workspaces(id,type) on delete restrict,
   constraint business_recurring_expenses_activity_fk
     foreign key (activity_id,workspace_id) references public.business_activities(id,workspace_id) on delete restrict,
+  constraint business_recurring_expenses_id_workspace_uq unique (id,workspace_id),
   constraint business_recurring_expenses_id_scope_uq unique (id,workspace_id,activity_id)
 );
 
