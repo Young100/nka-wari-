@@ -2629,26 +2629,45 @@ export function useWorkspaceController(
       currency: expense.currency, amount: expense.amount,
       previousBudgetId: expense.projectBudgetId, previousLineId: expense.projectBudgetLineId,
     });
+    setExpenses((current) => current.map((item) => item.id === expenseId
+      ? { ...item, projectBudgetId: budgetId, projectBudgetLineId: lineId } : item));
+
+    let expensesRefreshed = isDemoMode;
+    let budgetsRefreshed = false;
     if (isDemoMode) {
-      setExpenses((current) => current.map((item) => item.id === expenseId
-        ? { ...item, projectBudgetId: budgetId, projectBudgetLineId: lineId } : item));
-      const refreshedBudgets = await repositories.projectBudgets.load(expense.businessSpaceId);
-      setProjectBudgets((current) => [
-        ...current.filter((budget) => budget.businessSpaceId !== expense.businessSpaceId),
-        ...refreshedBudgets,
-      ]);
+      try {
+        const refreshedBudgets = await repositories.projectBudgets.load(expense.businessSpaceId);
+        setProjectBudgets((current) => [
+          ...current.filter((budget) => budget.businessSpaceId !== expense.businessSpaceId),
+          ...refreshedBudgets,
+        ]);
+        budgetsRefreshed = true;
+      } catch {
+        budgetsRefreshed = false;
+      }
     } else {
-      const [refreshedExpenses, refreshedBudgets] = await Promise.all([
+      const [expensesResult, budgetsResult] = await Promise.allSettled([
         repositories.expenses.loadBusinessExpenses(),
         repositories.projectBudgets.load(expense.businessSpaceId),
       ]);
-      setExpenses(refreshedExpenses);
-      setProjectBudgets((current) => [
-        ...current.filter((budget) => budget.businessSpaceId !== expense.businessSpaceId),
-        ...refreshedBudgets,
-      ]);
+      if (expensesResult.status === 'fulfilled') {
+        setExpenses(expensesResult.value);
+        expensesRefreshed = true;
+      }
+      if (budgetsResult.status === 'fulfilled') {
+        setProjectBudgets((current) => [
+          ...current.filter((budget) => budget.businessSpaceId !== expense.businessSpaceId),
+          ...budgetsResult.value,
+        ]);
+        budgetsRefreshed = true;
+      }
     }
-    setFeedback({ kind: 'success', message: 'Rattachement budgétaire enregistré.' });
+    setFeedback({
+      kind: expensesRefreshed && budgetsRefreshed ? 'success' : 'warning',
+      message: expensesRefreshed && budgetsRefreshed
+        ? 'Rattachement budgétaire enregistré.'
+        : 'Rattachement budgétaire enregistré, mais certaines données affichées n’ont pas pu être actualisées.',
+    });
   }, [businessSpaces, expenses, isDemoMode, repositories]);
 
   const handleAddBusinessExpense = useCallback(
@@ -2716,31 +2735,50 @@ export function useWorkspaceController(
             activityId: newExp.activityId, currency: newExp.currency, amount: newExp.amount,
             previousBudgetId: null, previousLineId: null,
           });
-          if (isDemoMode) {
-            setExpenses((current) => current.map((item) => item.id === newExp.id
-              ? { ...item, projectBudgetId: payload.projectBudgetId ?? null, projectBudgetLineId: payload.projectBudgetLineId ?? null } : item));
+        } catch {
+          setFeedback({ kind: 'error', message: `La dépense « ${payload.label} » est enregistrée, mais son rattachement au budget n’a pas été confirmé. Vous pouvez le reprendre depuis le tableau des dépenses.` });
+          return;
+        }
+
+        setExpenses((current) => current.map((item) => item.id === newExp.id
+          ? { ...item, projectBudgetId: payload.projectBudgetId ?? null, projectBudgetLineId: payload.projectBudgetLineId ?? null } : item));
+        let expensesRefreshed = isDemoMode;
+        let budgetsRefreshed = false;
+        if (isDemoMode) {
+          try {
             const refreshedBudgets = await repositories.projectBudgets.load(newExp.businessSpaceId);
             setProjectBudgets((current) => [
               ...current.filter((budget) => budget.businessSpaceId !== newExp.businessSpaceId),
               ...refreshedBudgets,
             ]);
-          } else {
-            const [refreshedExpenses, refreshedBudgets] = await Promise.all([
-              repositories.expenses.loadBusinessExpenses(),
-              repositories.projectBudgets.load(newExp.businessSpaceId),
-            ]);
-            setExpenses(refreshedExpenses);
+            budgetsRefreshed = true;
+          } catch {
+            budgetsRefreshed = false;
+          }
+        } else {
+          const [expensesResult, budgetsResult] = await Promise.allSettled([
+            repositories.expenses.loadBusinessExpenses(),
+            repositories.projectBudgets.load(newExp.businessSpaceId),
+          ]);
+          if (expensesResult.status === 'fulfilled') {
+            setExpenses(expensesResult.value);
+            expensesRefreshed = true;
+          }
+          if (budgetsResult.status === 'fulfilled') {
             setProjectBudgets((current) => [
               ...current.filter((budget) => budget.businessSpaceId !== newExp.businessSpaceId),
-              ...refreshedBudgets,
+              ...budgetsResult.value,
             ]);
+            budgetsRefreshed = true;
           }
-          setFeedback({ kind: 'success', message: `La dépense « ${payload.label} » a été enregistrée et rattachée au projet.` });
-          return;
-        } catch {
-          setFeedback({ kind: 'error', message: `La dépense « ${payload.label} » est enregistrée, mais son rattachement au budget n’a pas été confirmé. Vous pouvez le reprendre depuis le tableau des dépenses.` });
-          return;
         }
+        setFeedback({
+          kind: expensesRefreshed && budgetsRefreshed ? 'success' : 'warning',
+          message: expensesRefreshed && budgetsRefreshed
+            ? `La dépense « ${payload.label} » a été enregistrée et rattachée au projet.`
+            : `La dépense « ${payload.label} » et son rattachement au projet sont enregistrés, mais certaines données affichées n’ont pas pu être actualisées.`,
+        });
+        return;
       }
       setFeedback({
         kind: 'success',
@@ -2761,10 +2799,18 @@ export function useWorkspaceController(
 
   const handleCancelBusinessExpense = useCallback(
     async (expenseId: string) => {
+      const previousExpense = expenses.find((expense) => expense.id === expenseId);
       await repositories.expenses.cancelBusinessExpense(expenseId);
-      const refreshedExpenses = await repositories.expenses.loadBusinessExpenses();
-      setExpenses(refreshedExpenses);
-      const affectedExpense = refreshedExpenses.find((expense) => expense.id === expenseId);
+      const expenseResult = await Promise.allSettled([
+        repositories.expenses.loadBusinessExpenses(),
+      ]);
+      const expensesRefreshed = expenseResult[0].status === 'fulfilled';
+      if (expensesRefreshed) setExpenses(expenseResult[0].value);
+
+      const affectedExpense = expensesRefreshed
+        ? expenseResult[0].value.find((expense) => expense.id === expenseId)
+        : previousExpense;
+      let budgetsRefreshed = true;
       if (affectedExpense?.projectBudgetId) {
         try {
           const refreshedBudgets = await repositories.projectBudgets.load(affectedExpense.businessSpaceId);
@@ -2773,14 +2819,15 @@ export function useWorkspaceController(
             ...refreshedBudgets,
           ]);
         } catch {
-          setFeedback({
-            kind: 'warning',
-            message: 'La dépense a été annulée, mais les totaux du budget projet n’ont pas pu être actualisés.',
-          });
-          return;
+          budgetsRefreshed = false;
         }
       }
-      setFeedback({ kind: 'success', message: 'La dépense a été annulée et sa réservation éventuelle a été libérée.' });
+      setFeedback({
+        kind: expensesRefreshed && budgetsRefreshed ? 'success' : 'warning',
+        message: expensesRefreshed && budgetsRefreshed
+          ? 'La dépense a été annulée et sa réservation éventuelle a été libérée.'
+          : 'La dépense a été annulée, mais certaines données affichées n’ont pas pu être actualisées.',
+      });
     },
     [expenses, repositories]
   );
