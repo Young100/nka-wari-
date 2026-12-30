@@ -18,7 +18,8 @@ create table if not exists public.personal_budgets (
     foreign key (workspace_id) references public.workspaces(id),
   constraint personal_budgets_name_length check (name is null or char_length(btrim(name)) between 1 and 120),
   constraint personal_budgets_category_length check (char_length(btrim(category)) between 1 and 80),
-  constraint personal_budgets_period_length check (char_length(btrim(period)) between 1 and 60)
+  constraint personal_budgets_period_length check (char_length(btrim(period)) between 1 and 60),
+  constraint personal_budgets_xof_integer check (currency <> 'XOF' or allocated = trunc(allocated))
 );
 
 create table if not exists public.personal_savings_goals (
@@ -39,7 +40,8 @@ create table if not exists public.personal_savings_goals (
     references public.financial_accounts(id),
   constraint personal_savings_linked_mode_check
     check ((mode = 'LINKED_ACCOUNT' and linked_account_id is not null)
-        or (mode = 'VIRTUAL_ENVELOPE' and linked_account_id is null))
+        or (mode = 'VIRTUAL_ENVELOPE' and linked_account_id is null)),
+  constraint personal_savings_xof_integer check (currency <> 'XOF' or (target_amount = trunc(target_amount) and current_amount = trunc(current_amount)))
 );
 
 create table if not exists public.personal_savings_contributions (
@@ -52,6 +54,39 @@ create table if not exists public.personal_savings_contributions (
     check (char_length(note) between 1 and 240),
   created_at timestamptz not null default now()
 );
+
+
+create or replace function public.enforce_personal_savings_linked_account()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $
+declare
+  account_row public.financial_accounts;
+begin
+  if new.mode = 'LINKED_ACCOUNT' then
+    select * into account_row
+    from public.financial_accounts
+    where id = new.linked_account_id
+      and workspace_id = new.workspace_id
+      and workspace_type = 'personal';
+    if not found then
+      raise exception using errcode = '23503', message = 'LINKED_ACCOUNT_NOT_IN_PERSONAL_WORKSPACE';
+    end if;
+    if account_row.currency <> new.currency then
+      raise exception using errcode = '23514', message = 'LINKED_ACCOUNT_CURRENCY_MISMATCH';
+    end if;
+  end if;
+  return new;
+end;
+$;
+
+drop trigger if exists personal_savings_linked_account_guard on public.personal_savings_goals;
+create trigger personal_savings_linked_account_guard
+before insert or update of workspace_id, mode, linked_account_id, currency
+on public.personal_savings_goals
+for each row execute function public.enforce_personal_savings_linked_account();
 
 create index if not exists personal_budgets_workspace_period_idx
   on public.personal_budgets(workspace_id, period_kind, created_at desc);
