@@ -37,7 +37,7 @@ test('authenticated team repository maps members, activity roles, overrides and 
           status: 'active', permission_overrides: { 'transactions.read': false },
         }],
       }],
-      capabilities: { invite: true, suspend: true, manage_permissions: true },
+      capabilities: { invite: true, suspend: true, manage_permissions: true, manage_administrators: true },
       invitations: [{
         id: 'invite-1', workspace_id: 'workspace-1', email: 'new@example.com',
         role: 'member', status: 'pending', expires_at: '2027-01-06T00:00:00Z',
