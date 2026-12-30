@@ -86,7 +86,7 @@ begin
       'active','50000000-0000-0000-0000-000000000004'
     );
     raise exception 'A recurring template with history unexpectedly moved across workspaces';
-  exception when sqlstate '42501' then null;
+  exception when sqlstate 'P0002' then null;
   end;
   begin
     perform public.upsert_business_recurring_expense(
