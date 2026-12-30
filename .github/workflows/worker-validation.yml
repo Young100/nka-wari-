@@ -14,6 +14,7 @@ on:
       - release/mvp-preview
       - fix/business-expense-lifecycle-supabase
       - fix/worker-business-space-creation
+      - feature/business-supplier-directory
       - feature/business-project-budgets
       - feature/auth-flow-integration
     paths:
