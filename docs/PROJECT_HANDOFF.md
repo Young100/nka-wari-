@@ -160,7 +160,9 @@ Ne pas rebaser, fusionner ou réordonner cette chaîne sans examiner les bases e
 - La CI de validation a ensuite échoué sur le contrôle TypeScript, avant l'exécution des tests métier. Les deux erreurs étaient dans `src/repositories/business-team.repository.ts` (lignes 225 et 242 au commit testé) : `INVALID_RESPONSE` n'appartient pas à l'union `AppErrorCode` déclarée dans `src/utils/errors.ts`.
 - Correction appliquée : les deux codes invalides ont été remplacés par `SERVER`, code déjà pris en charge par le type et utilisé pour les réponses serveur invalides dans les repositories voisins.
 - Commit de correction : `e649df83dfb3ed59f48422cf4812a5890aa3c128`.
-- Après ce commit, aucune nouvelle exécution GitHub Actions n'était encore remontée par les recherches de runs effectuées. **La PR #71 reste non validée tant que la CI complète n'a pas réussi.**
+- La CI a ensuite dépassé le contrôle TypeScript et les tests repository (dépenses, opérations personnelles, budgets, charges récurrentes et équipe) ont réussi. Les tests SQL isolés PostgreSQL 17 ont aussi réussi jusqu'à la migration équipe ; l'assertion équipe échouait avant le scénario métier car les UUID de fixtures d'activités utilisaient une version UUID `0000`, rejetée à juste titre par la validation de format de la migration.
+- Correction des fixtures uniquement (aucun assouplissement de la validation de production) : identifiants d'activités remplacés par des UUID v4 valides dans `tests/supabase-business-team/assertions.sql`.
+- Commit de correction des tests : `d60a0b51cab87ed3658422745c6d9d7f26a4bda1`. Une nouvelle exécution CI est attendue ; la PR #71 reste non validée tant que tous les contrôles n'ont pas réussi.
 - Aucun merge, aucune migration de production et aucun déploiement de production ne sont inclus dans ces corrections.
 
 ## 6. Écarts fonctionnels encore connus
@@ -250,7 +252,7 @@ Les consignes de travail à respecter sont les suivantes :
 
 | Date | Mise à jour |
 |---|---|
-| 2026-12-30 | Création du dossier de passation ; synthèse des jalons et PR #64–#71 ; correction TypeScript de la PR #71 (commit `e649df8`) après échec CI sur deux codes d'erreur non déclarés ; nouvelle CI encore en attente. |
+| 2026-12-30 | Dossier de passation créé puis enrichi ; PR #71 : correction TypeScript (`e649df8`), CI a ensuite révélé des UUID de fixtures non conformes dans le test SQL équipe, corrigés sans toucher à la validation métier (`d60a0b5`) ; nouvelle CI en attente. |
 
 ---
 
