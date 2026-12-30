@@ -40,7 +40,6 @@ import type {
   ReminderLogEntry,
   SavingsGoal,
   SpaceKind,
-  BusinessSupplier,
   TransactionChannel,
   TransactionDirection,
   TransactionEntry,
@@ -67,7 +66,7 @@ import {
   validateTransferWithAccounts,
 } from '../schemas/transactions.schema.ts';
 import { AppError, normalizeAppError } from '../utils/errors.ts';
-import type { UpsertBusinessSupplierInput } from '../repositories/business-suppliers.repository.ts';
+import type { BusinessSupplier, UpsertBusinessSupplierInput } from '../repositories/business-suppliers.repository.ts';
 import { buildMonthlyEvolutionFromTransactions, formatMoney } from '../utils/format.ts';
 import { createTechnicalId } from '../utils/ids.ts';
 import { isValidBusinessReference } from '../utils/references.ts';
@@ -1212,7 +1211,6 @@ export function useWorkspaceController(
         setInvoices(snapshot.invoices);
         setPayments(snapshot.payments);
         setExpenses(snapshot.expenses);
-        setSuppliers(snapshot.suppliers);
         setReminderLogs(snapshot.reminderLogs);
         setNotifications(snapshot.notifications);
         setModuleStates((prev) => ({
