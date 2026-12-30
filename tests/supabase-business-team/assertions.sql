@@ -20,6 +20,7 @@ declare
   unverified_invitation uuid;
   result_json jsonb;
   invitation_count integer;
+  error_message text;
 begin
   insert into auth.users(id,email,email_confirmed_at) values
     (owner_id,'owner@example.com',now()),
@@ -97,7 +98,9 @@ begin
       repeat('8',64),now()+interval '7 days'
     );
     raise exception 'An invitation with more than 50 activity assignments was unexpectedly accepted';
-  exception when sqlstate '22023' then null;
+  exception when sqlstate '22023' then
+    get stacked diagnostics error_message = message_text;
+    if position('50 activities' in error_message)=0 then raise; end if;
   end;
 
   -- Only the owner may issue or revoke administrator invitations.
