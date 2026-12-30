@@ -1833,7 +1833,7 @@ export const BusinessExpenseModal: React.FC<{
                 onChange={(event) => { setProjectBudgetId(event.target.value); setProjectBudgetLineId(''); }}
                 className={inputClass}>
                 <option value="">Aucun projet</option>
-                {projectBudgets.filter((budget) => budget.activityId === activityId && budget.currency === currency && budget.status !== 'archived')
+                {projectBudgets.filter((budget) => budget.activityId === activityId && budget.currency === expenseCurrency && budget.status !== 'archived')
                   .map((budget) => <option key={budget.id} value={budget.id}>{budget.title}</option>)}
               </select>
               {projectBudgetId && (
