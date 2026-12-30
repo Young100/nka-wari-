@@ -84,6 +84,25 @@ begin
 end;
 $savings_idempotency_test$;
 
+
+do $savings_mode_update_test$
+declare goal_id uuid;
+begin
+  select id into goal_id from public.personal_savings_goals where title='Fonds d’urgence';
+  update public.personal_savings_goals
+  set mode='LINKED_ACCOUNT',
+      linked_account_id='30000000-0000-0000-0000-000000000001',
+      linked_account_name='Compte personnel',
+      current_amount=0,
+      updated_at=now()
+  where id=goal_id;
+  if not found then raise exception 'Authenticated could not switch savings mode'; end if;
+  if (select mode from public.personal_savings_goals where id=goal_id) <> 'LINKED_ACCOUNT' then
+    raise exception 'Savings mode update did not persist';
+  end if;
+end;
+$savings_mode_update_test$;
+
 insert into public.personal_savings_goals(
  workspace_id,title,mode,linked_account_id,linked_account_name,target_amount,current_amount,currency,target_date
 ) values (
