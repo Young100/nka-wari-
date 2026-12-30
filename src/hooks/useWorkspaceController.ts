@@ -2610,18 +2610,31 @@ export function useWorkspaceController(
     }
     await repositories.projectBudgets.assignExpense({
       expenseId, budgetId, lineId, idempotencyKey: crypto.randomUUID(),
+      workspaceId: expense.businessSpaceId, activityId: expense.activityId,
+      currency: expense.currency, amount: expense.amount,
+      previousBudgetId: expense.projectBudgetId, previousLineId: expense.projectBudgetLineId,
     });
-    const [refreshedExpenses, refreshedBudgets] = await Promise.all([
-      repositories.expenses.loadBusinessExpenses(),
-      repositories.projectBudgets.load(expense.businessSpaceId),
-    ]);
-    setExpenses(refreshedExpenses);
-    setProjectBudgets((current) => [
-      ...current.filter((budget) => budget.businessSpaceId !== expense.businessSpaceId),
-      ...refreshedBudgets,
-    ]);
+    if (isDemoMode) {
+      setExpenses((current) => current.map((item) => item.id === expenseId
+        ? { ...item, projectBudgetId: budgetId, projectBudgetLineId: lineId } : item));
+      const refreshedBudgets = await repositories.projectBudgets.load(expense.businessSpaceId);
+      setProjectBudgets((current) => [
+        ...current.filter((budget) => budget.businessSpaceId !== expense.businessSpaceId),
+        ...refreshedBudgets,
+      ]);
+    } else {
+      const [refreshedExpenses, refreshedBudgets] = await Promise.all([
+        repositories.expenses.loadBusinessExpenses(),
+        repositories.projectBudgets.load(expense.businessSpaceId),
+      ]);
+      setExpenses(refreshedExpenses);
+      setProjectBudgets((current) => [
+        ...current.filter((budget) => budget.businessSpaceId !== expense.businessSpaceId),
+        ...refreshedBudgets,
+      ]);
+    }
     setFeedback({ kind: 'success', message: 'Rattachement budgétaire enregistré.' });
-  }, [businessSpaces, expenses, repositories]);
+  }, [businessSpaces, expenses, isDemoMode, repositories]);
 
   const handleAddBusinessExpense = useCallback(
     async (payload: {
