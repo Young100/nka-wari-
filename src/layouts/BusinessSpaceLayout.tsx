@@ -379,7 +379,7 @@ export const BusinessSpaceLayout: React.FC = () => {
         teamError={teamErrorsByWorkspace[resolvedBusiness.id] ?? null}
         teamLoading={moduleStates.team.status === 'loading'}
         teamCapabilities={teamCapabilitiesByWorkspace[resolvedBusiness.id] ?? null}
-        currentUserId={user?.id ?? null}
+        currentUserId={user?.uid ?? null}
         subscriptions={subscriptions}
         hideBalances={hideBalances}
         onToggleHideBalances={toggleHideBalances}
