@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Loader2, Plus, Repeat } from 'lucide-react';
 import type {
   ExpenseItem,
+  FinancialAccount,
   RecurringExpenseTemplate,
   SupplierProfile,
 } from '../../shared/types.ts';
@@ -27,6 +28,7 @@ export type BusinessExpenseSubTab = 'expenses' | 'suppliers' | 'recurring';
 
 export interface BusinessExpensesSectionProps {
   scopedExpenses: ExpenseItem[];
+  scopedAccounts: FinancialAccount[];
   scopedSuppliers: SupplierProfile[];
   scopedRecurring: RecurringExpenseTemplate[];
   supplierDebtsXof: number;
@@ -38,11 +40,13 @@ export interface BusinessExpensesSectionProps {
   moduleStates?: ModuleLoadMap;
   onRetryModule?: (moduleKey: WorkspaceModuleKey) => Promise<void> | void;
   onOpenExpenseModal: () => void;
-  onPaySupplierPartial: (supplierId: string, amount: number) => void;
+  onPayExpense: (expenseId: string, accountId: string, amount: number) => void;
+  onCancelExpense: (expenseId: string) => void;
 }
 
 export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = ({
   scopedExpenses,
+  scopedAccounts,
   scopedSuppliers,
   scopedRecurring,
   supplierDebtsXof,
@@ -54,8 +58,13 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
   moduleStates,
   onRetryModule,
   onOpenExpenseModal,
-  onPaySupplierPartial,
+  onPayExpense,
+  onCancelExpense,
 }) => {
+  const activeAccounts = scopedAccounts.filter((account) => account.status !== 'ARCHIVÉ');
+  const [paymentAccountIds, setPaymentAccountIds] = useState<Record<string, string>>({});
+  const [paymentAmounts, setPaymentAmounts] = useState<Record<string, string>>({});
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -162,6 +171,7 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
                         <th className="py-3 px-4">Catégorie</th>
                         <th className="py-3 px-4">Cycle</th>
                         <th className="py-3 px-5 text-right">Montant</th>
+                        <th className="py-3 px-4">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E4E7EC] dark:divide-[#29384A]">
@@ -195,6 +205,64 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
                           </td>
                           <td className="py-3 px-5 text-right font-display text-xs font-bold tabular-nums text-[#B9314F] dark:text-[#F07891]">
                             {maskAmount(formatMoney(e.amount, e.currency), hideBalances, e.currency)}
+                            {(e.paidAmount ?? 0) > 0 && e.stage !== 'Payée' && (
+                              <p className="mt-1 text-[10px] font-normal text-[#667085]">
+                                Réglé : {maskAmount(formatMoney(e.paidAmount ?? 0, e.currency), hideBalances, e.currency)}
+                              </p>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 min-w-[240px]">
+                            {e.stage === 'Payée' ? (
+                              <span className="text-[11px] text-[#667085]">Soldée</span>
+                            ) : (
+                              <div className="space-y-2">
+                                <select
+                                  aria-label={`Compte de règlement pour ${e.label}`}
+                                  value={paymentAccountIds[e.id] ?? activeAccounts.find((account) => account.id === e.reservationAccountId && account.currency === e.currency)?.id ?? activeAccounts.find((account) => account.currency === e.currency)?.id ?? ''}
+                                  onChange={(event) => setPaymentAccountIds((prev) => ({ ...prev, [e.id]: event.target.value }))}
+                                  className="w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] bg-white dark:bg-[#101C2B] px-2 py-1.5 text-[11px]"
+                                  disabled={isActionLoading}
+                                >
+                                  <option value="">Choisir un compte</option>
+                                  {activeAccounts.filter((account) => account.currency === e.currency).map((account) => (
+                                    <option key={account.id} value={account.id}>{account.name}</option>
+                                  ))}
+                                </select>
+                                <input
+                                  aria-label={`Montant du règlement pour ${e.label}`}
+                                  type="number"
+                                  min="1"
+                                  max={e.remainingAmount ?? e.amount - (e.paidAmount ?? 0)}
+                                  step={e.currency === 'XOF' ? '1' : '0.01'}
+                                  value={paymentAmounts[e.id] ?? String(e.remainingAmount ?? e.amount - (e.paidAmount ?? 0))}
+                                  onChange={(event) => setPaymentAmounts((prev) => ({ ...prev, [e.id]: event.target.value }))}
+                                  className="w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] bg-white dark:bg-[#101C2B] px-2 py-1.5 text-[11px]"
+                                  disabled={isActionLoading}
+                                />
+                                <button
+                                  type="button"
+                                  disabled={isActionLoading || !activeAccounts.some((account) => account.id === (paymentAccountIds[e.id] ?? activeAccounts.find((account) => account.id === e.reservationAccountId && account.currency === e.currency)?.id ?? activeAccounts.find((account) => account.currency === e.currency)?.id) && account.currency === e.currency) || !Number.isFinite(Number(paymentAmounts[e.id] ?? e.remainingAmount ?? e.amount - (e.paidAmount ?? 0))) || Number(paymentAmounts[e.id] ?? e.remainingAmount ?? e.amount - (e.paidAmount ?? 0)) <= 0 || Number(paymentAmounts[e.id] ?? e.remainingAmount ?? e.amount - (e.paidAmount ?? 0)) > (e.remainingAmount ?? e.amount - (e.paidAmount ?? 0))}
+                                  onClick={() => {
+                                    const selectedAccountId = paymentAccountIds[e.id] ?? activeAccounts.find((account) => account.id === e.reservationAccountId && account.currency === e.currency)?.id ?? activeAccounts.find((account) => account.currency === e.currency)?.id ?? '';
+                                    const amountToPay = Number(paymentAmounts[e.id] ?? e.remainingAmount ?? e.amount - (e.paidAmount ?? 0));
+                                    onPayExpense(e.id, selectedAccountId, amountToPay);
+                                  }}
+                                  className="w-full rounded-md bg-[#176C89] px-2 py-1.5 text-[11px] font-semibold text-white disabled:opacity-50"
+                                >
+                                  {busyActionId === `pay-exp-${e.id}` ? 'Règlement...' : 'Enregistrer le règlement'}
+                                </button>
+                                {(e.paidAmount ?? 0) === 0 && (
+                                  <button
+                                    type="button"
+                                    disabled={isActionLoading}
+                                    onClick={() => onCancelExpense(e.id)}
+                                    className="w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] px-2 py-1.5 text-[11px] font-medium text-[#667085] disabled:opacity-50"
+                                  >
+                                    {busyActionId === `cancel-exp-${e.id}` ? 'Annulation...' : 'Annuler la dépense'}
+                                  </button>
+                                )}
+                              </div>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -208,7 +276,7 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
             (scopedSuppliers.length === 0 ? (
               <EmptyState
                 title="Aucune fiche fournisseur"
-                description="Les dettes et règlements fournisseurs apparaîtront ici."
+                description="Les fournisseurs associés à vos dépenses apparaîtront ici."
               />
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -219,9 +287,8 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
                     <div key={sup.id} className="rounded-xl border border-[#E4E7EC] dark:border-[#29384A] bg-white dark:bg-[#172A3A] p-5 space-y-3">
                       <div className="flex justify-between items-start gap-2">
                         <div>
-                          <p className="font-mono-code text-[11px] text-[#176C89]">{sup.invoiceRef}</p>
                           <h3 className="font-display text-sm font-bold">{sup.name}</h3>
-                          <p className="text-[11px] text-[#667085]">{sup.category} · {sup.city}</p>
+                          <p className="text-[11px] text-[#667085]">{sup.category}</p>
                         </div>
                         <StatusBadge tone={rem === 0 ? 'success' : 'warning'} label={rem === 0 ? 'Soldée' : 'À payer'} />
                       </div>
@@ -235,17 +302,9 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
                         </span>
                       </div>
                       {rem > 0 && (
-                        <button
-                          type="button"
-                          disabled={isActionLoading}
-                          onClick={() => onPaySupplierPartial(sup.id, Math.min(rem, 100000))}
-                          className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-[#E4E7EC] dark:border-[#29384A] py-2 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-[#1C2B3D] disabled:opacity-60"
-                        >
-                          {busyActionId === `pay-sup-${sup.id}` && (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          )}
-                          Enregistrer un versement ({formatMoney(Math.min(rem, 100000), sup.currency)})
-                        </button>
+                        <p className="text-[11px] text-[#667085] dark:text-[#AAB6C5]">
+                          Pour enregistrer un règlement, ouvrez la dépense concernée : chaque versement doit produire son écriture comptable.
+                        </p>
                       )}
                     </div>
                   );

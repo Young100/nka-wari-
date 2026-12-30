@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Plus, Trash2, X } from 'lucide-react';
 import type {
   BudgetItem,
+  CurrencyCode,
   ClientProspect,
   ContactKind,
   FinancialAccount,
@@ -303,9 +304,9 @@ export const BudgetModal: React.FC<{
 export const SavingsGoalModal: React.FC<{
   open: boolean;
   onClose: () => void;
-  accounts: FinancialAccount[];
+  accounts?: FinancialAccount[];
   onSave: (goal: Omit<SavingsGoal, 'id' | 'currentAmount' | 'contributions'>) => Promise<void> | void;
-}> = ({ open, onClose, accounts, onSave }) => {
+}> = ({ open, onClose, accounts = [], onSave }) => {
   const {
     loading: submitting,
     error,
@@ -1549,6 +1550,8 @@ export const BusinessPaymentModal: React.FC<{
 export const BusinessExpenseModal: React.FC<{
   open: boolean;
   onClose: () => void;
+  accounts?: FinancialAccount[];
+  currency?: CurrencyCode;
   onSave: (payload: {
     label: string;
     vendor: string;
@@ -1556,8 +1559,10 @@ export const BusinessExpenseModal: React.FC<{
     amount: number;
     stage: 'Payée' | 'Dette fournisseur' | 'Engagée';
     channel: TransactionChannel;
+    accountId?: string | null;
+    idempotencyKey: string;
   }) => Promise<void> | void;
-}> = ({ open, onClose, onSave }) => {
+}> = ({ open, onClose, accounts = [], currency = 'XOF', onSave }) => {
   const {
     loading: submitting,
     error,
@@ -1574,9 +1579,11 @@ export const BusinessExpenseModal: React.FC<{
   const [amount, setAmount] = useState('');
   const [stage, setStage] = useState<'Payée' | 'Dette fournisseur' | 'Engagée'>('Payée');
   const [channel, setChannel] = useState<TransactionChannel>('BANK_TRANSFER');
+  const [accountId, setAccountId] = useState('');
   const [fieldErrors, setFieldErrors] = useState<ValidationFieldErrors>({});
 
   const prevOpenRef = useRef(false);
+  const idempotencyAttemptRef = useRef<{ fingerprint: string; key: string }>({ fingerprint: '', key: '' });
 
   useEffect(() => {
     const wasOpen = prevOpenRef.current;
@@ -1591,6 +1598,8 @@ export const BusinessExpenseModal: React.FC<{
     setAmount('');
     setStage('Payée');
     setChannel('BANK_TRANSFER');
+    setAccountId('');
+    idempotencyAttemptRef.current = { fingerprint: '', key: '' };
   }, [open, clearError]);
 
   const handleSafeClose = () => {
@@ -1629,6 +1638,10 @@ export const BusinessExpenseModal: React.FC<{
       return;
     }
 
+    const payloadFingerprint = JSON.stringify({ ...validation.data, accountId: stage === 'Dette fournisseur' ? null : accountId });
+    if (idempotencyAttemptRef.current.fingerprint !== payloadFingerprint || !idempotencyAttemptRef.current.key) {
+      idempotencyAttemptRef.current = { fingerprint: payloadFingerprint, key: crypto.randomUUID() };
+    }
     const result = await run(async () => {
       await onSave({
         label: validation.data.label,
@@ -1637,6 +1650,8 @@ export const BusinessExpenseModal: React.FC<{
         amount: validation.data.amount,
         stage: validation.data.stage,
         channel: validation.data.channel,
+        accountId: validation.data.stage === 'Dette fournisseur' ? null : accountId || null,
+        idempotencyKey: idempotencyAttemptRef.current.key,
       });
     });
 
@@ -1737,6 +1752,32 @@ export const BusinessExpenseModal: React.FC<{
               </select>
             </div>
           </div>
+          {stage !== 'Dette fournisseur' && (
+            <div>
+              <label className="block text-xs font-medium text-[#667085] mb-1">
+                {stage === 'Engagée' ? 'Compte à réserver' : 'Compte ayant effectué le paiement'}
+              </label>
+              <select
+                required
+                value={accountId}
+                onChange={(e) => setAccountId(e.target.value)}
+                className={inputClass}
+                disabled={submitting}
+              >
+                <option value="">Sélectionner un compte financier</option>
+                {accounts
+                  .filter((account) => account.status !== 'ARCHIVÉ' && account.currency === currency)
+                  .map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name} · {account.currency}
+                    </option>
+                  ))}
+              </select>
+              {accounts.filter((account) => account.status !== 'ARCHIVÉ' && account.currency === currency).length === 0 && (
+                <p className="mt-1 text-[11px] text-[#B9314F]">Aucun compte actif disponible dans cette activité.</p>
+              )}
+            </div>
+          )}
           <div className="flex justify-end gap-2 pt-3 border-t border-[#E4E7EC] dark:border-[#29384A]">
             <button
               type="button"

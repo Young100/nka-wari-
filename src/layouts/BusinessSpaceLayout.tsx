@@ -103,7 +103,6 @@ export const BusinessSpaceLayout: React.FC = () => {
     invoices,
     payments,
     expenses,
-    suppliers,
     recurringExpenses,
     projectBudgets,
     taxCalendar,
@@ -124,7 +123,8 @@ export const BusinessSpaceLayout: React.FC = () => {
     handleCreateCreditNote,
     handleAddBusinessPayment,
     handleAddBusinessExpense,
-    handlePaySupplierPartial,
+    handlePayBusinessExpense,
+    handleCancelBusinessExpense,
     handleApproveReminder,
   } = useWorkspaceContext();
 
@@ -251,6 +251,8 @@ export const BusinessSpaceLayout: React.FC = () => {
       amount: number;
       stage: 'Payée' | 'Dette fournisseur' | 'Engagée';
       channel: TransactionChannel;
+      accountId?: string | null;
+      idempotencyKey: string;
     }) => {
       if (!resolvedBusiness) {
         throw new AppError('Espace professionnel introuvable ou inaccessible.', {
@@ -345,7 +347,6 @@ export const BusinessSpaceLayout: React.FC = () => {
         invoices={invoices}
         payments={payments}
         expenses={expenses}
-        suppliers={suppliers}
         recurringExpenses={recurringExpenses}
         projectBudgets={projectBudgets}
         taxCalendar={taxCalendar}
@@ -367,7 +368,8 @@ export const BusinessSpaceLayout: React.FC = () => {
         onCreateCreditNote={handleCreateCreditNote}
         onAddBusinessPayment={handleScopedAddBusinessPayment}
         onAddBusinessExpense={handleScopedAddBusinessExpense}
-        onPaySupplierPartial={handlePaySupplierPartial}
+        onPayBusinessExpense={handlePayBusinessExpense}
+        onCancelBusinessExpense={handleCancelBusinessExpense}
         onApproveReminder={handleApproveReminder}
         onNavigateModule={handleNavigateModule}
         moduleStates={moduleStates}

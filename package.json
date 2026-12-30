@@ -12,7 +12,8 @@
     "deploy": "npx wrangler deploy",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test:pdf": "bun test src/utils/__tests__/pdf-document.test.ts"
+    "test:pdf": "bun test src/utils/__tests__/pdf-document.test.ts",
+    "test:expenses": "tsx --test src/repositories/__tests__/business-expenses.repository.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",

@@ -1,12 +1,12 @@
 # Hosted Supabase live schema contract
 
-**Audit date:** 2026-12-20  
+**Audit date:** 2026-12-29 (refreshed from hosted catalog)  
 **Project:** `mpsbzyiewkfanjmisogt` (`eu-central-1`)  
-**Scope:** read-only inspection of the hosted PostgreSQL catalog, Supabase migration history, RLS policies, triggers, views and function ACLs. This document records observed state; it is not a migration or a claim that the schema is reproducible locally.
+**Scope:** read-only inspection of the hosted PostgreSQL catalog, Supabase migration history, RLS policies, triggers, views and function ACLs. This document records observed state; it is not a migration or a claim that the schema is reproducible locally. The 2026-12-29 refresh used the connected Supabase project catalog directly; no DDL or data writes were performed.
 
 ## Executive summary
 
-The hosted database currently exposes 11 application tables in `public`, all with RLS enabled, plus two balance views. The observed application tables returned zero rows at audit time. There are 31 migration versions recorded by the hosted migration ledger, but the canonical SQL files for those versions are not present in the repository's Supabase migration directory. A clean local rebuild therefore cannot yet be proven.
+The hosted database currently exposes 11 application tables in `public`, all with RLS enabled, plus two balance views. At the 2026-12-29 inspection, the catalog reported 2 workspaces, 2 financial accounts, 15 transactions and 15 transaction entries; the other seven application tables reported zero rows. There are 35 migration versions recorded by the hosted migration ledger, but the canonical SQL files for those versions are not present in the repository's Supabase migration directory. A clean local rebuild therefore cannot yet be proven.
 
 The schema is designed around Supabase Auth UUIDs, explicit workspace membership and an append-only transaction ledger. It is not a drop-in replacement for the legacy Firebase/Drizzle model. Keep legacy routes and repositories active until route-level parity, tenant isolation and rollback are proven.
 
@@ -25,12 +25,12 @@ All following tables were observed with row-level security enabled:
 | `activity_members` | Activity-level roles and permission overrides |
 | `permission_audit_logs` | Audit trail for custom permission changes |
 | `financial_accounts` | Cash, Mobile Money, bank, savings and other accounts |
-| `transactions` | Financial transaction headers and lifecycle metadata |
+| `transactions` | Financial transaction headers and lifecycle metadata, including non-null `category` and `channel` text columns |
 | `transaction_entries` | Ledger postings attached to financial accounts |
 | `interspace_transfers` | Transfers between workspaces/accounts, with FX, approval and reversal data |
 | `financial_overdraft_settings` | Workspace/activity overdraft policy |
 
-The hosted catalog reported zero rows for each of these tables during this inspection. This is an observation at audit time, not a guarantee that the tables will remain empty.
+The hosted catalog did not report an empty database: at inspection time it reported 2 workspaces, 2 financial accounts, 15 transactions and 15 transaction entries; the other seven application tables reported zero rows. These are catalog-provided row estimates/counts at audit time, not a guarantee that data will remain unchanged.
 
 ### Views
 
@@ -91,11 +91,23 @@ Observed financial RPC/function operations include `validate_transaction`, `reve
 
 Several `app_private` functions are `SECURITY DEFINER`. Do not move them into `public`, broaden their grants, or create new definer functions as a shortcut. Any function exposed through an API schema requires an explicit authorization and EXECUTE-grant review.
 
+## Recovery artifact located (2026-12-29)
+
+The previously supplied schema-only dump `nka-wari-schema.sql` has now been located in the user's Library. Its integrity was rechecked: 161,807 bytes, 3,515 lines, SHA-256 `4380d5a3049613f632caae44b16c0308c94e83f09a0247b4034f20cd27db616`. It is the 2026-12-23 snapshot described in `supabase-live-dump-reconciliation.md`; it contains no application table data and is not the historical migration chain.
+
+The four migration deltas recorded after that snapshot on 2026-12-29 have matching SQL source files in `drizzle/`:
+- `20261229141015 create_personal_workspace_rpc` → `0002_create_personal_workspace_rpc.sql`
+- `20261229155313 create_internal_transfer_rpc` → `0005_create_internal_transfer_rpc.sql`
+- `20261229161432 internal_transfer_idempotent_replay_rls_fix` → `0006_internal_transfer_idempotent_replay.sql`
+- `20261229173516 transfer_receipt_reference_codes` → `0007_transfer_receipt_reference_codes.sql`
+
+The live catalog's current `create_internal_transfer` definition and reference-code column/index are consistent with the final `0007` source. This gives us a plausible disposable reconstruction path: restore the 2026-12-23 snapshot with Supabase-managed role/Auth stubs, replay the four later deltas, then apply the expense candidate. It still requires an actual PostgreSQL 17-compatible restore and catalog/functional parity run; that restore has not yet been performed. The dump remains in the private Library and is intentionally not committed to the repository.
+
 ## Migration reproducibility
 
-The hosted migration ledger currently contains 31 versions, from `20261203204036` through `20261203234802`. Their names describe identity/workspaces, permission engine, financial accounts, ledger, interspace transfers, FX, reversals and overdraft hardening.
+The hosted migration ledger currently contains 35 versions, from `20261203204036` through `20261229173516`, including four 2026-12-29 migrations for personal workspace creation, internal transfers, idempotent replay/RLS and transfer receipt reference codes. Their names describe identity/workspaces, permission engine, financial accounts, ledger, interspace transfers, FX, reversals and overdraft hardening.
 
-The repository does not yet contain the complete canonical SQL source for these 31 applied versions. Legacy SQL files under `src/db/sql` are not a substitute for the exact migration sequence that produced the hosted schema. Consequently:
+The repository does not yet contain the complete canonical SQL source for all 35 applied versions. Legacy SQL files under `src/db/sql` are not a substitute for the exact migration sequence that produced the hosted schema. Consequently:
 
 1. Do not fabricate migration files from the current catalog and label them as the original history.
 2. Do not run a reset or schema recreation against the hosted project.
@@ -123,4 +135,4 @@ The repository does not yet contain the complete canonical SQL source for these 
 
 ## Change log / safety boundary
 
-This audit performed catalog and metadata reads only. It did not change hosted tables, policies, grants, functions, triggers, Auth settings, data, secrets or deployments. It did not merge any pull request or switch any application route.
+The 2026-12-29 refresh performed catalog and metadata reads only. It did not change hosted tables, policies, grants, functions, triggers, Auth settings, data, secrets or deployments. It did not merge any pull request or switch any application route.

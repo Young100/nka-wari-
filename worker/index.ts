@@ -862,6 +862,227 @@ async function createLedgerTransaction(request: Request, env: Env): Promise<Resp
   }
 }
 
+
+async function supabaseRpc(
+  config: { url: string; key: string },
+  token: string,
+  functionName: string,
+  args: JsonRecord
+): Promise<unknown> {
+  if (!/^[a-z][a-z0-9_]*$/.test(functionName)) throw new Error("INVALID_RPC_NAME");
+  const response = await fetch(new URL("/rest/v1/rpc/" + functionName, config.url), {
+    method: "POST", cache: "no-store", redirect: "manual",
+    signal: AbortSignal.timeout(15_000),
+    headers: {
+      apikey: config.key,
+      Authorization: "Bearer " + token,
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(args),
+  });
+  if (!response.ok) {
+    let code: string | null = null;
+    try {
+      const payload: unknown = await response.json();
+      if (isRecord(payload) && typeof payload.code === "string") code = payload.code;
+    } catch { /* Do not expose upstream error bodies. */ }
+    throw new SupabaseQueryError(functionName, response.status, code);
+  }
+  const raw = await response.text();
+  return raw ? JSON.parse(raw) as unknown : null;
+}
+
+function expenseError(error: unknown): Response {
+  if (error instanceof SupabaseQueryError) {
+    const status = error.code === "42501" ? 403
+      : error.code === "P0002" || error.code === "23503" ? 404
+      : error.code === "23505" || error.code === "55000" ? 409
+      : error.code === "22023" || error.code === "23514" ? 400
+      : error.status === 401 ? 401 : 503;
+    return json({
+      error: "BUSINESS_EXPENSE_OPERATION_FAILED",
+      upstreamCode: error.code,
+      message: error.code === "42501" ? "Vous ne disposez pas des autorisations nécessaires."
+        : error.code === "P0002" || error.code === "23503" ? "Espace, activité, dépense ou compte introuvable."
+        : error.code === "23505" ? "Cette clé d’idempotence est déjà utilisée pour une autre opération."
+        : error.code === "55000" ? "Cette dépense ne peut pas changer d’état actuellement."
+        : error.code === "22023" || error.code === "23514" ? "Les données sont invalides ou le solde disponible est insuffisant."
+        : "Supabase n’a pas pu traiter cette dépense.",
+    }, status);
+  }
+  return json({
+    error: "BUSINESS_EXPENSE_OPERATION_UNAVAILABLE",
+    message: "Le service des dépenses professionnelles est temporairement indisponible.",
+  }, 503);
+}
+
+function readExpenseAuth(request: Request): { token: string } | Response {
+  const match = /^Bearer\s+(\S+)$/i.exec(request.headers.get("Authorization") ?? "");
+  if (!match || match[1].length > 16_384) {
+    return json({ error: "UNAUTHORIZED", message: "Authentification requise." }, 401);
+  }
+  return { token: match[1] };
+}
+
+function validUuid(value: unknown): value is string {
+  return typeof value === "string" && UUID_PATTERN.test(value.trim());
+}
+
+function validMoney(value: unknown, currency: string): number | null {
+  const amount = typeof value === "number" ? value
+    : typeof value === "string" && value.trim() ? Number(value.trim()) : NaN;
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 9_999_999_999_999_999.99
+    || Math.abs(amount - Number(amount.toFixed(2))) > 1e-9
+    || (currency === "XOF" && !Number.isInteger(amount))) return null;
+  return amount;
+}
+
+async function listBusinessExpenses(request: Request, env: Env): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  const workspaceId = new URL(request.url).searchParams.get("workspaceId")?.trim() ?? "";
+  if (workspaceId && !UUID_PATTERN.test(workspaceId)) return json({ error: "INVALID_WORKSPACE" }, 400);
+  try {
+    const expenseQuery: Record<string, string> = {
+      select: "id,workspace_id,activity_id,label,supplier_name,supplier_id,category,channel,amount,currency,status,reservation_account_id,due_date,created_at,updated_at",
+      order: "created_at.desc",
+      limit: "500",
+    };
+    if (workspaceId) expenseQuery.workspace_id = "eq." + workspaceId;
+    const expenses = await supabaseRequest<JsonRecord[]>(config, auth.token, "business_expenses", expenseQuery);
+    const ids = expenses.map((row) => row.id).filter((id): id is string => typeof id === "string" && UUID_PATTERN.test(id));
+    let payments: JsonRecord[] = [];
+    if (ids.length) {
+      payments = await supabaseRequest<JsonRecord[]>(config, auth.token, "business_expense_payments", {
+        select: "expense_id,amount",
+        expense_id: "in.(" + ids.join(",") + ")",
+        order: "paid_at.asc",
+      });
+    }
+    const grouped = new Map<string, JsonRecord[]>();
+    for (const payment of payments) {
+      if (typeof payment.expense_id !== "string") continue;
+      const current = grouped.get(payment.expense_id) ?? [];
+      current.push(payment);
+      grouped.set(payment.expense_id, current);
+    }
+    return json(expenses.map((expense) => ({
+      ...expense,
+      payments: typeof expense.id === "string" ? grouped.get(expense.id) ?? [] : [],
+    })));
+  } catch (error) {
+    return expenseError(error);
+  }
+}
+
+async function createBusinessExpense(request: Request, env: Env): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  let body: unknown;
+  try { body = await request.json(); } catch {
+    return json({ error: "INVALID_REQUEST", message: "Corps JSON invalide." }, 400);
+  }
+  if (!isRecord(body)) return json({ error: "INVALID_REQUEST" }, 400);
+  const workspaceId = typeof body.workspaceId === "string" ? body.workspaceId.trim() : "";
+  const activityId = typeof body.activityId === "string" ? body.activityId.trim() : "";
+  const label = typeof body.label === "string" ? body.label.trim() : "";
+  const supplierName = typeof body.supplierName === "string" ? body.supplierName.trim() : "";
+  const category = typeof body.category === "string" ? body.category.trim() : "";
+  const currency = typeof body.currency === "string" ? body.currency.trim().toUpperCase() : "";
+  const stageMap: Record<string, string> = { "Engagée": "committed", "Dette fournisseur": "payable", "Payée": "paid" };
+  const status = typeof body.stage === "string" ? stageMap[body.stage] : undefined;
+  const amount = validMoney(body.amount, currency);
+  const reservationAccountId = body.reservationAccountId === null || body.reservationAccountId === undefined
+    ? null : body.reservationAccountId;
+  const paymentAccountId = body.paymentAccountId === null || body.paymentAccountId === undefined
+    ? null : body.paymentAccountId;
+  const dueDate = body.dueDate === null || body.dueDate === undefined || body.dueDate === ""
+    ? null : body.dueDate;
+  const idempotencyKey = body.idempotencyKey;
+  if (!UUID_PATTERN.test(workspaceId) || !UUID_PATTERN.test(activityId)) return json({ error: "INVALID_EXPENSE_SCOPE" }, 400);
+  if (!label || label.length > 180 || !supplierName || supplierName.length > 180
+    || !category || category.length > 100) return json({ error: "INVALID_EXPENSE_TEXT" }, 400);
+  if (!["XOF", "EUR", "USD"].includes(currency) || amount === null) return json({ error: "INVALID_EXPENSE_AMOUNT_OR_CURRENCY" }, 400);
+  if (body.channel !== undefined && !["CASH", "BANK_TRANSFER", "MOBILE_MONEY_MANUAL", "CARD", "MANUAL"].includes(String(body.channel))) return json({ error: "INVALID_EXPENSE_CHANNEL" }, 400);
+  if (!status || !validUuid(idempotencyKey)) return json({ error: "INVALID_EXPENSE_STAGE_OR_KEY" }, 400);
+  if (status === "committed" && !validUuid(reservationAccountId)) return json({ error: "RESERVATION_ACCOUNT_REQUIRED" }, 400);
+  if (status !== "committed" && reservationAccountId !== null) return json({ error: "UNEXPECTED_RESERVATION_ACCOUNT" }, 400);
+  if (status === "paid" && !validUuid(paymentAccountId)) return json({ error: "PAYMENT_ACCOUNT_REQUIRED" }, 400);
+  if (status !== "paid" && paymentAccountId !== null) return json({ error: "UNEXPECTED_PAYMENT_ACCOUNT" }, 400);
+  if (dueDate !== null && (typeof dueDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)
+    || Number.isNaN(Date.parse(dueDate + "T00:00:00Z")))) return json({ error: "INVALID_DUE_DATE" }, 400);
+  try {
+    const result = await supabaseRpc(config, auth.token, "create_business_expense", {
+      target_workspace_id: workspaceId,
+      target_activity_id: activityId,
+      target_label: label,
+      target_supplier_name: supplierName,
+      target_category: category,
+      target_channel: typeof body.channel === "string" ? body.channel : "MANUAL",
+      target_amount: String(amount),
+      target_currency: currency,
+      target_status: status,
+      target_reservation_account_id: reservationAccountId,
+      target_due_date: dueDate,
+      target_idempotency_key: idempotencyKey,
+      target_payment_account_id: paymentAccountId,
+    });
+    if (!isRecord(result) || typeof result.expense_id !== "string") return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
+    return json(result, result.idempotent_replay === true ? 200 : 201);
+  } catch (error) {
+    return expenseError(error);
+  }
+}
+
+async function payBusinessExpense(request: Request, env: Env, expenseId: string): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  if (!UUID_PATTERN.test(expenseId)) return json({ error: "INVALID_EXPENSE_ID" }, 400);
+  let body: unknown;
+  try { body = await request.json(); } catch {
+    return json({ error: "INVALID_REQUEST", message: "Corps JSON invalide." }, 400);
+  }
+  if (!isRecord(body) || !validUuid(body.accountId) || !validUuid(body.idempotencyKey)) return json({ error: "INVALID_PAYMENT_REQUEST" }, 400);
+  const amount = body.amount === undefined || body.amount === null || body.amount === "" ? null : Number(body.amount);
+  if (amount !== null && (!Number.isFinite(amount) || amount <= 0 || amount > 9_999_999_999_999_999.99
+    || Math.abs(amount - Number(amount.toFixed(2))) > 1e-9)) return json({ error: "INVALID_PAYMENT_AMOUNT" }, 400);
+  try {
+    const result = await supabaseRpc(config, auth.token, "pay_business_expense", {
+      target_expense_id: expenseId,
+      target_financial_account_id: body.accountId,
+      target_amount: amount === null ? null : String(amount),
+      target_idempotency_key: body.idempotencyKey,
+    });
+    if (!isRecord(result) || typeof result.transaction_id !== "string") return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
+    return json(result, result.idempotent_replay === true ? 200 : 201);
+  } catch (error) {
+    return expenseError(error);
+  }
+}
+
+async function cancelBusinessExpense(request: Request, env: Env, expenseId: string): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  if (!UUID_PATTERN.test(expenseId)) return json({ error: "INVALID_EXPENSE_ID" }, 400);
+  try {
+    const result = await supabaseRpc(config, auth.token, "cancel_business_expense", {
+      target_expense_id: expenseId,
+    });
+    return json(result);
+  } catch (error) {
+    return expenseError(error);
+  }
+}
+
 function getPublicConfig(env: Env): Response {
   const config = readConfig(env);
   if (!config) {
@@ -885,6 +1106,24 @@ const worker = {
 
     if (pathname === "/api/spaces/overview" && request.method === "GET") {
       return getSpacesOverview(request, env);
+    }
+
+    if (pathname === "/api/business/expenses" && request.method === "GET") {
+      return listBusinessExpenses(request, env);
+    }
+
+    if (pathname === "/api/business/expenses" && request.method === "POST") {
+      return createBusinessExpense(request, env);
+    }
+
+    const expensePayMatch = /^\/api\/business\/expenses\/([0-9a-f-]{36})\/pay$/i.exec(pathname);
+    if (expensePayMatch && request.method === "POST") {
+      return payBusinessExpense(request, env, expensePayMatch[1]);
+    }
+
+    const expenseCancelMatch = /^\/api\/business\/expenses\/([0-9a-f-]{36})\/cancel$/i.exec(pathname);
+    if (expenseCancelMatch && request.method === "POST") {
+      return cancelBusinessExpense(request, env, expenseCancelMatch[1]);
     }
 
     if (pathname === "/api/ledger/transactions" && request.method === "GET") {

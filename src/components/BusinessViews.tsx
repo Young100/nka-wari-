@@ -89,7 +89,6 @@ import {
   filterScopedProjectBudgets,
   filterScopedQuotes,
   filterScopedRecurringExpenses,
-  filterScopedSuppliers,
   filterScopedTransactions,
 } from './business/businessMetrics.ts';
 
@@ -105,7 +104,6 @@ interface BusinessViewsProps {
   invoices: InvoiceItem[];
   payments: BusinessPayment[];
   expenses: ExpenseItem[];
-  suppliers: SupplierProfile[];
   recurringExpenses: RecurringExpenseTemplate[];
   projectBudgets: ProjectBudget[];
   taxCalendar: TaxCalendarItem[];
@@ -140,8 +138,11 @@ interface BusinessViewsProps {
     amount: number;
     stage: 'Payée' | 'Dette fournisseur' | 'Engagée';
     channel: TransactionChannel;
+    accountId?: string | null;
+    idempotencyKey: string;
   }) => Promise<void> | void;
-  onPaySupplierPartial: (supplierId: string, amount: number) => Promise<void> | void;
+  onPayBusinessExpense: (expenseId: string, accountId: string, amount: number) => Promise<void> | void;
+  onCancelBusinessExpense: (expenseId: string) => Promise<void> | void;
   onApproveReminder: (invoiceRef: string, stage: string) => Promise<void> | void;
   onNavigateModule: (module: BusinessModuleKey) => void;
   moduleStates?: ModuleLoadMap;
@@ -160,7 +161,6 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
   invoices,
   payments,
   expenses,
-  suppliers,
   recurringExpenses,
   projectBudgets,
   taxCalendar,
@@ -182,7 +182,8 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
   onCreateCreditNote,
   onAddBusinessPayment,
   onAddBusinessExpense,
-  onPaySupplierPartial,
+  onPayBusinessExpense,
+  onCancelBusinessExpense,
   onApproveReminder,
   onNavigateModule,
   moduleStates,
@@ -270,10 +271,47 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
     [expenses, business, selectedActivityId]
   );
 
-  const scopedSuppliers = useMemo(
-    () => filterScopedSuppliers(suppliers, business?.id),
-    [suppliers, business]
+  const workspaceExpenses = useMemo(
+    () => filterScopedExpenses(expenses, business?.id, 'ALL'),
+    [expenses, business]
   );
+
+  // Supplier cards are projections of the canonical supplier FK and its
+  // expense/payment ledger, never a separately mutable payable balance.
+  const scopedSuppliers = useMemo(() => {
+    const grouped = new Map<string, SupplierProfile>();
+    for (const expense of workspaceExpenses) {
+      if (expense.stage === 'Engagée' || expense.stage === 'Prévue') continue;
+      const identity = expense.supplierId || `legacy:${expense.businessSpaceId}:${expense.vendor.trim().toLowerCase()}`;
+      const key = `${identity}:${expense.currency}`;
+      const existing = grouped.get(key);
+      const paid = expense.paidAmount ?? 0;
+      if (existing) {
+        existing.totalAmount += expense.amount;
+        existing.paidAmount += paid;
+        if (expense.dueDate && (!existing.dueDate || expense.dueDate < existing.dueDate)) {
+          existing.dueDate = expense.dueDate;
+        }
+      } else {
+        grouped.set(key, {
+          id: key,
+          businessSpaceId: expense.businessSpaceId,
+          name: expense.vendor,
+          category: expense.category,
+          phone: '',
+          city: '',
+          invoiceRef: '',
+          totalAmount: expense.amount,
+          paidAmount: paid,
+          dueDate: expense.dueDate ?? '',
+          currency: expense.currency,
+        });
+      }
+    }
+    return [...grouped.values()].sort(
+      (left, right) => (right.totalAmount - right.paidAmount) - (left.totalAmount - left.paidAmount)
+    );
+  }, [workspaceExpenses]);
 
   const scopedRecurring = useMemo(
     () => filterScopedRecurringExpenses(recurringExpenses, business?.id),
@@ -316,8 +354,8 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
   );
 
   const supplierDebtsXof = useMemo(
-    () => computeSupplierDebtsXof(scopedExpenses, scopedSuppliers),
-    [scopedExpenses, scopedSuppliers]
+    () => computeSupplierDebtsXof(workspaceExpenses),
+    [workspaceExpenses]
   );
 
   const pendingQuotesXof = useMemo(
@@ -564,6 +602,7 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
       {activeModule === 'expenses' && (
         <BusinessExpensesSection
           scopedExpenses={scopedExpenses}
+          scopedAccounts={scopedAccounts}
           scopedSuppliers={scopedSuppliers}
           scopedRecurring={scopedRecurring}
           supplierDebtsXof={supplierDebtsXof}
@@ -575,11 +614,8 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
           moduleStates={moduleStates}
           onRetryModule={onRetryModule}
           onOpenExpenseModal={() => setExpenseModalOpen(true)}
-          onPaySupplierPartial={(supplierId, amount) =>
-            void runInlineAction(`pay-sup-${supplierId}`, () =>
-              onPaySupplierPartial(supplierId, amount)
-            )
-          }
+          onPayExpense={(expenseId, accountId, amount) => void runInlineAction(`pay-exp-${expenseId}`, () => onPayBusinessExpense(expenseId, accountId, amount))}
+          onCancelExpense={(expenseId) => void runInlineAction(`cancel-exp-${expenseId}`, () => onCancelBusinessExpense(expenseId))}
         />
       )}
 
@@ -720,6 +756,8 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
       <BusinessExpenseModal
         open={expenseModalOpen}
         onClose={() => setExpenseModalOpen(false)}
+        accounts={scopedAccounts}
+        currency={business?.primaryCurrency ?? 'XOF'}
         onSave={onAddBusinessExpense}
       />
     </div>

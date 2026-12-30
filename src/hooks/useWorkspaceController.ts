@@ -67,7 +67,7 @@ import {
   validateTransferWithAccounts,
 } from '../schemas/transactions.schema.ts';
 import { AppError, normalizeAppError } from '../utils/errors.ts';
-import { buildMonthlyEvolutionFromTransactions } from '../utils/format.ts';
+import { buildMonthlyEvolutionFromTransactions, formatMoney } from '../utils/format.ts';
 import { createTechnicalId } from '../utils/ids.ts';
 import { isValidBusinessReference } from '../utils/references.ts';
 import {
@@ -811,7 +811,7 @@ export function useWorkspaceController(
   const [invoices, setInvoices] = useState<InvoiceItem[]>([]);
   const [payments, setPayments] = useState<BusinessPayment[]>([]);
   const [expenses, setExpenses] = useState<ExpenseItem[]>([]);
-  const [suppliers, setSuppliers] = useState<SupplierProfile[]>([]);
+  const [, setSuppliers] = useState<SupplierProfile[]>([]);
   const [recurringExpenses, setRecurringExpenses] = useState<RecurringExpenseTemplate[]>([]);
   const [reminderLogs, setReminderLogs] = useState<ReminderLogEntry[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
@@ -1130,14 +1130,29 @@ export function useWorkspaceController(
   const loadOperationsModule = useCallback(
     async (epoch: number): Promise<{ ok: boolean; error: string | null }> => {
       if (!repositories.operations) {
-        const now = Date.now();
-        setModuleStates((prev) => ({
-          ...prev,
-          budgets: { status: 'ready', error: null, retryable: true, updatedAt: now },
-          savings: { status: 'ready', error: null, retryable: true, updatedAt: now },
-          businessOps: { status: 'ready', error: null, retryable: true, updatedAt: now },
-        }));
-        return { ok: true, error: null };
+        try {
+          const loadedExpenses = await repositories.expenses.loadBusinessExpenses();
+          if (epoch !== sessionEpochRef.current) return { ok: false, error: null };
+          setExpenses(loadedExpenses);
+          const now = Date.now();
+          setModuleStates((prev) => ({
+            ...prev,
+            budgets: { status: 'ready', error: null, retryable: true, updatedAt: now },
+            savings: { status: 'ready', error: null, retryable: true, updatedAt: now },
+            businessOps: { status: 'ready', error: null, retryable: true, updatedAt: now },
+          }));
+          return { ok: true, error: null };
+        } catch (err: unknown) {
+          if (epoch !== sessionEpochRef.current) return { ok: false, error: null };
+          const appErr = normalizeAppError(err, 'Impossible de charger les dépenses professionnelles.');
+          setModuleStates((prev) => ({
+            ...prev,
+            budgets: { status: 'ready', error: null, retryable: true, updatedAt: Date.now() },
+            savings: { status: 'ready', error: null, retryable: true, updatedAt: Date.now() },
+            businessOps: { status: 'error', error: appErr.message, retryable: appErr.retryable, updatedAt: prev.businessOps.updatedAt },
+          }));
+          return { ok: false, error: appErr.message };
+        }
       }
 
       setModuleLoading(['budgets', 'savings', 'businessOps']);
@@ -2470,6 +2485,9 @@ export function useWorkspaceController(
       amount: number;
       stage: 'Payée' | 'Dette fournisseur' | 'Engagée';
       channel: TransactionChannel;
+      accountId?: string | null;
+      dueDate?: string | null;
+      idempotencyKey?: string;
     }) => {
       const draftExp = buildBusinessExpenseRecord({
         businessSpaces,
@@ -2482,9 +2500,20 @@ export function useWorkspaceController(
         stage: payload.stage,
         channel: payload.channel,
       });
-      const newExp = repositories.operations
-        ? await repositories.operations.addBusinessExpense(draftExp)
-        : draftExp;
+      const newExp = await repositories.expenses.addBusinessExpense({
+        workspaceId: draftExp.businessSpaceId,
+        activityId: draftExp.activityId,
+        label: draftExp.label,
+        vendor: draftExp.vendor,
+        category: draftExp.category,
+        amount: draftExp.amount,
+        currency: draftExp.currency,
+        stage: draftExp.stage as 'Payée' | 'Dette fournisseur' | 'Engagée',
+        channel: draftExp.channel,
+        accountId: payload.accountId ?? null,
+        dueDate: payload.dueDate ?? null,
+        idempotencyKey: payload.idempotencyKey,
+      });
       setExpenses((prev) => [newExp, ...prev]);
       setFeedback({
         kind: 'success',
@@ -2494,27 +2523,23 @@ export function useWorkspaceController(
     [businessSpaces, repositories]
   );
 
-  const handlePaySupplierPartial = useCallback(
-    async (supplierId: string, amount: number) => {
-      const target = suppliers.find((s) => s.id === supplierId);
-      if (!target) return;
-      const nextPaid = Math.min(target.totalAmount, target.paidAmount + amount);
-      if (repositories.operations) {
-        await repositories.operations.paySupplierPartial(supplierId, nextPaid);
-      }
-      setSuppliers((prev) =>
-        prev.map((s) =>
-          s.id === supplierId
-            ? { ...s, paidAmount: nextPaid }
-            : s
-        )
-      );
-      setFeedback({
-        kind: 'success',
-        message: 'Le règlement partiel fournisseur a bien été enregistré.',
-      });
+  const handlePayBusinessExpense = useCallback(
+    async (expenseId: string, accountId: string, amount: number) => {
+      const updated = await repositories.expenses.payBusinessExpense(expenseId, accountId, amount);
+      setExpenses((prev) => prev.map((expense) => expense.id === updated.id ? updated : expense));
+      setFeedback({ kind: 'success', message: `Règlement de ${formatMoney(amount, updated.currency)} enregistré pour « ${updated.label} ».` });
     },
-    [repositories, suppliers]
+    [repositories]
+  );
+
+  const handleCancelBusinessExpense = useCallback(
+    async (expenseId: string) => {
+      await repositories.expenses.cancelBusinessExpense(expenseId);
+      const refreshed = await repositories.expenses.loadBusinessExpenses();
+      setExpenses(refreshed);
+      setFeedback({ kind: 'success', message: 'La dépense a été annulée et sa réservation éventuelle a été libérée.' });
+    },
+    [repositories]
   );
 
   const handleApproveReminder = useCallback(
@@ -2649,7 +2674,6 @@ export function useWorkspaceController(
     invoices,
     payments,
     expenses,
-    suppliers,
     recurringExpenses,
     reminderLogs,
     notifications,
@@ -2692,7 +2716,8 @@ export function useWorkspaceController(
     handleCreateCreditNote,
     handleAddBusinessPayment,
     handleAddBusinessExpense,
-    handlePaySupplierPartial,
+    handlePayBusinessExpense,
+    handleCancelBusinessExpense,
     handleApproveReminder,
   };
 }
