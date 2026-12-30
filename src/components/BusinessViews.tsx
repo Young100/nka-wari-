@@ -26,6 +26,7 @@ import type {
 import { useAsyncAction } from '../hooks/useAsyncAction.ts';
 import type { ModuleLoadMap, WorkspaceModuleKey } from '../hooks/useWorkspaceController.ts';
 import type { ModalKind } from './SpaceModals.tsx';
+import type { BusinessSupplier, UpsertBusinessSupplierInput } from '../repositories/business-suppliers.repository.ts';
 import type { UpsertBusinessSupplierInput } from '../repositories/business-suppliers.repository.ts';
 import {
   EmptyState,
@@ -133,6 +134,8 @@ interface BusinessViewsProps {
     destinationAccount: string;
     status: 'Confirmé' | 'En attente';
   }) => Promise<void> | void;
+  onUpsertBusinessSupplier: (input: UpsertBusinessSupplierInput) => Promise<BusinessSupplier> | BusinessSupplier;
+  onArchiveBusinessSupplier: (businessSpaceId: string, supplierId: string) => Promise<void> | void;
   onUpsertBusinessSupplier: (input: UpsertBusinessSupplierInput) => Promise<BusinessSupplier> | BusinessSupplier;
   onArchiveBusinessSupplier: (businessSpaceId: string, supplierId: string) => Promise<void> | void;
   onAddBusinessExpense: (payload: {
