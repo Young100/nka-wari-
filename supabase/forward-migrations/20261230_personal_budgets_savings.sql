@@ -257,6 +257,6 @@ end;
 $contribution$;
 
 revoke all on function public.add_personal_savings_contribution(uuid,numeric,text,uuid) from public, anon;
-grant execute on function public.add_personal_savings_contribution(uuid,numeric,text) to authenticated;
+grant execute on function public.add_personal_savings_contribution(uuid,numeric,text,uuid) to authenticated;
 
 commit;
