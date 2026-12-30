@@ -71,6 +71,16 @@ begin
   if (select count(*) from public.personal_savings_contributions where goal_id=goal_id) <> 1 then
     raise exception 'Idempotent replay created a duplicate contribution';
   end if;
+  begin
+    perform public.add_personal_savings_contribution(
+      goal_id, 30000, 'Different payload', '40000000-0000-0000-0000-000000000001'
+    );
+    raise exception 'Idempotency key accepted a different contribution payload';
+  exception when unique_violation then null;
+  end;
+  if (select current_amount from public.personal_savings_goals where id=goal_id) <> 25000 then
+    raise exception 'Idempotency conflict changed the savings total';
+  end if;
 end;
 $savings_idempotency_test$;
 
