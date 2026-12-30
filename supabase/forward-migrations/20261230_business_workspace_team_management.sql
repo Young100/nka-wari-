@@ -301,6 +301,13 @@ begin
   where id=target_invitation_id and workspace_id=target_workspace_id for update;
   if not found then raise exception 'Invitation not found' using errcode='P0002'; end if;
   if invitation.status<>'pending' then raise exception 'Only pending invitations can be revoked' using errcode='22023'; end if;
+  if invitation.role='admin' and not exists(
+    select 1 from public.workspace_members wm
+    where wm.workspace_id=target_workspace_id and wm.user_id=actor_id
+      and wm.role='owner' and wm.status='active'
+  ) then
+    raise exception 'Only the workspace owner can revoke an administrator invitation' using errcode='42501';
+  end if;
   update public.business_workspace_invitations
   set status='revoked',revoked_by=actor_id,revoked_at=now(),updated_at=now()
   where id=invitation.id;
@@ -430,6 +437,9 @@ begin
   for update;
   if not found then raise exception 'Target active workspace member not found' using errcode='P0002'; end if;
   if member_role='owner' then raise exception 'Owner activity access cannot be changed' using errcode='42501'; end if;
+  if member_role='admin' and actor_role<>'owner' then
+    raise exception 'Only the workspace owner can modify an administrator activity assignment' using errcode='42501';
+  end if;
   select am.role into old_role from public.activity_members am
   where am.workspace_id=target_workspace_id and am.activity_id=target_activity_id and am.user_id=target_user_id
   for update;
@@ -452,6 +462,129 @@ begin
   return jsonb_build_object('user_id',target_user_id,'activity_id',target_activity_id,'role',target_role);
 end;
 $$;
+
+-- Keep permission overrides aligned with the live authorization contract and protect administrators.
+create or replace function app_private.set_member_permission_overrides(
+  target_workspace_id uuid,
+  target_user_id uuid,
+  target_overrides jsonb,
+  target_activity_id uuid default null
+) returns void
+language plpgsql
+security definer
+set search_path to ''
+as $
+declare
+  actor_id uuid := (select auth.uid());
+  actor_workspace_role text;
+  target_workspace_role text;
+  target_activity_role text;
+  old_value jsonb;
+  permission_key text;
+  permission_value jsonb;
+  allowed_keys constant text[] := array[
+    'dashboard.read','accounts.read','accounts.create','accounts.update','accounts.archive','accounts.close',
+    'transactions.read','transactions.create','transactions.update_draft','transactions.validate','transactions.reverse','transactions.export',
+    'transfers.interspace.send','transfers.interspace.accept',
+    'budgets.read','budgets.manage','savings.read','savings.manage',
+    'invoicing.read','invoicing.create','invoicing.update_draft','invoicing.issue','invoicing.cancel','payments.read',
+    'accounting.read','accounting.manage','accounting.export','reports.read','reports.export',
+    'collaborators.read','collaborators.invite','collaborators.suspend','collaborators.permissions.manage',
+    'activity.settings.read','activity.settings.manage','workspace.settings.read','workspace.settings.manage',
+    'subscriptions.manage','tax.read','tax.prepare','tax.export'
+  ]::text[];
+begin
+  if actor_id is null then raise exception 'Authentication required' using errcode='42501'; end if;
+  if target_workspace_id is null or target_user_id is null then
+    raise exception 'Workspace and target user are required' using errcode='22023';
+  end if;
+  if target_user_id=actor_id then
+    raise exception 'You cannot modify your own permission overrides' using errcode='42501';
+  end if;
+  if target_overrides is null or jsonb_typeof(target_overrides)<>'object' then
+    raise exception 'Permission overrides must be a JSON object' using errcode='22023';
+  end if;
+
+  select wm.role into actor_workspace_role
+  from public.workspace_members wm
+  join public.workspaces w on w.id=wm.workspace_id
+  where wm.workspace_id=target_workspace_id and wm.user_id=actor_id
+    and wm.status='active' and w.status='active';
+  if not found then raise exception 'Active workspace membership required' using errcode='42501'; end if;
+  if not app_private.has_permission('collaborators.permissions.manage',target_workspace_id,target_activity_id) then
+    raise exception 'You are not allowed to manage permissions at this scope' using errcode='42501';
+  end if;
+
+  for permission_key,permission_value in
+    select e.key,e.value from jsonb_each(target_overrides) e
+  loop
+    if not(permission_key=any(allowed_keys)) then
+      raise exception 'Unknown or protected permission key: %',permission_key using errcode='22023';
+    end if;
+    if jsonb_typeof(permission_value)<>'boolean' then
+      raise exception 'Permission values must be boolean: %',permission_key using errcode='22023';
+    end if;
+    if (permission_value#>>'{}')::boolean
+      and not app_private.has_permission(permission_key,target_workspace_id,target_activity_id) then
+      raise exception 'You cannot grant a permission you do not possess: %',permission_key using errcode='42501';
+    end if;
+  end loop;
+
+  if target_activity_id is null then
+    if actor_workspace_role not in ('owner','admin') then
+      raise exception 'Only workspace owners or admins can manage workspace-level overrides' using errcode='42501';
+    end if;
+    select wm.role,wm.permission_overrides into target_workspace_role,old_value
+    from public.workspace_members wm
+    where wm.workspace_id=target_workspace_id and wm.user_id=target_user_id
+    for update;
+    if not found then raise exception 'Target workspace membership not found' using errcode='P0002'; end if;
+    if target_workspace_role='owner' then
+      raise exception 'Owner permissions cannot be modified through overrides' using errcode='42501';
+    end if;
+    if target_workspace_role='admin' and actor_workspace_role<>'owner' then
+      raise exception 'Only the workspace owner can modify administrator permissions' using errcode='42501';
+    end if;
+    update public.workspace_members set permission_overrides=target_overrides,updated_at=now()
+    where workspace_id=target_workspace_id and user_id=target_user_id;
+  else
+    if not exists(
+      select 1 from public.business_activities ba
+      where ba.id=target_activity_id and ba.workspace_id=target_workspace_id and ba.status='active'
+    ) then raise exception 'Active activity not found in this workspace' using errcode='P0002'; end if;
+
+    select wm.role into target_workspace_role
+    from public.workspace_members wm
+    where wm.workspace_id=target_workspace_id and wm.user_id=target_user_id;
+    if not found then raise exception 'Target workspace membership not found' using errcode='P0002'; end if;
+    if target_workspace_role='owner' then
+      raise exception 'Owner permissions cannot be modified through overrides' using errcode='42501';
+    end if;
+    if target_workspace_role='admin' and actor_workspace_role<>'owner' then
+      raise exception 'Only the workspace owner can modify administrator permissions' using errcode='42501';
+    end if;
+
+    select am.role,am.permission_overrides into target_activity_role,old_value
+    from public.activity_members am
+    where am.activity_id=target_activity_id and am.workspace_id=target_workspace_id
+      and am.user_id=target_user_id
+    for update;
+    if not found then raise exception 'Target activity membership not found' using errcode='P0002'; end if;
+    if actor_workspace_role not in ('owner','admin') and target_activity_role<>'member' then
+      raise exception 'Activity managers may only customize permissions for members' using errcode='42501';
+    end if;
+    update public.activity_members set permission_overrides=target_overrides,updated_at=now()
+    where activity_id=target_activity_id and workspace_id=target_workspace_id and user_id=target_user_id;
+  end if;
+
+  insert into public.permission_audit_logs(
+    workspace_id,activity_id,actor_user_id,target_user_id,action,old_overrides,new_overrides
+  ) values(
+    target_workspace_id,target_activity_id,actor_id,target_user_id,'permission_overrides.updated',
+    coalesce(old_value,'{}'::jsonb),target_overrides
+  );
+end;
+$;
 
 revoke all on function public.list_business_workspace_team(uuid) from public,anon,authenticated;
 revoke all on function public.create_business_workspace_invitation(uuid,text,text,jsonb,text,timestamptz) from public,anon,authenticated;
