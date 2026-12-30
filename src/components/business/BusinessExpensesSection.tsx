@@ -1,12 +1,15 @@
 import React, { useState } from 'react';
 import { Loader2, Plus, Repeat } from 'lucide-react';
 import type {
+  Activity,
   ExpenseItem,
   FinancialAccount,
+  ProjectBudget,
   RecurringExpenseTemplate,
 } from '../../shared/types.ts';
 import type { BusinessSupplier } from '../../repositories/business-suppliers.repository.ts';
 import type { UpsertBusinessSupplierInput } from '../../repositories/business-suppliers.repository.ts';
+import type { UpsertProjectBudgetInput } from '../../repositories/business-project-budgets.repository.ts';
 import type {
   ModuleLoadMap,
   WorkspaceModuleKey,
@@ -25,7 +28,7 @@ import {
   StatusBadge,
 } from '../ui/FinancialComponents.tsx';
 
-export type BusinessExpenseSubTab = 'expenses' | 'suppliers' | 'recurring';
+export type BusinessExpenseSubTab = 'expenses' | 'suppliers' | 'recurring' | 'projects';
 
 export interface BusinessExpensesSectionProps {
   scopedExpenses: ExpenseItem[];
@@ -35,6 +38,12 @@ export interface BusinessExpensesSectionProps {
   onUpsertSupplier: (input: UpsertBusinessSupplierInput) => Promise<BusinessSupplier> | BusinessSupplier;
   onArchiveSupplier: (supplierId: string) => Promise<void> | void;
   scopedRecurring: RecurringExpenseTemplate[];
+  scopedProjectBudgets: ProjectBudget[];
+  activities: Activity[];
+  selectedActivityId: string | 'ALL';
+  defaultCurrency: 'XOF' | 'EUR' | 'USD';
+  onUpsertProjectBudget: (input: UpsertProjectBudgetInput) => Promise<ProjectBudget>;
+  onAssignExpenseToProjectBudget: (expenseId: string, budgetId: string | null, lineId: string | null) => Promise<void>;
   supplierDebtsXof: number;
   hideBalances: boolean;
   expenseSubTab: BusinessExpenseSubTab;
@@ -56,6 +65,12 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
   onUpsertSupplier,
   onArchiveSupplier,
   scopedRecurring,
+  scopedProjectBudgets,
+  activities,
+  selectedActivityId,
+  defaultCurrency,
+  onUpsertProjectBudget,
+  onAssignExpenseToProjectBudget,
   supplierDebtsXof,
   hideBalances,
   expenseSubTab,
@@ -76,6 +91,64 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
   const [supplierFormOpen, setSupplierFormOpen] = useState(false);
   const [supplierSaving, setSupplierSaving] = useState(false);
   const [supplierError, setSupplierError] = useState<string | null>(null);
+  const [projectFormOpen, setProjectFormOpen] = useState(false);
+  const [projectSaving, setProjectSaving] = useState(false);
+  const [projectError, setProjectError] = useState<string | null>(null);
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
+  const [projectDraft, setProjectDraft] = useState({ activityId: selectedActivityId === 'ALL' ? activities[0]?.id ?? '' : selectedActivityId, title: '', clientName: '', currency: defaultCurrency, status: 'active' as 'active' | 'archived', lines: [{ label: '', allocatedAmount: '' }] });
+  const [expenseBudgetSelections, setExpenseBudgetSelections] = useState<Record<string, { budgetId: string; lineId: string }>>({});
+  const [budgetActionId, setBudgetActionId] = useState<string | null>(null);
+
+  const openProjectForm = (budget?: ProjectBudget) => {
+    setProjectError(null);
+    setEditingProjectId(budget?.id ?? null);
+    setProjectDraft({
+      activityId: budget?.activityId ?? (selectedActivityId === 'ALL' ? activities[0]?.id ?? '' : selectedActivityId),
+      title: budget?.title ?? '', clientName: budget?.clientName ?? '',
+      currency: budget?.currency ?? defaultCurrency,
+      status: budget?.status ?? 'active',
+      lines: budget?.lines.map((line) => ({ id: line.id, label: line.label, allocatedAmount: String(line.allocated) })) ?? [{ label: '', allocatedAmount: '' }],
+    });
+    setProjectFormOpen(true);
+  };
+
+  const saveProjectBudget = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (projectSaving) return;
+    const lines = projectDraft.lines.map((line) => ({ ...line, label: line.label.trim(), allocatedAmount: Number(line.allocatedAmount) }));
+    if (!projectDraft.activityId || !projectDraft.title.trim() || lines.length === 0
+      || lines.some((line) => !line.label || !Number.isFinite(line.allocatedAmount) || line.allocatedAmount <= 0
+        || (projectDraft.currency === 'XOF' && !Number.isInteger(line.allocatedAmount)))) {
+      setProjectError('Vérifiez le projet, son activité et les montants de chaque ligne.');
+      return;
+    }
+    setProjectSaving(true);
+    setProjectError(null);
+    try {
+      await onUpsertProjectBudget({
+        workspaceId: businessSpaceId, activityId: projectDraft.activityId,
+        budgetId: editingProjectId, title: projectDraft.title.trim(),
+        clientName: projectDraft.clientName.trim() || null,
+        currency: projectDraft.currency, status: projectDraft.status, lines,
+      });
+      setProjectFormOpen(false);
+      setEditingProjectId(null);
+    } catch (error) {
+      setProjectError(error instanceof Error ? error.message : 'Impossible d’enregistrer ce budget projet.');
+    } finally { setProjectSaving(false); }
+  };
+
+  const assignExpense = async (expense: ExpenseItem) => {
+    const selection = expenseBudgetSelections[expense.id] ?? {
+      budgetId: expense.projectBudgetId ?? '', lineId: expense.projectBudgetLineId ?? '',
+    };
+    const budgetId = selection.budgetId || null;
+    const lineId = budgetId ? selection.lineId || null : null;
+    if (budgetId && !lineId) return;
+    setBudgetActionId(expense.id);
+    try { await onAssignExpenseToProjectBudget(expense.id, budgetId, lineId); }
+    finally { setBudgetActionId(null); }
+  };
 
   const openSupplierForm = (supplier?: BusinessSupplier) => {
     setSupplierError(null);
@@ -173,6 +246,7 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
                 { id: 'expenses', label: 'Dépenses' },
                 { id: 'suppliers', label: 'Fiches fournisseurs' },
                 { id: 'recurring', label: 'Dépenses récurrentes' },
+                { id: 'projects', label: 'Budgets projets' },
               ] as const
             ).map((tab) => (
               <button
@@ -209,6 +283,7 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
                         <th className="py-3 px-4">Catégorie</th>
                         <th className="py-3 px-4">Cycle</th>
                         <th className="py-3 px-5 text-right">Montant</th>
+                        <th className="py-3 px-4">Budget projet</th>
                         <th className="py-3 px-4">Actions</th>
                       </tr>
                     </thead>
@@ -248,6 +323,36 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
                                 Réglé : {maskAmount(formatMoney(e.paidAmount ?? 0, e.currency), hideBalances, e.currency)}
                               </p>
                             )}
+                          </td>
+                          <td className="py-3 px-4 min-w-[220px]">
+                            {(() => {
+                              const options = scopedProjectBudgets.filter((budget) => budget.activityId === e.activityId && budget.currency === e.currency && budget.status !== 'archived');
+                              const selection = expenseBudgetSelections[e.id] ?? { budgetId: e.projectBudgetId ?? '', lineId: e.projectBudgetLineId ?? '' };
+                              const selectedBudget = options.find((budget) => budget.id === selection.budgetId);
+                              const alreadySaved = (selection.budgetId || null) === (e.projectBudgetId ?? null) && (selection.lineId || null) === (e.projectBudgetLineId ?? null);
+                              return (
+                                <div className="space-y-1.5">
+                                  <select aria-label={`Budget projet pour ${e.label}`} value={selection.budgetId} disabled={isActionLoading || budgetActionId === e.id}
+                                    onChange={(event) => setExpenseBudgetSelections((current) => ({ ...current, [e.id]: { budgetId: event.target.value, lineId: '' } }))}
+                                    className="w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] bg-white dark:bg-[#101C2B] px-2 py-1.5 text-[11px]">
+                                    <option value="">Aucun projet</option>
+                                    {options.map((budget) => <option key={budget.id} value={budget.id}>{budget.title}</option>)}
+                                  </select>
+                                  {selection.budgetId && (
+                                    <select aria-label={`Ligne budgétaire pour ${e.label}`} value={selection.lineId} disabled={isActionLoading || budgetActionId === e.id || !selectedBudget}
+                                      onChange={(event) => setExpenseBudgetSelections((current) => ({ ...current, [e.id]: { ...selection, lineId: event.target.value } }))}
+                                      className="w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] bg-white dark:bg-[#101C2B] px-2 py-1.5 text-[11px]">
+                                      <option value="">Choisir une ligne</option>
+                                      {(selectedBudget?.lines ?? []).map((line) => <option key={line.id} value={line.id}>{line.label}</option>)}
+                                    </select>
+                                  )}
+                                  <button type="button" disabled={isActionLoading || budgetActionId === e.id || alreadySaved || (!!selection.budgetId && !selection.lineId)}
+                                    onClick={() => void assignExpense(e)} className="w-full rounded-md border border-[#208AAE]/40 px-2 py-1.5 text-[11px] font-semibold text-[#176C89] disabled:opacity-40">
+                                    {budgetActionId === e.id ? 'Enregistrement...' : alreadySaved ? 'Affectation à jour' : 'Enregistrer le rattachement'}
+                                  </button>
+                                </div>
+                              );
+                            })()}
                           </td>
                           <td className="py-3 px-4 min-w-[240px]">
                             {e.stage === 'Payée' ? (
@@ -309,6 +414,92 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
                 </div>
               </div>
             ))}
+
+
+          {expenseSubTab === 'projects' && (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div><h2 className="text-sm font-semibold text-[#172A3A] dark:text-[#F8FAFC]">Budgets projets</h2>
+                  <p className="text-[11px] text-[#667085] dark:text-[#AAB6C5]">Le réalisé est calculé depuis les dépenses non annulées rattachées aux lignes. Les devises restent séparées.</p></div>
+                <button type="button" onClick={() => openProjectForm()} disabled={projectSaving || activities.length === 0} className="inline-flex items-center gap-2 rounded-lg bg-[#176C89] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"><Plus className="h-3.5 w-3.5" /> Nouveau budget</button>
+              </div>
+              {projectError && <p role="alert" className="rounded-lg bg-[#B9314F]/10 px-3 py-2 text-xs text-[#B9314F]">{projectError}</p>}
+              {projectFormOpen && (
+                <form onSubmit={(event) => void saveProjectBudget(event)} className="rounded-xl border border-[#208AAE]/40 bg-white dark:bg-[#172A3A] p-4 space-y-3">
+                  <h3 className="text-sm font-semibold">{editingProjectId ? 'Modifier le budget projet' : 'Créer un budget projet'}</h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="text-xs font-medium">Activité *
+                      <select required value={projectDraft.activityId} onChange={(event) => setProjectDraft((current) => ({ ...current, activityId: event.target.value }))} className="mt-1 w-full rounded-md border border-[#E4E7EC] bg-transparent px-3 py-2">
+                        {activities.map((activity) => <option key={activity.id} value={activity.id}>{activity.name}</option>)}
+                      </select>
+                    </label>
+                    <label className="text-xs font-medium">Devise *
+                      <select value={projectDraft.currency} onChange={(event) => setProjectDraft((current) => ({ ...current, currency: event.target.value as 'XOF' | 'EUR' | 'USD' }))} className="mt-1 w-full rounded-md border border-[#E4E7EC] bg-transparent px-3 py-2">
+                        <option value="XOF">FCFA (XOF)</option><option value="EUR">Euro (EUR)</option><option value="USD">Dollar (USD)</option>
+                      </select>
+                    </label>
+                    <label className="text-xs font-medium sm:col-span-2">Nom du projet *
+                      <input required maxLength={180} value={projectDraft.title} onChange={(event) => setProjectDraft((current) => ({ ...current, title: event.target.value }))} className="mt-1 w-full rounded-md border border-[#E4E7EC] bg-transparent px-3 py-2" />
+                    </label>
+                    <label className="text-xs font-medium sm:col-span-2">Client (facultatif)
+                      <input maxLength={180} value={projectDraft.clientName} onChange={(event) => setProjectDraft((current) => ({ ...current, clientName: event.target.value }))} className="mt-1 w-full rounded-md border border-[#E4E7EC] bg-transparent px-3 py-2" />
+                    </label>
+                  </div>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between"><h4 className="text-xs font-semibold">Lignes budgétaires</h4>
+                      <button type="button" onClick={() => setProjectDraft((current) => ({ ...current, lines: [...current.lines, { label: '', allocatedAmount: '' }] }))} className="text-xs font-semibold text-[#176C89]">Ajouter une ligne</button>
+                    </div>
+                    {projectDraft.lines.map((line, index) => (
+                      <div key={line.id ?? index} className="grid grid-cols-1 sm:grid-cols-[1fr_180px_auto] gap-2">
+                        <input required maxLength={160} aria-label="Libellé de la ligne" placeholder="Ex. Matières premières" value={line.label} onChange={(event) => setProjectDraft((current) => ({ ...current, lines: current.lines.map((item, i) => i === index ? { ...item, label: event.target.value } : item) }))} className="rounded-md border border-[#E4E7EC] bg-transparent px-3 py-2 text-xs" />
+                        <input required type="number" min="0.01" step={projectDraft.currency === 'XOF' ? '1' : '0.01'} aria-label="Montant alloué" placeholder="Montant alloué" value={line.allocatedAmount} onChange={(event) => setProjectDraft((current) => ({ ...current, lines: current.lines.map((item, i) => i === index ? { ...item, allocatedAmount: event.target.value } : item) }))} className="rounded-md border border-[#E4E7EC] bg-transparent px-3 py-2 text-xs" />
+                        <button type="button" disabled={projectDraft.lines.length <= 1 || (!!line.id && scopedExpenses.some((expense) => expense.projectBudgetLineId === line.id))} onClick={() => setProjectDraft((current) => ({ ...current, lines: current.lines.filter((_, i) => i !== index) }))} className="rounded-md border border-[#E4E7EC] px-2 text-xs disabled:opacity-30">Retirer</button>
+                      </div>
+                    ))}
+                  </div>
+                  <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={projectDraft.status === 'archived'} onChange={(event) => setProjectDraft((current) => ({ ...current, status: event.target.checked ? 'archived' : 'active' }))} /> Archiver ce budget</label>
+                  <div className="flex justify-end gap-2">
+                    <button type="button" onClick={() => setProjectFormOpen(false)} disabled={projectSaving} className="rounded-md border border-[#E4E7EC] px-3 py-2 text-xs font-semibold">Annuler</button>
+                    <button type="submit" disabled={projectSaving || activities.length === 0} className="rounded-md bg-[#176C89] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{projectSaving ? 'Enregistrement...' : 'Enregistrer le budget'}</button>
+                  </div>
+                </form>
+              )}
+              {scopedProjectBudgets.length === 0 ? (
+                <EmptyState title="Aucun budget projet" description="Créez un budget et ses lignes pour suivre les dépenses engagées sur un projet." />
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  {scopedProjectBudgets.map((budget) => {
+                    const spent = budget.lines.reduce((sum, line) => sum + line.spent, 0);
+                    const allocated = budget.lines.reduce((sum, line) => sum + line.allocated, 0);
+                    const available = allocated - spent;
+                    const activity = activities.find((item) => item.id === budget.activityId);
+                    const pct = allocated > 0 ? Math.round(spent / allocated * 100) : 0;
+                    return (
+                      <article key={budget.id} className="rounded-xl border border-[#E4E7EC] dark:border-[#29384A] bg-white dark:bg-[#172A3A] p-4 space-y-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div><h3 className="text-sm font-bold">{budget.title}</h3><p className="text-[11px] text-[#667085]">{activity?.name ?? 'Activité indisponible'} · {budget.clientName || 'Sans client'} · {budget.currency}</p></div>
+                          <button type="button" onClick={() => openProjectForm(budget)} className="text-xs font-semibold text-[#176C89]">Modifier</button>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 text-xs">
+                          <div><p className="text-[#667085]">Alloué</p><p className="font-semibold tabular-nums">{maskAmount(formatMoney(allocated, budget.currency), hideBalances, budget.currency)}</p></div>
+                          <div><p className="text-[#667085]">Engagé / réalisé</p><p className="font-semibold tabular-nums">{maskAmount(formatMoney(spent, budget.currency), hideBalances, budget.currency)}</p></div>
+                          <div><p className="text-[#667085]">Disponible</p><p className={'font-semibold tabular-nums ' + (available < 0 ? 'text-[#B9314F]' : 'text-[#21845B]')}>{maskAmount(formatMoney(available, budget.currency), hideBalances, budget.currency)}</p></div>
+                        </div>
+                        <div className="h-2 rounded-full bg-[#E4E7EC] dark:bg-[#29384A] overflow-hidden"><div className="h-full bg-[#21845B]" style={{ width: String(Math.max(0, Math.min(100, pct))) + '%' }} /></div>
+                        <div className="space-y-2 border-t border-[#E4E7EC] dark:border-[#29384A] pt-3">
+                          {budget.lines.map((line) => {
+                            const remaining = line.allocated - line.spent;
+                            return <div key={line.id} className="flex items-center justify-between gap-3 text-xs"><div><p className="font-medium">{line.label}</p><p className="text-[10px] text-[#667085]">Alloué {formatMoney(line.allocated, budget.currency)} · Réalisé {formatMoney(line.spent, budget.currency)}</p></div><p className={'font-semibold tabular-nums ' + (remaining < 0 ? 'text-[#B9314F]' : 'text-[#21845B]')}>{formatMoney(remaining, budget.currency)}</p></div>;
+                          })}
+                        </div>
+                        {budget.status === 'archived' && <p className="text-[10px] text-[#667085]">Budget archivé — les rattachements historiques sont conservés.</p>}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           {expenseSubTab === 'suppliers' && (
             <div className="space-y-4">
