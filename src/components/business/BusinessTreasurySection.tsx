@@ -245,7 +245,7 @@ export const BusinessTreasurySection: React.FC<BusinessTreasurySectionProps> = (
                 ) : (
                   scopedProjectBudgets.map((pb) => {
                     const spent = pb.lines.reduce((s, l) => s + l.spent, 0);
-                    const margin = Math.max(0, pb.totalAllocated - spent);
+                    const margin = pb.totalAllocated - spent;
                     return (
                       <div key={pb.id} className="rounded-lg border border-[#E4E7EC] dark:border-[#29384A] p-3.5 text-xs space-y-1">
                         <p className="font-semibold">{pb.title}</p>
