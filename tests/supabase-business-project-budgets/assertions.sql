@@ -17,7 +17,7 @@ declare
   created jsonb;
   replay jsonb;
   listed jsonb;
-  budget_id uuid;
+  v_budget_id uuid;
   line_id uuid;
   expense_id uuid;
   supplier_id uuid;
@@ -33,7 +33,7 @@ begin
       {"label":"Transport","allocated_amount":25000,"sort_order":1}]'::jsonb,
     '40000000-0000-0000-0000-000000000001'
   );
-  budget_id:=(created->>'id')::uuid;
+  v_budget_id:=(created->>'id')::uuid;
   if created->>'saved'<>'true' then raise exception 'Budget create failed'; end if;
   replay:=public.upsert_business_project_budget(
     '20000000-0000-0000-0000-000000000001',
@@ -43,11 +43,11 @@ begin
       {"label":"Transport","allocated_amount":25000,"sort_order":1}]'::jsonb,
     '40000000-0000-0000-0000-000000000001'
   );
-  if replay->>'idempotent_replay'<>'true' or replay->>'id'<>budget_id::text then
+  if replay->>'idempotent_replay'<>'true' or replay->>'id'<>v_budget_id::text then
     raise exception 'Budget upsert idempotent replay failed';
   end if;
   select l.id into line_id from public.business_project_budget_lines l
-    where l.budget_id=budget_id and l.label='Matières premières';
+    where l.v_budget_id=v_budget_id and l.label='Matières premières';
   insert into public.business_expenses(
     workspace_id,workspace_type,activity_id,label,supplier_name,supplier_id,category,channel,
     amount,currency,status,requested_status,reservation_account_id,due_date,idempotency_key,created_by,
@@ -57,14 +57,14 @@ begin
     '30000000-0000-0000-0000-000000000001','Achat test','Fournisseur test',supplier_id,
     'Achats','MANUAL',30000,'XOF','payable','payable',null,null,
     '50000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001',
-    budget_id,line_id
+    v_budget_id,line_id
   ) returning id into expense_id;
 
   listed:=public.list_business_project_budgets('20000000-0000-0000-0000-000000000001');
   if not exists (
     select 1 from jsonb_array_elements(listed) b,
       jsonb_array_elements(b->'lines') l
-    where b->>'id'=budget_id::text and l->>'id'=line_id::text
+    where b->>'id'=v_budget_id::text and l->>'id'=line_id::text
       and (l->>'spent')::numeric=30000
       and (l->>'available')::numeric=70000
   ) then raise exception 'Derived budget spent/available totals incorrect'; end if;
@@ -74,13 +74,13 @@ begin
   if not exists (
     select 1 from jsonb_array_elements(listed) b,
       jsonb_array_elements(b->'lines') l
-    where b->>'id'=budget_id::text and l->>'id'=line_id::text
+    where b->>'id'=v_budget_id::text and l->>'id'=line_id::text
       and (l->>'spent')::numeric=0
   ) then raise exception 'Cancelled expense must not count as spent'; end if;
 
   begin
     perform public.set_business_expense_project_budget(
-      expense_id,budget_id,line_id,'60000000-0000-0000-0000-000000000001'
+      expense_id,v_budget_id,line_id,'60000000-0000-0000-0000-000000000001'
     );
     -- The cancelled expense may still be linked; this call tests same-scope authorization only.
   exception when others then
@@ -91,7 +91,7 @@ begin
     perform public.upsert_business_project_budget(
       '20000000-0000-0000-0000-000000000002',
       '30000000-0000-0000-0000-000000000003',
-      budget_id,'Cross-workspace','Client','XOF','active',
+      v_budget_id,'Cross-workspace','Client','XOF','active',
       '[{"label":"Illegal","allocated_amount":1}]'::jsonb,
       '40000000-0000-0000-0000-000000000002'
     );
@@ -103,7 +103,7 @@ begin
     perform public.upsert_business_project_budget(
       '20000000-0000-0000-0000-000000000001',
       '30000000-0000-0000-0000-000000000002',
-      budget_id,'Cross-activity','Client','XOF','active',
+      v_budget_id,'Cross-activity','Client','XOF','active',
       '[{"label":"Illegal","allocated_amount":1}]'::jsonb,
       '40000000-0000-0000-0000-000000000003'
     );
@@ -115,7 +115,7 @@ begin
     perform public.upsert_business_project_budget(
       '20000000-0000-0000-0000-000000000001',
       '30000000-0000-0000-0000-000000000001',
-      budget_id,'Conflict','Client','XOF','active',
+      v_budget_id,'Conflict','Client','XOF','active',
       '[{"label":"Different payload","allocated_amount":1}]'::jsonb,
       '40000000-0000-0000-0000-000000000001'
     );
