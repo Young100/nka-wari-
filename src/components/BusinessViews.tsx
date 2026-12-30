@@ -91,7 +91,6 @@ import {
   filterScopedPayments,
   filterScopedProjectBudgets,
   filterScopedQuotes,
-  filterScopedRecurringExpenses,
   filterScopedTransactions,
 } from './business/businessMetrics.ts';
 
@@ -627,7 +626,7 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
           scopedRecurring={scopedRecurring}
           businessSpaceId={business.id}
           onUpsertRecurringExpense={onUpsertRecurringExpense}
-          onRecordRecurringExpense={(templateId) => runInlineAction(`recurring-${templateId}`, () => onRecordRecurringExpense(templateId))}
+          onRecordRecurringExpense={onRecordRecurringExpense}
           scopedProjectBudgets={scopedProjectBudgets}
           activities={activities}
           selectedActivityId={selectedActivityId}
