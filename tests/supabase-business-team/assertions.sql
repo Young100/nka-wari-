@@ -235,14 +235,23 @@ begin
     perform public.set_member_permission_overrides(
       v_workspace_id,invitee_id,jsonb_build_object('subscriptions.manage',true),null
     );
-    raise exception 'Administrator unexpectedly granted a permission they do not possess';
-  exception when sqlstate '42501' then null;
+    raise exception 'Administrator unexpectedly customized the owner-only subscription permission';
+  exception when sqlstate '22023' then null;
   end;
   begin
     perform public.set_member_permission_overrides(
       v_workspace_id,invitee_id,jsonb_build_object('unknown.permission',false),null
     );
     raise exception 'Unknown permission key was unexpectedly accepted';
+  exception when sqlstate '22023' then null;
+  end;
+
+  -- Subscription management is not a customizable override, even by the owner.
+  begin
+    perform public.set_member_permission_overrides(
+      v_workspace_id,admin_two_id,jsonb_build_object('subscriptions.manage',false),null
+    );
+    raise exception 'Owner unexpectedly customized the owner-only subscription permission';
   exception when sqlstate '22023' then null;
   end;
 
