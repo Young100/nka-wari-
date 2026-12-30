@@ -14,9 +14,12 @@ import type { ValidationFieldErrors } from '../types/view-models.ts';
 import { createAccountFormSchema } from '../schemas/accounts.schema.ts';
 import { validateWithZod } from '../schemas/common.schema.ts';
 import {
+  CUSTOM_BUSINESS_SECTOR,
+  DEFAULT_BUSINESS_SECTOR,
   createActivityFormSchema,
   createBusinessSpaceSchema,
 } from '../schemas/spaces.schema.ts';
+import { BusinessSectorField } from './BusinessSectorField.tsx';
 import { createTransactionFormSchema } from '../schemas/transactions.schema.ts';
 import { formatMoney } from '../utils/format.ts';
 import { useAsyncAction } from '../hooks/useAsyncAction.ts';
@@ -160,7 +163,8 @@ export const SpaceModals: React.FC<SpaceModalsProps> = ({
   const [ifuNumber, setIfuNumber] = useState('');
   const [rccmNumber, setRccmNumber] = useState('');
   const [firstActivityName, setFirstActivityName] = useState('');
-  const [firstActivitySector, setFirstActivitySector] = useState('Commerce & Distribution');
+  const [firstActivitySector, setFirstActivitySector] = useState(DEFAULT_BUSINESS_SECTOR);
+  const [firstActivityCustomSector, setFirstActivityCustomSector] = useState('');
 
   const [actCode, setActCode] = useState('');
   const [actName, setActName] = useState('');
@@ -218,6 +222,7 @@ export const SpaceModals: React.FC<SpaceModalsProps> = ({
       setIfuNumber('');
       setRccmNumber('');
       setFirstActivityName('');
+      setFirstActivityCustomSector('');
       setActName('');
       setActCode('');
       setActSector('');
@@ -238,7 +243,8 @@ export const SpaceModals: React.FC<SpaceModalsProps> = ({
     setIfuNumber('');
     setRccmNumber('');
     setFirstActivityName('');
-    setFirstActivitySector('Commerce & Distribution');
+    setFirstActivitySector(DEFAULT_BUSINESS_SECTOR);
+    setFirstActivityCustomSector('');
     setActName('');
     setActCode('');
     setActSector('');
@@ -344,7 +350,10 @@ export const SpaceModals: React.FC<SpaceModalsProps> = ({
         ifuNumber,
         rccmNumber,
         activityName: firstActivityName,
-        sector: firstActivitySector,
+        sector:
+          firstActivitySector === CUSTOM_BUSINESS_SECTOR
+            ? firstActivityCustomSector
+            : firstActivitySector,
       });
       if (!validation.ok) {
         setFieldErrors(validation.fieldErrors);
@@ -574,18 +583,20 @@ export const SpaceModals: React.FC<SpaceModalsProps> = ({
                     <p className={fieldErrClass}>{fieldErrors.rccmNumber}</p>
                   )}
                 </div>
-                <div>
-                  <label className={labelClass}>Secteur initial</label>
-                  <input
-                    value={firstActivitySector}
-                    onChange={(e) => {
-                      setFirstActivitySector(e.target.value);
-                      clearFieldError('sector');
-                    }}
-                    className={inputClass}
-                  />
-                  {fieldErrors.sector && <p className={fieldErrClass}>{fieldErrors.sector}</p>}
-                </div>
+                <BusinessSectorField
+                  id="business-modal-sector"
+                  label="Secteur initial"
+                  value={firstActivitySector}
+                  customValue={firstActivityCustomSector}
+                  onValueChange={setFirstActivitySector}
+                  onCustomValueChange={setFirstActivityCustomSector}
+                  onClearError={() => clearFieldError('sector')}
+                  error={fieldErrors.sector}
+                  disabled={submitting}
+                  selectClassName={inputClass}
+                  labelClassName={labelClass}
+                  errorClassName={fieldErrClass}
+                />
               </div>
               <div>
                 <label className={labelClass}>Première activité isolée</label>
