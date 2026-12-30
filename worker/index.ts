@@ -1357,7 +1357,7 @@ async function createPersonalSavingsGoal(request: Request, env: Env): Promise<Re
       const balances = await supabaseRequest<JsonRecord[]>(config, auth.token, "account_balances", {
         select: "balance", financial_account_id: "eq." + linkedAccountId, limit: "1",
       });
-      currentAmount = Number(balances[0]?.balance ?? 0);
+      currentAmount = Math.max(0, Number(balances[0]?.balance ?? 0));
     }
     const rows = await personalRestMutation(config, auth.token, "personal_savings_goals", "POST", {
       workspace_id: body.workspaceId, title, mode, linked_account_id: linkedAccountId,
