@@ -86,6 +86,8 @@ create table if not exists public.business_project_expense_assignment_requests (
   primary key(workspace_id,idempotency_key)
 );
 revoke all on public.business_project_expense_assignment_requests from public,anon,authenticated;
+alter table public.business_project_budget_requests enable row level security;
+alter table public.business_project_expense_assignment_requests enable row level security;
 
 create index if not exists business_project_budgets_workspace_activity_idx
   on public.business_project_budgets(workspace_id,activity_id,status,created_at desc);
