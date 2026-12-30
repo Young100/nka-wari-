@@ -9,6 +9,7 @@ on:
     branches:
       - release/mvp-preview
       - feature/business-supplier-directory
+      - feature/business-project-budgets
   push:
     branches:
       - release/mvp-preview
@@ -16,6 +17,7 @@ on:
       - fix/worker-business-space-creation
       - feature/business-supplier-directory
       - feature/business-project-budgets
+      - feature/business-recurring-expenses
       - feature/auth-flow-integration
     paths:
       - "worker/**"
@@ -25,6 +27,7 @@ on:
       - "tests/supabase-business-space-creation/**"
       - "tests/supabase-personal-operations/**"
       - "tests/supabase-business-project-budgets/**"
+      - "tests/supabase-business-recurring-expenses/**"
       - ".env.example"
       - "wrangler.jsonc"
       - "package.json"
@@ -77,6 +80,9 @@ jobs:
       - name: Test business project budgets repository
         run: npm run test:business-project-budgets
 
+      - name: Test business recurring expenses repository
+        run: npm run test:business-recurring-expenses
+
       - name: Test business expense SQL migration on isolated PostgreSQL
         env:
           PGPASSWORD: postgres
@@ -125,6 +131,18 @@ jobs:
           psql -h 127.0.0.1 -U postgres -d nka_wari_business_project_budgets_test -v ON_ERROR_STOP=1 -f supabase/forward-migrations/20261230_business_supplier_directory.sql
           psql -h 127.0.0.1 -U postgres -d nka_wari_business_project_budgets_test -v ON_ERROR_STOP=1 -f supabase/forward-migrations/20261230_business_project_budgets.sql
           psql -h 127.0.0.1 -U postgres -d nka_wari_business_project_budgets_test -v ON_ERROR_STOP=1 -f tests/supabase-business-project-budgets/assertions.sql
+
+
+      - name: Test business recurring expenses SQL migration on isolated PostgreSQL
+        env:
+          PGPASSWORD: postgres
+        run: |
+          createdb -h 127.0.0.1 -U postgres nka_wari_business_recurring_expenses_test
+          psql -h 127.0.0.1 -U postgres -d nka_wari_business_recurring_expenses_test -v ON_ERROR_STOP=1 -f tests/supabase-expense-lifecycle/bootstrap.sql
+          psql -h 127.0.0.1 -U postgres -d nka_wari_business_recurring_expenses_test -v ON_ERROR_STOP=1 -f supabase/forward-migrations/20261229_business_expense_lifecycle.sql
+          psql -h 127.0.0.1 -U postgres -d nka_wari_business_recurring_expenses_test -v ON_ERROR_STOP=1 -f supabase/forward-migrations/20261230_business_supplier_directory.sql
+          psql -h 127.0.0.1 -U postgres -d nka_wari_business_recurring_expenses_test -v ON_ERROR_STOP=1 -f supabase/forward-migrations/20261230_business_recurring_expenses.sql
+          psql -h 127.0.0.1 -U postgres -d nka_wari_business_recurring_expenses_test -v ON_ERROR_STOP=1 -f tests/supabase-business-recurring-expenses/assertions.sql
 
       - name: Build frontend
         env:

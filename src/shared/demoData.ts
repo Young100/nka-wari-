@@ -1035,6 +1035,8 @@ export const DEMO_RECURRING_EXPENSES: RecurringExpenseTemplate[] = [
   {
     id: 'rec-1',
     businessSpaceId: 'biz-demo-1',
+    activityId: 'act-demo-1',
+    status: 'active',
     label: 'Loyer entrepôt zone industrielle Kossodo',
     vendor: 'SCI Kossodo (Démo)',
     category: 'Loyers & charges',
@@ -1047,6 +1049,8 @@ export const DEMO_RECURRING_EXPENSES: RecurringExpenseTemplate[] = [
   {
     id: 'rec-2',
     businessSpaceId: 'biz-demo-1',
+    activityId: 'act-demo-1',
+    status: 'active',
     label: 'Abonnement Internet Fibre Pro',
     vendor: 'Orange Burkina Faso (Démo)',
     category: 'Télécoms & Internet',
@@ -1059,6 +1063,8 @@ export const DEMO_RECURRING_EXPENSES: RecurringExpenseTemplate[] = [
   {
     id: 'rec-3',
     businessSpaceId: 'biz-demo-2',
+    activityId: 'act-demo-3',
+    status: 'active',
     label: 'Location bureau secteur 15',
     vendor: 'SCI Koulouba (Démo)',
     category: 'Loyers & charges',

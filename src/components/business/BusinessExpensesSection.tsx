@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Loader2, Plus, Repeat } from 'lucide-react';
+import { Archive, Loader2, Pause, Play, Plus, Repeat } from 'lucide-react';
 import type {
   Activity,
   ExpenseItem,
@@ -10,6 +10,7 @@ import type {
 import type { BusinessSupplier } from '../../repositories/business-suppliers.repository.ts';
 import type { UpsertBusinessSupplierInput } from '../../repositories/business-suppliers.repository.ts';
 import type { UpsertProjectBudgetInput } from '../../repositories/business-project-budgets.repository.ts';
+import type { UpsertRecurringExpenseInput } from '../../repositories/business-recurring-expenses.repository.ts';
 import type {
   ModuleLoadMap,
   WorkspaceModuleKey,
@@ -38,6 +39,8 @@ export interface BusinessExpensesSectionProps {
   onUpsertSupplier: (input: UpsertBusinessSupplierInput) => Promise<BusinessSupplier> | BusinessSupplier;
   onArchiveSupplier: (supplierId: string) => Promise<void> | void;
   scopedRecurring: RecurringExpenseTemplate[];
+  onUpsertRecurringExpense: (input: UpsertRecurringExpenseInput) => Promise<RecurringExpenseTemplate>;
+  onRecordRecurringExpense: (templateId: string) => Promise<unknown> | void;
   scopedProjectBudgets: ProjectBudget[];
   activities: Activity[];
   selectedActivityId: string | 'ALL';
@@ -65,6 +68,8 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
   onUpsertSupplier,
   onArchiveSupplier,
   scopedRecurring,
+  onUpsertRecurringExpense,
+  onRecordRecurringExpense,
   scopedProjectBudgets,
   activities,
   selectedActivityId,
@@ -98,6 +103,84 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
   const [projectDraft, setProjectDraft] = useState<{ activityId: string; title: string; clientName: string; currency: 'XOF' | 'EUR' | 'USD'; status: 'active' | 'archived'; lines: Array<{ id?: string; label: string; allocatedAmount: string }> }>({ activityId: selectedActivityId === 'ALL' ? activities[0]?.id ?? '' : selectedActivityId, title: '', clientName: '', currency: defaultCurrency, status: 'active' as 'active' | 'archived', lines: [{ label: '', allocatedAmount: '' }] });
   const [expenseBudgetSelections, setExpenseBudgetSelections] = useState<Record<string, { budgetId: string; lineId: string }>>({});
   const [budgetActionId, setBudgetActionId] = useState<string | null>(null);
+  const [recurringFormOpen, setRecurringFormOpen] = useState(false);
+  const [recurringEditingId, setRecurringEditingId] = useState<string | null>(null);
+  const [recurringSaving, setRecurringSaving] = useState(false);
+  const [recurringError, setRecurringError] = useState<string | null>(null);
+  const [recurringConfirmId, setRecurringConfirmId] = useState<string | null>(null);
+  const [recurringDraft, setRecurringDraft] = useState({
+    activityId: '', label: '', vendor: '', category: '', amount: '', currency: defaultCurrency,
+    cadence: 'Mensuel' as RecurringExpenseTemplate['cadence'],
+    status: 'active' as RecurringExpenseTemplate['status'],
+    nextDueDate: new Date().toISOString().slice(0, 10),
+  });
+
+  const openRecurringForm = (template?: RecurringExpenseTemplate) => {
+    setRecurringError(null);
+    setRecurringEditingId(template?.id ?? null);
+    setRecurringDraft({
+      activityId: template?.activityId ?? (selectedActivityId === 'ALL' ? activities.find((activity) => activity.isActive)?.id ?? '' : selectedActivityId),
+      label: template?.label ?? '', vendor: template?.vendor ?? '', category: template?.category ?? '',
+      amount: template ? String(template.amount) : '',
+      currency: template?.currency ?? defaultCurrency,
+      cadence: template?.cadence ?? 'Mensuel',
+      status: template?.status ?? 'active',
+      nextDueDate: template?.nextDueDate ?? new Date().toISOString().slice(0, 10),
+    });
+    setRecurringFormOpen(true);
+  };
+
+  const saveRecurringExpense = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (recurringSaving) return;
+    setRecurringSaving(true);
+    setRecurringError(null);
+    try {
+      await onUpsertRecurringExpense({
+        workspaceId: businessSpaceId, activityId: recurringDraft.activityId,
+        templateId: recurringEditingId, label: recurringDraft.label,
+        vendor: recurringDraft.vendor, category: recurringDraft.category,
+        amount: Number(recurringDraft.amount), currency: recurringDraft.currency,
+        cadence: recurringDraft.cadence, nextDueDate: recurringDraft.nextDueDate,
+        status: recurringDraft.status ?? 'active', idempotencyKey: crypto.randomUUID(),
+      });
+      setRecurringFormOpen(false);
+      setRecurringEditingId(null);
+    } catch (error: unknown) {
+      setRecurringError(error instanceof Error ? error.message : 'Impossible d’enregistrer cette charge récurrente.');
+    } finally { setRecurringSaving(false); }
+  };
+
+  const changeRecurringStatus = async (template: RecurringExpenseTemplate, status: 'active' | 'paused' | 'archived') => {
+    if (recurringSaving) return;
+    if (status === 'archived' && !window.confirm(`Archiver le modèle « ${template.label} » ? Il ne générera plus d’échéances.`)) return;
+    setRecurringSaving(true);
+    setRecurringError(null);
+    try {
+      await onUpsertRecurringExpense({
+        workspaceId: template.businessSpaceId, activityId: template.activityId,
+        templateId: template.id, label: template.label, vendor: template.vendor,
+        category: template.category, amount: template.amount, currency: template.currency,
+        cadence: template.cadence, nextDueDate: template.nextDueDate, status,
+        idempotencyKey: crypto.randomUUID(),
+      });
+    } catch (error: unknown) {
+      setRecurringError(error instanceof Error ? error.message : 'Impossible de modifier ce modèle.');
+    } finally { setRecurringSaving(false); }
+  };
+
+  const recordRecurringDue = async (template: RecurringExpenseTemplate) => {
+    if (recurringSaving) return;
+    setRecurringSaving(true);
+    setRecurringError(null);
+    try {
+      await onRecordRecurringExpense(template.id);
+      setRecurringConfirmId(null);
+    } catch (error: unknown) {
+      setRecurringError(error instanceof Error ? error.message : 'Impossible d’enregistrer cette échéance.');
+    } finally { setRecurringSaving(false); }
+  };
+
 
   const openProjectForm = (budget?: ProjectBudget) => {
     setProjectError(null);
@@ -610,31 +693,146 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
             </div>
           )}
 
-          {expenseSubTab === 'recurring' &&
-            (scopedRecurring.length === 0 ? (
-              <EmptyState
-                title="Aucune dépense récurrente"
-                description="Aucune charge récurrente n’est encore configurée pour cet espace."
-              />
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {scopedRecurring.map((rec) => (
-                  <div key={rec.id} className="rounded-xl border border-[#E4E7EC] dark:border-[#29384A] bg-white dark:bg-[#172A3A] p-5 flex items-center justify-between gap-4">
-                    <div>
-                      <div className="flex items-center gap-2 text-[11px] text-[#667085]">
-                        <Repeat className="w-3.5 h-3.5 text-[#208AAE]" />
-                        <span>{rec.cadence} · Prochaine : {formatShortDate(rec.nextDueDate)}</span>
-                      </div>
-                      <h3 className="font-display text-sm font-bold mt-1">{rec.label}</h3>
-                      <p className="text-[11px] text-[#667085]">{rec.vendor} · {rec.category}</p>
-                    </div>
-                    <p className="font-display text-sm font-bold tabular-nums shrink-0">
-                      {maskAmount(formatMoney(rec.amount, rec.currency), hideBalances, rec.currency)}
-                    </p>
-                  </div>
-                ))}
+          {expenseSubTab === 'recurring' && (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-[#172A3A] dark:text-[#F8FAFC]">Planification des charges</h2>
+                  <p className="text-[11px] text-[#667085] dark:text-[#AAB6C5]">
+                    Les échéances sont enregistrées comme dettes uniquement après confirmation. Aucun compte n’est débité automatiquement.
+                  </p>
+                </div>
+                <button type="button" onClick={() => openRecurringForm()} disabled={recurringSaving || !activities.some((activity) => activity.isActive)}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#176C89] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                  <Plus className="h-3.5 w-3.5" /> Nouveau modèle
+                </button>
               </div>
-            ))}
+
+              {recurringError && <p role="alert" className="rounded-lg bg-[#B9314F]/10 px-3 py-2 text-xs text-[#B9314F]">{recurringError}</p>}
+
+              {recurringFormOpen && (
+                <form onSubmit={(event) => void saveRecurringExpense(event)}
+                  className="rounded-xl border border-[#208AAE]/40 bg-white dark:bg-[#172A3A] p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="text-xs font-medium sm:col-span-2">Activité *
+                    <select required value={recurringDraft.activityId}
+                      onChange={(event) => setRecurringDraft((current) => ({ ...current, activityId: event.target.value }))}
+                      className="mt-1 w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] bg-transparent px-3 py-2 text-sm">
+                      <option value="">Sélectionner une activité</option>
+                      {activities.filter((activity) => activity.isActive).map((activity) =>
+                        <option key={activity.id} value={activity.id}>{activity.name}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-xs font-medium sm:col-span-2">Libellé de la charge *
+                    <input required maxLength={180} value={recurringDraft.label}
+                      onChange={(event) => setRecurringDraft((current) => ({ ...current, label: event.target.value }))}
+                      placeholder="Ex. Loyer du bureau" className="mt-1 w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] bg-transparent px-3 py-2 text-sm" />
+                  </label>
+                  <label className="text-xs font-medium">Fournisseur *
+                    <input required maxLength={180} value={recurringDraft.vendor}
+                      onChange={(event) => setRecurringDraft((current) => ({ ...current, vendor: event.target.value }))}
+                      placeholder="Nom du fournisseur" className="mt-1 w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] bg-transparent px-3 py-2 text-sm" />
+                  </label>
+                  <label className="text-xs font-medium">Catégorie *
+                    <input required maxLength={100} value={recurringDraft.category}
+                      onChange={(event) => setRecurringDraft((current) => ({ ...current, category: event.target.value }))}
+                      placeholder="Loyers & charges" className="mt-1 w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] bg-transparent px-3 py-2 text-sm" />
+                  </label>
+                  <label className="text-xs font-medium">Montant *
+                    <input required type="number" min="0.01" step={recurringDraft.currency === 'XOF' ? '1' : '0.01'} value={recurringDraft.amount}
+                      onChange={(event) => setRecurringDraft((current) => ({ ...current, amount: event.target.value }))}
+                      className="mt-1 w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] bg-transparent px-3 py-2 text-sm" />
+                  </label>
+                  <label className="text-xs font-medium">Devise *
+                    <select value={recurringDraft.currency} onChange={(event) => setRecurringDraft((current) => ({ ...current, currency: event.target.value as 'XOF' | 'EUR' | 'USD' }))}
+                      className="mt-1 w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] bg-transparent px-3 py-2 text-sm">
+                      <option value="XOF">FCFA (XOF)</option><option value="EUR">EUR</option><option value="USD">USD</option>
+                    </select>
+                  </label>
+                  <label className="text-xs font-medium">Fréquence *
+                    <select value={recurringDraft.cadence} onChange={(event) => setRecurringDraft((current) => ({ ...current, cadence: event.target.value as RecurringExpenseTemplate['cadence'] }))}
+                      className="mt-1 w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] bg-transparent px-3 py-2 text-sm">
+                      <option value="Mensuel">Mensuelle</option><option value="Trimestriel">Trimestrielle</option><option value="Annuel">Annuelle</option>
+                    </select>
+                  </label>
+                  <label className="text-xs font-medium">Prochaine échéance *
+                    <input required type="date" value={recurringDraft.nextDueDate}
+                      onChange={(event) => setRecurringDraft((current) => ({ ...current, nextDueDate: event.target.value }))}
+                      className="mt-1 w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] bg-transparent px-3 py-2 text-sm" />
+                  </label>
+                  <div className="sm:col-span-2 flex justify-end gap-2">
+                    <button type="button" onClick={() => setRecurringFormOpen(false)} disabled={recurringSaving}
+                      className="rounded-md border border-[#E4E7EC] px-3 py-2 text-xs font-semibold">Annuler</button>
+                    <button type="submit" disabled={recurringSaving}
+                      className="rounded-md bg-[#176C89] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                      {recurringSaving ? 'Enregistrement…' : recurringEditingId ? 'Enregistrer les modifications' : 'Créer le modèle'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {scopedRecurring.length === 0 ? (
+                <EmptyState title="Aucune charge récurrente" description="Créez un modèle pour planifier un loyer, un abonnement ou une autre charge régulière." />
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {scopedRecurring.map((rec) => {
+                    const dueNow = rec.nextDueDate <= new Date().toISOString().slice(0, 10);
+                    return (
+                      <article key={rec.id} className="rounded-xl border border-[#E4E7EC] dark:border-[#29384A] bg-white dark:bg-[#172A3A] p-5 space-y-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 text-[11px] text-[#667085]">
+                              <Repeat className="h-3.5 w-3.5 text-[#208AAE]" />
+                              <span>{rec.cadence} · Prochaine : {formatShortDate(rec.nextDueDate)}</span>
+                            </div>
+                            <h3 className="font-display text-sm font-bold mt-1">{rec.label}</h3>
+                            <p className="text-[11px] text-[#667085]">{rec.vendor} · {rec.category}</p>
+                            <p className="text-[10px] text-[#667085] mt-1">{activities.find((activity) => activity.id === rec.activityId)?.name ?? 'Activité'} · {rec.status === 'active' ? 'Active' : 'Suspendue'}</p>
+                          </div>
+                          <p className="font-display text-sm font-bold tabular-nums shrink-0">
+                            {maskAmount(formatMoney(rec.amount, rec.currency), hideBalances, rec.currency)}
+                          </p>
+                        </div>
+                        {rec.lastRecordedAt && <p className="text-[10px] text-[#667085]">Dernière échéance enregistrée : {formatShortDate(rec.lastRecordedAt.slice(0, 10))}</p>}
+                        {rec.status === 'active' && dueNow ? (
+                          recurringConfirmId === rec.id ? (
+                            <div className="rounded-lg border border-[#208AAE]/30 bg-[#208AAE]/5 p-3 space-y-2">
+                              <p className="text-xs font-medium">Confirmer l’enregistrement de {formatMoney(rec.amount, rec.currency)} comme dette fournisseur ? Aucun compte ne sera débité.</p>
+                              <div className="flex justify-end gap-2">
+                                <button type="button" onClick={() => setRecurringConfirmId(null)} disabled={recurringSaving} className="rounded-md border border-[#E4E7EC] px-3 py-1.5 text-xs">Annuler</button>
+                                <button type="button" onClick={() => void recordRecurringDue(rec)} disabled={recurringSaving || (isActionLoading && busyActionId === `recurring-${rec.id}`)}
+                                  className="rounded-md bg-[#176C89] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+                                  {recurringSaving || busyActionId === `recurring-${rec.id}` ? 'Enregistrement…' : 'Confirmer'}
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <button type="button" onClick={() => setRecurringConfirmId(rec.id)} disabled={recurringSaving || isActionLoading}
+                              className="w-full rounded-lg bg-[#176C89] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                              Enregistrer l’échéance comme dette
+                            </button>
+                          )
+                        ) : (
+                          <p className="text-[11px] text-[#667085]">{rec.status === 'paused' ? 'Modèle suspendu : aucune échéance ne peut être enregistrée.' : `Échéance prévue le ${formatShortDate(rec.nextDueDate)}.`}</p>
+                        )}
+                        <div className="flex flex-wrap justify-end gap-3 border-t border-[#E4E7EC] dark:border-[#29384A] pt-3">
+                          <button type="button" onClick={() => openRecurringForm(rec)} disabled={recurringSaving} className="text-xs font-semibold text-[#176C89] hover:underline">Modifier</button>
+                          <button type="button" onClick={() => void changeRecurringStatus(rec, rec.status === 'active' ? 'paused' : 'active')} disabled={recurringSaving}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-[#176C89] hover:underline">
+                            {rec.status === 'active' ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                            {rec.status === 'active' ? 'Suspendre' : 'Réactiver'}
+                          </button>
+                          <button type="button" onClick={() => void changeRecurringStatus(rec, 'archived')} disabled={recurringSaving}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-[#B9314F] hover:underline">
+                            <Archive className="h-3 w-3" /> Archiver
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </>
       )}
     </div>

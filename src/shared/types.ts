@@ -333,6 +333,7 @@ export interface SupplierProfile {
 export interface RecurringExpenseTemplate {
   id: string;
   businessSpaceId: string;
+  activityId: string;
   label: string;
   vendor: string;
   category: string;
@@ -340,7 +341,13 @@ export interface RecurringExpenseTemplate {
   currency: CurrencyCode;
   cadence: 'Mensuel' | 'Trimestriel' | 'Annuel';
   nextDueDate: string;
+  status: 'active' | 'paused' | 'archived';
   isActive: boolean;
+  scheduleDay?: number;
+  scheduleMonth?: number;
+  isMonthEnd?: boolean;
+  lastRecordedAt?: string | null;
+  lastExpenseId?: string | null;
 }
 
 export type SyncConnectionState =

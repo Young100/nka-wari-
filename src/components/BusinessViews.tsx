@@ -28,6 +28,7 @@ import type { ModuleLoadMap, WorkspaceModuleKey } from '../hooks/useWorkspaceCon
 import type { ModalKind } from './SpaceModals.tsx';
 import type { BusinessSupplier, UpsertBusinessSupplierInput } from '../repositories/business-suppliers.repository.ts';
 import type { UpsertProjectBudgetInput } from '../repositories/business-project-budgets.repository.ts';
+import type { RecordRecurringExpenseResult, UpsertRecurringExpenseInput } from '../repositories/business-recurring-expenses.repository.ts';
 import {
   EmptyState,
   ModuleErrorState,
@@ -90,7 +91,6 @@ import {
   filterScopedPayments,
   filterScopedProjectBudgets,
   filterScopedQuotes,
-  filterScopedRecurringExpenses,
   filterScopedTransactions,
 } from './business/businessMetrics.ts';
 
@@ -138,6 +138,8 @@ interface BusinessViewsProps {
   onArchiveBusinessSupplier: (businessSpaceId: string, supplierId: string) => Promise<void> | void;
   onUpsertProjectBudget: (input: UpsertProjectBudgetInput) => Promise<ProjectBudget>;
   onAssignExpenseToProjectBudget: (expenseId: string, budgetId: string | null, lineId: string | null) => Promise<void>;
+  onUpsertRecurringExpense: (input: UpsertRecurringExpenseInput) => Promise<RecurringExpenseTemplate>;
+  onRecordRecurringExpense: (templateId: string) => Promise<RecordRecurringExpenseResult>;
   onAddBusinessExpense: (payload: {
     label: string;
     vendor: string;
@@ -197,6 +199,8 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
   onArchiveBusinessSupplier,
   onUpsertProjectBudget,
   onAssignExpenseToProjectBudget,
+  onUpsertRecurringExpense,
+  onRecordRecurringExpense,
   onPayBusinessExpense,
   onCancelBusinessExpense,
   onApproveReminder,
@@ -324,8 +328,10 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
   }, [workspaceExpenses]);
 
   const scopedRecurring = useMemo(
-    () => filterScopedRecurringExpenses(recurringExpenses, business?.id),
-    [recurringExpenses, business]
+    () => recurringExpenses.filter((item) => item.businessSpaceId === business?.id
+      && (selectedActivityId === 'ALL' || item.activityId === selectedActivityId)
+      && item.status !== 'archived'),
+    [recurringExpenses, business, selectedActivityId]
   );
 
   const scopedProjectBudgets = useMemo(
@@ -618,6 +624,8 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
           onUpsertSupplier={onUpsertBusinessSupplier}
           onArchiveSupplier={(supplierId) => onArchiveBusinessSupplier(business.id, supplierId)}
           scopedRecurring={scopedRecurring}
+          onUpsertRecurringExpense={onUpsertRecurringExpense}
+          onRecordRecurringExpense={onRecordRecurringExpense}
           scopedProjectBudgets={scopedProjectBudgets}
           activities={activities}
           selectedActivityId={selectedActivityId}
