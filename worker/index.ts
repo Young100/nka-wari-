@@ -1035,7 +1035,7 @@ async function listBusinessExpenses(request: Request, env: Env): Promise<Respons
   if (workspaceId && !UUID_PATTERN.test(workspaceId)) return json({ error: "INVALID_WORKSPACE" }, 400);
   try {
     const expenseQuery: Record<string, string> = {
-      select: "id,workspace_id,activity_id,label,supplier_name,supplier_id,category,channel,amount,currency,status,reservation_account_id,due_date,created_at,updated_at",
+      select: "id,workspace_id,activity_id,label,supplier_name,supplier_id,project_budget_id,project_budget_line_id,category,channel,amount,currency,status,reservation_account_id,due_date,created_at,updated_at",
       order: "created_at.desc",
       limit: "500",
     };
