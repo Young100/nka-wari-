@@ -123,11 +123,13 @@ export class DemoBusinessProjectBudgetsRepository implements BusinessProjectBudg
       .map((budget) => ({ ...budget, lines: budget.lines.map((line) => ({ ...line })) }));
   }
   async upsert(input: UpsertProjectBudgetInput): Promise<ProjectBudget> {
+    const current = input.budgetId ? this.budgets.find((budget) => budget.id === input.budgetId && budget.businessSpaceId === input.workspaceId) : undefined;
+    if (input.budgetId && !current) throw new AppError('Budget projet introuvable dans cet espace.', { code: 'NOT_FOUND' });
     const lines = input.lines.map((line) => {
-      const existing = line.id ? this.budgets.flatMap((budget) => budget.lines).find((item) => item.id === line.id) : undefined;
+      const existing = line.id ? current?.lines.find((item) => item.id === line.id) : undefined;
+      if (line.id && !existing) throw new AppError('Ligne budgétaire introuvable dans ce projet.', { code: 'NOT_FOUND' });
       return { id: existing?.id ?? createTechnicalId('pbl'), label: line.label.trim(), allocated: line.allocatedAmount, spent: existing?.spent ?? 0 };
     });
-    const current = input.budgetId ? this.budgets.find((budget) => budget.id === input.budgetId && budget.businessSpaceId === input.workspaceId) : undefined;
     const saved: ProjectBudget = {
       id: current?.id ?? createTechnicalId('pbg'), businessSpaceId: input.workspaceId,
       activityId: input.activityId, title: input.title.trim(), clientName: input.clientName ?? '',
