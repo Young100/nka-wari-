@@ -190,8 +190,6 @@ begin
     end if;
     return jsonb_build_object('id',prior_request.budget_id,'saved',true,'idempotent_replay',true);
   end if;
-  if not app_private.has_permission('transactions.create',target_workspace_id,target_activity_id)
-    then raise exception 'Missing transactions.create permission' using errcode='42501'; end if;
   if not exists(select 1 from public.workspaces w where w.id=target_workspace_id
     and w.type='business' and w.status='active')
     or not exists(select 1 from public.business_activities a where a.id=target_activity_id
@@ -235,12 +233,12 @@ begin
         coalesce((line->>'sort_order')::integer,line_count))
       returning id into line_id;
     else
-      update public.business_project_budget_lines set
+      update public.business_project_budget_lines l set
         label=btrim(line->>'label'),allocated_amount=(line->>'allocated_amount')::numeric,
         sort_order=coalesce((line->>'sort_order')::integer,line_count),updated_at=now()
-      where id=line_id and budget_id=budget_id
-        and workspace_id=target_workspace_id and activity_id=target_activity_id
-        and currency=target_currency;
+      where l.id=line_id and l.budget_id=v_budget_id
+        and l.workspace_id=target_workspace_id and l.activity_id=target_activity_id
+        and l.currency=target_currency;
       if not found then raise exception 'Project budget line not found' using errcode='P0002'; end if;
     end if;
     line_count:=line_count+1;
@@ -255,7 +253,7 @@ begin
     )
     and not exists(select 1 from public.business_expenses e where e.project_budget_line_id=l.id);
 
-  update public.business_project_budgets set updated_at=now() where id=budget_id;
+  update public.business_project_budgets set updated_at=now() where id=v_budget_id;
   return jsonb_build_object('id',v_budget_id,'saved',true);
 end;
 $$;
