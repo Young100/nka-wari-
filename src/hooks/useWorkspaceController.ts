@@ -2761,10 +2761,10 @@ export function useWorkspaceController(
 
   const handleCancelBusinessExpense = useCallback(
     async (expenseId: string) => {
-      const affectedExpense = expenses.find((expense) => expense.id === expenseId);
       await repositories.expenses.cancelBusinessExpense(expenseId);
       const refreshedExpenses = await repositories.expenses.loadBusinessExpenses();
       setExpenses(refreshedExpenses);
+      const affectedExpense = refreshedExpenses.find((expense) => expense.id === expenseId);
       if (affectedExpense?.projectBudgetId) {
         try {
           const refreshedBudgets = await repositories.projectBudgets.load(affectedExpense.businessSpaceId);
