@@ -402,7 +402,9 @@ export const BusinessTeamSection: React.FC<BusinessTeamSectionProps> = ({
 
   const revoke = async (invitationId: string) => {
     setRevokingId(invitationId);
+    setFormError(null);
     try { await onRevokeInvitation(businessId, invitationId); }
+    catch (cause) { setFormError(cause instanceof Error ? cause.message : 'Impossible de révoquer cette invitation.'); }
     finally { setRevokingId(null); }
   };
 
