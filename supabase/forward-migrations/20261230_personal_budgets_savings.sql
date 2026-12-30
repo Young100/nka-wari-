@@ -173,7 +173,7 @@ create policy personal_savings_contributions_member_access on public.personal_sa
     )
   );
 
-revoke all on table public.personal_budgets from anon, authenticated, service_role;
+revoke all on table public.personal_budgets from public, anon, authenticated, service_role;
 revoke all on table public.personal_savings_goals from anon, authenticated, service_role;
 revoke all on table public.personal_savings_contributions from anon, authenticated, service_role;
 
