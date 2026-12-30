@@ -253,7 +253,9 @@ begin
     and not exists(select 1 from public.business_expenses e where e.project_budget_line_id=l.id);
 
   update public.business_project_budgets set updated_at=now() where id=v_budget_id;
-  return jsonb_build_object('id',v_budget_id,'saved',true);
+  insert into public.business_project_budget_requests(workspace_id,idempotency_key,request_fingerprint,budget_id)
+    values(target_workspace_id,target_idempotency_key,request_fingerprint,v_budget_id);
+  return jsonb_build_object('id',v_budget_id,'saved',true,'idempotent_replay',false);
 end;
 $$;
 
