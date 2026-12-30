@@ -473,7 +473,7 @@ create or replace function app_private.set_member_permission_overrides(
 language plpgsql
 security definer
 set search_path to ''
-as $
+as $team_permission_overrides$
 declare
   actor_id uuid := (select auth.uid());
   actor_workspace_role text;
@@ -584,7 +584,7 @@ begin
     coalesce(old_value,'{}'::jsonb),target_overrides
   );
 end;
-$;
+$team_permission_overrides$;
 
 revoke all on function public.list_business_workspace_team(uuid) from public,anon,authenticated;
 revoke all on function public.create_business_workspace_invitation(uuid,text,text,jsonb,text,timestamptz) from public,anon,authenticated;
