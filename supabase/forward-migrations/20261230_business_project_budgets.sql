@@ -167,6 +167,7 @@ declare clean_title text := btrim(coalesce(target_title,''));
 declare line_count integer := 0;
 declare request_fingerprint text;
 declare prior_request public.business_project_budget_requests%rowtype;
+declare processed_line_ids uuid[] := array[]::uuid[];
 begin
   if actor_id is null then raise exception 'Authentication required' using errcode='42501'; end if;
   if target_idempotency_key is null then raise exception 'Idempotency key required' using errcode='22023'; end if;
@@ -241,16 +242,14 @@ begin
         and l.currency=target_currency;
       if not found then raise exception 'Project budget line not found' using errcode='P0002'; end if;
     end if;
+    processed_line_ids:=array_append(processed_line_ids,line_id);
     line_count:=line_count+1;
   end loop;
 
   -- Delete omitted lines only when they have no linked expenses. FK RESTRICT is the final guard.
   delete from public.business_project_budget_lines l
   where l.budget_id=v_budget_id
-    and not exists (
-      select 1 from jsonb_array_elements(target_lines) j
-      where nullif(j->>'id','')::uuid=l.id
-    )
+    and not (l.id = any(processed_line_ids))
     and not exists(select 1 from public.business_expenses e where e.project_budget_line_id=l.id);
 
   update public.business_project_budgets set updated_at=now() where id=v_budget_id;
