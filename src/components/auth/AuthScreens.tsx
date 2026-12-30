@@ -301,7 +301,7 @@ export const WelcomePage: React.FC = () => {
     workspaceReady && (spacesStatus === 'ready' || spacesStatus === 'error');
   const postAuthTarget =
     spacesStatus === 'error'
-      ? ROUTES.ROOT
+      ? getPendingInvitationPath() ?? ROUTES.ROOT
       : resolvePostAuthDestination(location.state, { personalSpace, businessSpaces });
 
   if (authReady && !authLoading && user) {
@@ -432,7 +432,7 @@ export const LoginPage: React.FC = () => {
     workspaceReady && (spacesStatus === 'ready' || spacesStatus === 'error');
   const postAuthTarget =
     spacesStatus === 'error'
-      ? ROUTES.ROOT
+      ? getPendingInvitationPath() ?? ROUTES.ROOT
       : resolvePostAuthDestination(location.state, { personalSpace, businessSpaces });
 
   if (authReady && !authLoading && user) {
@@ -646,7 +646,7 @@ export const RegisterPage: React.FC = () => {
     workspaceReady && (spacesStatus === 'ready' || spacesStatus === 'error');
   const postAuthTarget =
     spacesStatus === 'error'
-      ? ROUTES.ROOT
+      ? getPendingInvitationPath() ?? ROUTES.ROOT
       : resolvePostAuthDestination(location.state, { personalSpace, businessSpaces });
 
   const strength = useMemo(() => evaluatePasswordStrength(password), [password]);
@@ -1029,7 +1029,7 @@ export const VerifyEmailPage: React.FC = () => {
     workspaceReady && (spacesStatus === 'ready' || spacesStatus === 'error');
   const postAuthTarget =
     spacesStatus === 'error'
-      ? getPendingInvitationPath() ?? ROUTES.ROOT
+      ? getPendingInvitationPath() ?? getPendingInvitationPath() ?? ROUTES.ROOT
       : resolvePostAuthDestination(location.state, { personalSpace, businessSpaces });
 
   const emailFromState = (location.state as { email?: string } | null)?.email ?? '';
