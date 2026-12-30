@@ -1229,7 +1229,7 @@ async function getPersonalOperations(request: Request, env: Env): Promise<Respon
   try {
     const [budgets, goals] = await Promise.all([
       supabaseRequest<JsonRecord[]>(config, auth.token, "personal_budgets", {
-        select: "id,workspace_id,name,category,allocated,currency,period,period_kind,rollover,alert_threshold,alert_thresholds,created_at",
+        select: "id,workspace_id,name,category,allocated,currency,period,period_start,period_kind,rollover,alert_threshold,alert_thresholds,created_at",
         workspace_id: "eq." + workspaceId, order: "created_at.desc", limit: "500",
       }),
       supabaseRequest<JsonRecord[]>(config, auth.token, "personal_savings_goals", {
@@ -1243,26 +1243,25 @@ async function getPersonalOperations(request: Request, env: Env): Promise<Respon
       goal_id: "in.(" + goalIds.join(",") + ")", order: "contribution_date.desc,created_at.desc", limit: "2000",
     }) : [];
     const now = new Date();
-    const yearStart = new Date(Date.UTC(now.getUTCFullYear(), 0, 1)).toISOString().slice(0, 10);
-    const transactions = await supabaseRequest<JsonRecord[]>(config, auth.token, "transactions", {
+    const earliestBudgetStart = budgets
+      .map((budget) => String(budget.period_start ?? ""))
+      .filter((value) => /^\d{4}-\d{2}-\d{2}$/.test(value))
+      .sort()[0];
+    const transactions = earliestBudgetStart ? await supabaseRequest<JsonRecord[]>(config, auth.token, "transactions", {
       select: "category,amount,transaction_type,transaction_date",
       workspace_id: "eq." + workspaceId, workspace_type: "eq.personal",
       transaction_type: "eq.expense", status: "eq.validated",
-      transaction_date: "gte." + yearStart, order: "transaction_date.asc", limit: "5000",
-    });
+      transaction_date: "gte." + earliestBudgetStart, order: "transaction_date.asc", limit: "5000",
+    }) : [];
     const spendForBudget = (budget: JsonRecord): number => {
       const kind = String(budget.period_kind ?? "Mois");
-      const periodStart = new Date(now);
-      if (kind === "Semaine") {
-        const day = (periodStart.getUTCDay() + 6) % 7;
-        periodStart.setUTCDate(periodStart.getUTCDate() - day);
-      } else if (kind === "Année") {
-        periodStart.setUTCMonth(0, 1);
-      } else {
-        periodStart.setUTCDate(1);
-      }
-      const start = periodStart.toISOString().slice(0, 10);
-      const end = new Date(now.getTime() + 86_400_000).toISOString().slice(0, 10);
+      const start = String(budget.period_start ?? now.toISOString().slice(0, 10));
+      const startDate = new Date(start + "T00:00:00.000Z");
+      const endDate = new Date(startDate);
+      if (kind === "Semaine") endDate.setUTCDate(endDate.getUTCDate() + 7);
+      else if (kind === "Année") endDate.setUTCFullYear(endDate.getUTCFullYear() + 1);
+      else endDate.setUTCMonth(endDate.getUTCMonth() + 1);
+      const end = endDate.toISOString().slice(0, 10);
       return transactions.reduce((total, tx) => {
         const date = String(tx.transaction_date ?? "").slice(0, 10);
         return String(tx.category ?? "") === String(budget.category)
@@ -1305,6 +1304,17 @@ async function createPersonalBudget(request: Request, env: Env): Promise<Respons
   const currency = typeof body.currency === "string" ? body.currency.toUpperCase() : "XOF";
   const period = typeof body.period === "string" ? body.period.trim() : "";
   const periodKind = body.periodKind;
+  const now = new Date();
+  const periodStartDate = new Date(now);
+  if (periodKind === "Semaine") {
+    const day = (periodStartDate.getUTCDay() + 6) % 7;
+    periodStartDate.setUTCDate(periodStartDate.getUTCDate() - day);
+  } else if (periodKind === "Année") {
+    periodStartDate.setUTCMonth(0, 1);
+  } else {
+    periodStartDate.setUTCDate(1);
+  }
+  const periodStart = periodStartDate.toISOString().slice(0, 10);
   const amount = validMoney(body.allocated, currency);
   const threshold = body.alertThreshold;
   const thresholds = Array.isArray(body.alertThresholds) ? body.alertThresholds.map(String) : [String(threshold)];
@@ -1317,7 +1327,7 @@ async function createPersonalBudget(request: Request, env: Env): Promise<Respons
   try {
     const rows = await personalRestMutation(config, auth.token, "personal_budgets", "POST", {
       workspace_id: body.workspaceId, name: name || null, category, allocated: String(amount),
-      currency, period, period_kind: periodKind, rollover: Boolean(body.rollover),
+      currency, period, period_start: periodStart, period_kind: periodKind, rollover: Boolean(body.rollover),
       alert_threshold: Number(threshold), alert_thresholds: thresholds,
     });
     if (!rows[0]) return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
