@@ -95,11 +95,17 @@ test('savings contribution reuses its durable idempotency key after a lost respo
 
 test('a pending savings contribution blocks a different payload', async () => {
   const storage = makeSavingsStorage();
-  const api = { post: async () => ({}) } as unknown as ApiService;
+  const api = {
+    post: async () => {
+      throw new AppError('Réponse réseau interrompue', { code: 'NETWORK', retryable: true });
+    },
+  } as unknown as ApiService;
   const repository = new AuthenticatedPersonalOperationsRepository(api, async () => 'personal-only-id', storage);
-  await assert.rejects(repository.addSavingsContribution('goal-1', 5000, 'Versement'), /Impossible de conserver la clé de reprise/);
-  // Simulate a persisted attempt after a response was lost.
-  const key = 'nkawari:personal-savings:contribution:' + 'goal-1';
-  storage.setItem(key, JSON.stringify({ key: crypto.randomUUID(), fingerprint: 'another-payload' }));
-  await assert.rejects(repository.addSavingsContribution('goal-1', 6000, 'Autre versement'), /Un versement précédent attend encore sa confirmation/);
+  await assert.rejects(repository.addSavingsContribution('goal-1', 5000, 'Versement'), /Réponse réseau interrompue/);
+  assert.equal(storage.values.size, 1);
+  await assert.rejects(
+    repository.addSavingsContribution('goal-1', 6000, 'Autre versement'),
+    /Un versement précédent attend encore sa confirmation/
+  );
+  assert.equal(storage.values.size, 1);
 });
