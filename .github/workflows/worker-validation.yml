@@ -18,6 +18,7 @@ on:
       - "src/**"
       - "supabase/forward-migrations/**"
       - "tests/supabase-expense-lifecycle/**"
+      - "tests/supabase-business-space-creation/**"
       - ".env.example"
       - "wrangler.jsonc"
       - "package.json"
