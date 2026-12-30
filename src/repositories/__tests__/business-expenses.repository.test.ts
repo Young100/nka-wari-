@@ -111,6 +111,40 @@ const rawExpense = {
   payments: [{ amount: 25000 }],
 };
 
+test('authenticated expense loading follows pagination beyond the first 200 rows', async () => {
+  const requestedOffsets: number[] = [];
+  const api = {
+    get: async (path: string) => {
+      const url = new URL(path, 'https://nka-wari.test');
+      const offset = Number(url.searchParams.get('offset'));
+      const limit = Number(url.searchParams.get('limit'));
+      requestedOffsets.push(offset);
+      return Array.from({ length: Math.max(0, Math.min(limit, 201 - offset)) }, (_, index) => ({
+        ...rawExpense,
+        id: `expense-${offset + index + 1}`,
+        created_at: new Date(Date.parse(rawExpense.created_at) - (offset + index) * 1000).toISOString(),
+      }));
+    },
+  } as unknown as ApiService;
+  const repository = new AuthenticatedBusinessExpensesRepository(api, makeDurableStorage());
+
+  const expenses = await repository.loadBusinessExpenses();
+
+  assert.equal(expenses.length, 201);
+  assert.deepEqual(requestedOffsets, [0, 200]);
+  assert.equal(expenses[0].id, 'expense-1');
+  assert.equal(expenses[200].id, 'expense-201');
+});
+
+test('authenticated expense loading rejects a malformed page instead of silently returning partial data', async () => {
+  const api = {
+    get: async () => ({ items: [rawExpense] }),
+  } as unknown as ApiService;
+  const repository = new AuthenticatedBusinessExpensesRepository(api, makeDurableStorage());
+
+  await assert.rejects(repository.loadBusinessExpenses(), /liste de dépenses invalide/);
+});
+
 test('authenticated payment reuses its durable idempotency key after repository recreation', async () => {
   const storage = makeDurableStorage();
   const receivedKeys: string[] = [];
