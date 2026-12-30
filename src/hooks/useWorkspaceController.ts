@@ -2810,11 +2810,19 @@ export function useWorkspaceController(
       const expensesRefreshed = refreshedExpenses !== null;
       if (refreshedExpenses) setExpenses(refreshedExpenses);
 
-      const affectedExpense = refreshedExpenses?.find((expense) => expense.id === expenseId)
+      const affectedExpense = (isDemoMode ? previousExpense : refreshedExpenses?.find((expense) => expense.id === expenseId))
         ?? previousExpense;
       let budgetsRefreshed = true;
-      if (affectedExpense?.projectBudgetId) {
+      if (affectedExpense?.projectBudgetId && affectedExpense.projectBudgetLineId) {
         try {
+          if (isDemoMode) {
+            await repositories.projectBudgets.assignExpense({
+              expenseId, budgetId: null, lineId: null, idempotencyKey: crypto.randomUUID(),
+              workspaceId: affectedExpense.businessSpaceId, activityId: affectedExpense.activityId,
+              currency: affectedExpense.currency, amount: affectedExpense.amount,
+              previousBudgetId: affectedExpense.projectBudgetId, previousLineId: affectedExpense.projectBudgetLineId,
+            });
+          }
           const refreshedBudgets = await repositories.projectBudgets.load(affectedExpense.businessSpaceId);
           setProjectBudgets((current) => [
             ...current.filter((budget) => budget.businessSpaceId !== affectedExpense.businessSpaceId),
@@ -2831,7 +2839,7 @@ export function useWorkspaceController(
           : 'La dépense a été annulée, mais certaines données affichées n’ont pas pu être actualisées.',
       });
     },
-    [expenses, repositories]
+    [expenses, isDemoMode, repositories]
   );
 
   const handleApproveReminder = useCallback(
