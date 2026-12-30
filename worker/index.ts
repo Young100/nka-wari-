@@ -1171,6 +1171,225 @@ async function cancelBusinessExpense(request: Request, env: Env, expenseId: stri
   }
 }
 
+
+async function personalRestMutation(
+  config: { url: string; key: string },
+  token: string,
+  resource: string,
+  method: "POST" | "PATCH",
+  body: JsonRecord,
+  query: Record<string, string> = {}
+): Promise<JsonRecord[]> {
+  const url = new URL("/rest/v1/" + resource, config.url);
+  for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
+  const response = await fetch(url, {
+    method, cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(12_000),
+    headers: {
+      apikey: config.key, Authorization: "Bearer " + token,
+      Accept: "application/json", "Content-Type": "application/json",
+      Prefer: "return=representation",
+    },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    let code: string | null = null;
+    try { const payload: unknown = await response.json(); if (isRecord(payload) && typeof payload.code === "string") code = payload.code; } catch {}
+    throw new SupabaseQueryError(resource, response.status, code);
+  }
+  const raw = await response.text();
+  return raw ? JSON.parse(raw) as JsonRecord[] : [];
+}
+
+function personalOperationError(error: unknown): Response {
+  if (error instanceof SupabaseQueryError) {
+    const status = error.code === "42501" ? 403
+      : error.code === "P0002" || error.code === "23503" ? 404
+      : error.code === "23505" ? 409
+      : error.code === "22023" || error.code === "23514" ? 400
+      : error.status === 401 ? 401 : 503;
+    return json({
+      error: "PERSONAL_OPERATION_FAILED",
+      upstreamCode: error.code,
+      message: error.code === "42501" ? "Accès refusé à cet espace personnel."
+        : error.code === "P0002" || error.code === "23503" ? "Objectif, compte ou espace introuvable."
+        : error.code === "22023" || error.code === "23514" ? "Les données fournies ne sont pas valides."
+        : "Supabase n’a pas pu enregistrer cette opération personnelle.",
+    }, status);
+  }
+  return json({ error: "PERSONAL_OPERATION_UNAVAILABLE", message: "Le service personnel est temporairement indisponible." }, 503);
+}
+
+async function getPersonalOperations(request: Request, env: Env): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  const workspaceId = new URL(request.url).searchParams.get("workspaceId")?.trim() ?? "";
+  if (!validUuid(workspaceId)) return json({ error: "INVALID_WORKSPACE" }, 400);
+  try {
+    const [budgets, goals] = await Promise.all([
+      supabaseRequest<JsonRecord[]>(config, auth.token, "personal_budgets", {
+        select: "id,workspace_id,name,category,allocated,currency,period,period_kind,rollover,alert_threshold,created_at",
+        workspace_id: "eq." + workspaceId, order: "created_at.desc", limit: "500",
+      }),
+      supabaseRequest<JsonRecord[]>(config, auth.token, "personal_savings_goals", {
+        select: "id,workspace_id,title,mode,linked_account_id,target_amount,current_amount,currency,target_date,created_at",
+        workspace_id: "eq." + workspaceId, order: "created_at.desc", limit: "500",
+      }),
+    ]);
+    const goalIds = goals.map((goal) => goal.id).filter((id): id is string => typeof id === "string" && UUID_PATTERN.test(id));
+    const contributions = goalIds.length ? await supabaseRequest<JsonRecord[]>(config, auth.token, "personal_savings_contributions", {
+      select: "id,goal_id,amount,currency,contribution_date,note",
+      goal_id: "in.(" + goalIds.join(",") + ")", order: "contribution_date.desc,created_at.desc", limit: "2000",
+    }) : [];
+    const firstOfMonth = new Date();
+    firstOfMonth.setUTCDate(1);
+    const start = firstOfMonth.toISOString().slice(0, 10);
+    const nextMonth = new Date(Date.UTC(firstOfMonth.getUTCFullYear(), firstOfMonth.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
+    const transactions = await supabaseRequest<JsonRecord[]>(config, auth.token, "transactions", {
+      select: "category,amount,transaction_type,transaction_date",
+      workspace_id: "eq." + workspaceId, workspace_type: "eq.personal",
+      transaction_type: "eq.expense", status: "eq.validated",
+      transaction_date: "gte." + start, and: "(transaction_date.lt." + nextMonth + ")",
+      limit: "5000",
+    });
+    const spendByCategory = new Map<string, number>();
+    for (const tx of transactions) {
+      const category = typeof tx.category === "string" ? tx.category : "";
+      spendByCategory.set(category, (spendByCategory.get(category) ?? 0) + Number(tx.amount ?? 0));
+    }
+    return json({
+      budgets: budgets.map((budget) => ({ ...budget, spent: spendByCategory.get(String(budget.category)) ?? 0 })),
+      savingsGoals: goals,
+      contributions,
+    });
+  } catch (error) {
+    return personalOperationError(error);
+  }
+}
+
+async function createPersonalBudget(request: Request, env: Env): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  let body: unknown;
+  try { body = await request.json(); } catch { return json({ error: "INVALID_REQUEST" }, 400); }
+  if (!isRecord(body) || !validUuid(body.workspaceId)) return json({ error: "INVALID_BUDGET_REQUEST" }, 400);
+  const category = typeof body.category === "string" ? body.category.trim() : "";
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  const currency = typeof body.currency === "string" ? body.currency.toUpperCase() : "XOF";
+  const period = typeof body.period === "string" ? body.period.trim() : "";
+  const periodKind = body.periodKind;
+  const amount = validMoney(body.allocated, currency);
+  const threshold = body.alertThreshold;
+  if (!category || category.length > 80 || name.length > 120 || !period || period.length > 60
+    || !amount || !["XOF","EUR","USD"].includes(currency)
+    || !["Semaine","Mois","Année"].includes(String(periodKind))
+    || ![50,80,100].includes(Number(threshold))) return json({ error: "INVALID_BUDGET_FIELDS" }, 400);
+  try {
+    const rows = await personalRestMutation(config, auth.token, "personal_budgets", "POST", {
+      workspace_id: body.workspaceId, name: name || null, category, allocated: String(amount),
+      currency, period, period_kind: periodKind, rollover: Boolean(body.rollover),
+      alert_threshold: Number(threshold),
+    });
+    if (!rows[0]) return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
+    return json({ ...rows[0], spent: 0 }, 201);
+  } catch (error) { return personalOperationError(error); }
+}
+
+async function createPersonalSavingsGoal(request: Request, env: Env): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  let body: unknown;
+  try { body = await request.json(); } catch { return json({ error: "INVALID_REQUEST" }, 400); }
+  if (!isRecord(body) || !validUuid(body.workspaceId)) return json({ error: "INVALID_SAVINGS_REQUEST" }, 400);
+  const title = typeof body.title === "string" ? body.title.trim() : "";
+  const currency = typeof body.currency === "string" ? body.currency.toUpperCase() : "XOF";
+  const mode = body.mode === "LINKED_ACCOUNT" ? "LINKED_ACCOUNT" : body.mode === "VIRTUAL_ENVELOPE" ? "VIRTUAL_ENVELOPE" : "";
+  const target = validMoney(body.targetAmount, currency);
+  const initial = body.initialCurrentAmount === undefined ? 0 : Number(body.initialCurrentAmount);
+  const targetDate = typeof body.targetDate === "string" ? body.targetDate : "";
+  const linkedAccountId = body.linkedAccountId === null ? null : body.linkedAccountId;
+  if (!title || title.length > 120 || !mode || !target || !["XOF","EUR","USD"].includes(currency)
+    || !Number.isFinite(initial) || initial < 0 || (currency === "XOF" && !Number.isInteger(initial))
+    || !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)
+    || (mode === "LINKED_ACCOUNT" && !validUuid(linkedAccountId))
+    || (mode === "VIRTUAL_ENVELOPE" && linkedAccountId !== null)) return json({ error: "INVALID_SAVINGS_FIELDS" }, 400);
+  try {
+    if (mode === "LINKED_ACCOUNT") {
+      const accounts = await supabaseRequest<JsonRecord[]>(config, auth.token, "financial_accounts", {
+        select: "id", id: "eq." + linkedAccountId, workspace_id: "eq." + body.workspaceId,
+        workspace_type: "eq.personal", limit: "1",
+      });
+      if (!accounts.length) return json({ error: "LINKED_ACCOUNT_NOT_FOUND" }, 404);
+    }
+    const rows = await personalRestMutation(config, auth.token, "personal_savings_goals", "POST", {
+      workspace_id: body.workspaceId, title, mode, linked_account_id: linkedAccountId,
+      target_amount: String(target), current_amount: String(initial),
+      currency, target_date: targetDate,
+    });
+    if (!rows[0]) return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
+    return json(rows[0], 201);
+  } catch (error) { return personalOperationError(error); }
+}
+
+async function addPersonalSavingsContribution(request: Request, env: Env, goalId: string): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  if (!validUuid(goalId)) return json({ error: "INVALID_GOAL_ID" }, 400);
+  let body: unknown;
+  try { body = await request.json(); } catch { return json({ error: "INVALID_REQUEST" }, 400); }
+  if (!isRecord(body)) return json({ error: "INVALID_REQUEST" }, 400);
+  const amount = Number(body.amount);
+  const note = typeof body.note === "string" ? body.note.trim() : "Versement d’épargne";
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 9_999_999_999_999_999.99 || note.length > 240) return json({ error: "INVALID_CONTRIBUTION_FIELDS" }, 400);
+  try {
+    const result = await supabaseRpc(config, auth.token, "add_personal_savings_contribution", {
+      target_goal_id: goalId, target_amount: String(amount), target_note: note || "Versement d’épargne",
+    });
+    if (!isRecord(result) || typeof result.id !== "string") return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
+    return json(result, 201);
+  } catch (error) { return personalOperationError(error); }
+}
+
+async function updatePersonalSavingsMode(request: Request, env: Env, goalId: string): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  if (!validUuid(goalId)) return json({ error: "INVALID_GOAL_ID" }, 400);
+  let body: unknown;
+  try { body = await request.json(); } catch { return json({ error: "INVALID_REQUEST" }, 400); }
+  if (!isRecord(body) || !["VIRTUAL_ENVELOPE","LINKED_ACCOUNT"].includes(String(body.mode))) return json({ error: "INVALID_MODE" }, 400);
+  const mode = body.mode as "VIRTUAL_ENVELOPE" | "LINKED_ACCOUNT";
+  const linkedAccountId = mode === "LINKED_ACCOUNT" ? body.linkedAccountId : null;
+  if (mode === "LINKED_ACCOUNT" && !validUuid(linkedAccountId)) return json({ error: "INVALID_LINKED_ACCOUNT" }, 400);
+  try {
+    const goals = await supabaseRequest<JsonRecord[]>(config, auth.token, "personal_savings_goals", {
+      select: "id,workspace_id", id: "eq." + goalId, limit: "1",
+    });
+    const goal = goals[0];
+    if (!goal || typeof goal.workspace_id !== "string") return json({ error: "SAVINGS_GOAL_NOT_FOUND" }, 404);
+    if (mode === "LINKED_ACCOUNT") {
+      const accounts = await supabaseRequest<JsonRecord[]>(config, auth.token, "financial_accounts", {
+        select: "id", id: "eq." + linkedAccountId, workspace_id: "eq." + goal.workspace_id,
+        workspace_type: "eq.personal", limit: "1",
+      });
+      if (!accounts.length) return json({ error: "LINKED_ACCOUNT_NOT_FOUND" }, 404);
+    }
+    const rows = await personalRestMutation(config, auth.token, "personal_savings_goals", "PATCH", {
+      mode, linked_account_id: linkedAccountId,
+    }, { id: "eq." + goalId });
+    if (!rows[0]) return json({ error: "SAVINGS_GOAL_NOT_FOUND" }, 404);
+    return json(rows[0]);
+  } catch (error) { return personalOperationError(error); }
+}
+
 function getPublicConfig(env: Env): Response {
   const config = readConfig(env);
   if (!config) {
@@ -1212,6 +1431,24 @@ const worker = {
     const expenseCancelMatch = /^\/api\/business\/expenses\/([0-9a-f-]{36})\/cancel$/i.exec(pathname);
     if (expenseCancelMatch && request.method === "POST") {
       return cancelBusinessExpense(request, env, expenseCancelMatch[1]);
+    }
+
+    if (pathname === "/api/personal/operations" && request.method === "GET") {
+      return getPersonalOperations(request, env);
+    }
+    if (pathname === "/api/personal/budgets" && request.method === "POST") {
+      return createPersonalBudget(request, env);
+    }
+    if (pathname === "/api/personal/savings-goals" && request.method === "POST") {
+      return createPersonalSavingsGoal(request, env);
+    }
+    const personalContributionMatch = /^\/api\/personal\/savings-goals\/([0-9a-f-]{36})\/contributions$/i.exec(pathname);
+    if (personalContributionMatch && request.method === "POST") {
+      return addPersonalSavingsContribution(request, env, personalContributionMatch[1]);
+    }
+    const personalSavingsModeMatch = /^\/api\/personal\/savings-goals\/([0-9a-f-]{36})\/mode$/i.exec(pathname);
+    if (personalSavingsModeMatch && request.method === "PATCH") {
+      return updatePersonalSavingsMode(request, env, personalSavingsModeMatch[1]);
     }
 
     if (pathname === "/api/ledger/transactions" && request.method === "GET") {
