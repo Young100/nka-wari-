@@ -1738,12 +1738,16 @@ async function recordBusinessRecurringExpense(request: Request, env: Env, templa
   try { body = await request.json(); } catch {
     return json({ error: "INVALID_REQUEST", message: "Corps JSON invalide." }, 400);
   }
-  if (!isRecord(body) || !validUuid(body.idempotencyKey)) {
+  if (!isRecord(body) || !validUuid(body.idempotencyKey)
+    || typeof body.dueDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(body.dueDate)
+    || Number.isNaN(Date.parse(body.dueDate + "T00:00:00Z"))
+    || new Date(body.dueDate + "T00:00:00Z").toISOString().slice(0, 10) !== body.dueDate) {
     return json({ error: "INVALID_RECURRING_EXPENSE_RECORD" }, 400);
   }
   try {
     const result = await supabaseRpc(config, auth.token, "record_business_recurring_expense", {
       target_template_id: templateId,
+      target_expected_due_date: body.dueDate,
       target_idempotency_key: body.idempotencyKey,
     });
     if (!isRecord(result) || String(result.template_id).toLowerCase() !== templateId.toLowerCase()
