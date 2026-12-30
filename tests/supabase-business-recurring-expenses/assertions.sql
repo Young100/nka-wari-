@@ -49,7 +49,7 @@ begin
   );
   expense_id := (record_result->>'expense_id')::uuid;
   replay_expense_id := (public.record_business_recurring_expense(
-    v_template_id,'60000000-0000-0000-0000-000000000001'
+    v_template_id,v_due_date,'60000000-0000-0000-0000-000000000001'
   )->>'expense_id')::uuid;
   if expense_id is null or expense_id<>replay_expense_id then
     raise exception 'Recurring expense occurrence replay created a different expense';
@@ -87,7 +87,7 @@ begin
   );
   begin
     perform public.record_business_recurring_expense(
-      v_template_id,'60000000-0000-0000-0000-000000000002'
+      v_template_id,(select next_due_date from public.business_recurring_expenses where id=v_template_id),'60000000-0000-0000-0000-000000000002'
     );
     raise exception 'A paused recurring template unexpectedly created an expense';
   exception when sqlstate '22023' then null;
@@ -148,7 +148,7 @@ begin
   end if;
   if not has_function_privilege('authenticated','public.list_business_recurring_expenses(uuid)','EXECUTE')
     or not has_function_privilege('authenticated','public.upsert_business_recurring_expense(uuid,uuid,uuid,text,text,text,numeric,text,text,date,text,uuid)','EXECUTE')
-    or not has_function_privilege('authenticated','public.record_business_recurring_expense(uuid,uuid)','EXECUTE') then
+    or not has_function_privilege('authenticated','public.record_business_recurring_expense(uuid,date,uuid)','EXECUTE') then
     raise exception 'Authenticated recurring expense RPC execution must be granted';
   end if;
   if has_function_privilege('authenticated','app_private.advance_business_recurring_due_date(date,text,smallint,smallint,boolean)','EXECUTE') then
