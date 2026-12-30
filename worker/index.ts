@@ -1551,6 +1551,100 @@ async function updatePersonalSavingsMode(request: Request, env: Env, goalId: str
     return json(rows[0]);
   } catch (error) { return personalOperationError(error); }
 }
+async function listBusinessProjectBudgets(request: Request, env: Env): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  const workspaceId = new URL(request.url).searchParams.get("workspaceId")?.trim() ?? "";
+  if (!validUuid(workspaceId)) return json({ error: "INVALID_WORKSPACE" }, 400);
+  try {
+    const result = await supabaseRpc(config, auth.token, "list_business_project_budgets", {
+      target_workspace_id: workspaceId,
+    });
+    if (!Array.isArray(result)) return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
+    return json(result);
+  } catch (error) { return expenseError(error); }
+}
+
+async function upsertBusinessProjectBudget(request: Request, env: Env, budgetId: string | null): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  let body: unknown;
+  try { body = await request.json(); } catch {
+    return json({ error: "INVALID_REQUEST", message: "Corps JSON invalide." }, 400);
+  }
+  if (!isRecord(body) || !validUuid(body.workspaceId) || !validUuid(body.activityId)
+    || !validUuid(body.idempotencyKey) || typeof body.title !== "string"
+    || typeof body.currency !== "string" || !["XOF", "EUR", "USD"].includes(body.currency)
+    || !["active", "archived"].includes(String(body.status ?? "active"))
+    || !Array.isArray(body.lines) || body.lines.length < 1 || body.lines.length > 100) {
+    return json({ error: "INVALID_PROJECT_BUDGET", message: "Les informations du budget projet sont invalides." }, 400);
+  }
+  const title = body.title.trim();
+  if (!title || title.length > 180) return json({ error: "INVALID_PROJECT_BUDGET_TITLE" }, 400);
+  const lines: JsonRecord[] = [];
+  for (let index = 0; index < body.lines.length; index++) {
+    const raw = body.lines[index];
+    if (!isRecord(raw) || typeof raw.label !== "string" || !raw.label.trim()
+      || raw.label.trim().length > 160) return json({ error: "INVALID_PROJECT_BUDGET_LINE" }, 400);
+    const amount = typeof raw.allocatedAmount === "number" ? raw.allocatedAmount : Number(raw.allocatedAmount);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 9_999_999_999_999_999.99
+      || (body.currency === "XOF" && !Number.isInteger(amount))
+      || (raw.id !== undefined && raw.id !== null && !validUuid(raw.id))) {
+      return json({ error: "INVALID_PROJECT_BUDGET_LINE_AMOUNT" }, 400);
+    }
+    lines.push({
+      ...(typeof raw.id === "string" ? { id: raw.id } : {}),
+      label: raw.label.trim(),
+      allocated_amount: String(amount),
+      sort_order: index,
+    });
+  }
+  try {
+    const result = await supabaseRpc(config, auth.token, "upsert_business_project_budget", {
+      target_workspace_id: body.workspaceId,
+      target_activity_id: body.activityId,
+      target_budget_id: budgetId,
+      target_title: title,
+      target_client_name: typeof body.clientName === "string" ? body.clientName.trim() : null,
+      target_currency: body.currency,
+      target_status: body.status ?? "active",
+      target_lines: lines,
+      target_idempotency_key: body.idempotencyKey,
+    });
+    if (!isRecord(result) || typeof result.id !== "string") return json({ error: "INVALID_SUPABASE_RESPONSE" }, 502);
+    return json(result, result.idempotent_replay === true ? 200 : 201);
+  } catch (error) { return expenseError(error); }
+}
+
+async function setBusinessExpenseProjectBudget(request: Request, env: Env, expenseId: string): Promise<Response> {
+  const config = readConfig(env);
+  if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
+  const auth = readExpenseAuth(request);
+  if (auth instanceof Response) return auth;
+  let body: unknown;
+  try { body = await request.json(); } catch {
+    return json({ error: "INVALID_REQUEST", message: "Corps JSON invalide." }, 400);
+  }
+  if (!isRecord(body) || !validUuid(body.idempotencyKey)
+    || (body.budgetId !== null && body.budgetId !== undefined && !validUuid(body.budgetId))
+    || (body.lineId !== null && body.lineId !== undefined && !validUuid(body.lineId))) {
+    return json({ error: "INVALID_PROJECT_BUDGET_ASSIGNMENT" }, 400);
+  }
+  try {
+    const result = await supabaseRpc(config, auth.token, "set_business_expense_project_budget", {
+      target_expense_id: expenseId,
+      target_budget_id: body.budgetId ?? null,
+      target_line_id: body.lineId ?? null,
+      target_idempotency_key: body.idempotencyKey,
+    });
+    return json(result);
+  } catch (error) { return expenseError(error); }
+}
+
 function getPublicConfig(env: Env): Response {
   const config = readConfig(env);
   if (!config) {
@@ -1589,6 +1683,21 @@ const worker = {
       ? pathname.slice(supplierArchivePrefix.length, -"/archive".length) : "";
     if (validUuid(supplierArchiveId) && request.method === "POST") {
       return archiveBusinessSupplier(request, env, supplierArchiveId);
+    }
+
+    if (pathname === "/api/business/project-budgets" && request.method === "GET") {
+      return listBusinessProjectBudgets(request, env);
+    }
+    if (pathname === "/api/business/project-budgets" && request.method === "POST") {
+      return upsertBusinessProjectBudget(request, env, null);
+    }
+    const projectBudgetMatch = /^\\/api\\/business\\/project-budgets\\/([0-9a-f-]{36})$/i.exec(pathname);
+    if (projectBudgetMatch && request.method === "PATCH") {
+      return upsertBusinessProjectBudget(request, env, projectBudgetMatch[1]);
+    }
+    const expenseBudgetMatch = /^\\/api\\/business\\/expenses\\/([0-9a-f-]{36})\\/project-budget$/i.exec(pathname);
+    if (expenseBudgetMatch && request.method === "POST") {
+      return setBusinessExpenseProjectBudget(request, env, expenseBudgetMatch[1]);
     }
 
     if (pathname === "/api/business/expenses" && request.method === "GET") {
