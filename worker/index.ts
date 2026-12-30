@@ -1770,7 +1770,7 @@ function bytesToHex(bytes: Uint8Array): string {
 function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = "";
   for (const value of bytes) binary += String.fromCharCode(value);
-  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  return btoa(binary).replace(/=/g, "").split("+").join("-").split("/").join("_");
 }
 
 async function sha256Hex(value: string): Promise<string> {
@@ -1847,7 +1847,10 @@ async function createBusinessWorkspaceInvitation(request: Request, env: Env): Pr
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
   const role = typeof body.role === "string" ? body.role : "";
   const assignments = body.activityAssignments;
-  if (!validUuid(workspaceId) || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || email.length > 254
+  const emailParts = email.split("@");
+  const validEmail = emailParts.length === 2 && emailParts[0].length > 0
+    && emailParts[1].includes(".") && !email.includes(" ") && !email.includes("\\n") && !email.includes("\\t");
+  if (!validUuid(workspaceId) || !validEmail || email.length > 254
     || !["admin", "accountant", "member"].includes(role) || !Array.isArray(assignments)
     || assignments.length > 50) return json({ error: "INVALID_INVITATION" }, 400);
   const activityAssignments: Array<{ activityId: string; role: string }> = [];
