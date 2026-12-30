@@ -31,6 +31,7 @@ import type {
 import type { ReferenceCounterRegistry } from '../utils/references.ts';
 import type { BusinessExpensesRepository } from '../repositories/business-expenses.repository.ts';
 import type { BusinessSuppliersRepository } from '../repositories/business-suppliers.repository.ts';
+import type { BusinessProjectBudgetsRepository } from '../repositories/business-project-budgets.repository.ts';
 import type {
   AppNotification,
   BudgetItem,
@@ -193,6 +194,7 @@ export interface WorkspaceRepositories {
   readonly ledger: LedgerRepository;
   readonly expenses: BusinessExpensesRepository;
   readonly suppliers: BusinessSuppliersRepository;
+  readonly projectBudgets: BusinessProjectBudgetsRepository;
   readonly operations?: OperationsRepository;
   readonly personalOperations?: PersonalOperationsRepository;
 }
