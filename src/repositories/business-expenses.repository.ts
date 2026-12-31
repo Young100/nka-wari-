@@ -261,10 +261,22 @@ export class AuthenticatedBusinessExpensesRepository implements BusinessExpenses
   ) {}
 
   async loadBusinessExpenses(): Promise<ExpenseItem[]> {
-    const rows = await this.api.get<RawBusinessExpense[]>(
-      '/api/business/expenses',
-      'Impossible de charger les dépenses professionnelles.'
-    );
+    const pageSize = 200;
+    const rows: RawBusinessExpense[] = [];
+    for (let offset = 0; ; offset += pageSize) {
+      const page = await this.api.get<RawBusinessExpense[]>(
+        `/api/business/expenses?limit=${pageSize}&offset=${offset}`,
+        'Impossible de charger les dépenses professionnelles.'
+      );
+      if (!Array.isArray(page)) {
+        throw new AppError('Le serveur a renvoyé une liste de dépenses invalide.', {
+          code: 'SERVER',
+          retryable: true,
+        });
+      }
+      rows.push(...page);
+      if (page.length < pageSize) break;
+    }
     return rows.map(mapExpense).filter((expense): expense is ExpenseItem => expense !== null);
   }
 

@@ -1031,13 +1031,23 @@ async function listBusinessExpenses(request: Request, env: Env): Promise<Respons
   if (!config) return json({ error: "SUPABASE_NOT_CONFIGURED" }, 503);
   const auth = readExpenseAuth(request);
   if (auth instanceof Response) return auth;
-  const workspaceId = new URL(request.url).searchParams.get("workspaceId")?.trim() ?? "";
+  const url = new URL(request.url);
+  const workspaceId = url.searchParams.get("workspaceId")?.trim() ?? "";
   if (workspaceId && !UUID_PATTERN.test(workspaceId)) return json({ error: "INVALID_WORKSPACE" }, 400);
+  const rawLimit = url.searchParams.get("limit");
+  const rawOffset = url.searchParams.get("offset");
+  const limit = rawLimit === null ? 200 : /^\\d+$/.test(rawLimit) ? Number(rawLimit) : NaN;
+  const offset = rawOffset === null ? 0 : /^\\d+$/.test(rawOffset) ? Number(rawOffset) : NaN;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200
+    || !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) {
+    return json({ error: "INVALID_PAGINATION", message: "La pagination demandée est invalide." }, 400);
+  }
   try {
     const expenseQuery: Record<string, string> = {
       select: "id,workspace_id,activity_id,label,supplier_name,supplier_id,category,channel,amount,currency,status,reservation_account_id,due_date,created_at,updated_at",
-      order: "created_at.desc",
-      limit: "500",
+      order: "created_at.desc,id.desc",
+      limit: String(limit),
+      offset: String(offset),
     };
     if (workspaceId) expenseQuery.workspace_id = "eq." + workspaceId;
     const expenses = await supabaseRequest<JsonRecord[]>(config, auth.token, "business_expenses", expenseQuery);
