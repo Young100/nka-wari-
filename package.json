@@ -13,7 +13,7 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "test:pdf": "bun test src/utils/__tests__/pdf-document.test.ts",
-    "test:expenses": "tsx --test src/repositories/__tests__/business-expenses.repository.test.ts",
+    "test:expenses": "tsx --test src/repositories/__tests__/business-expenses.repository.test.ts src/utils/__tests__/business-operations-availability.test.ts",
     "test:personal-operations": "tsx --test src/repositories/__tests__/personal-operations.repository.test.ts"
   },
   "dependencies": {
