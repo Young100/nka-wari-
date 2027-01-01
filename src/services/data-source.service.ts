@@ -8,6 +8,7 @@ import {
   DemoLedgerRepository,
 } from '../repositories/ledger.repository.ts';
 import { AuthenticatedBusinessExpensesRepository, DemoBusinessExpensesRepository } from '../repositories/business-expenses.repository.ts';
+import { AuthenticatedBusinessSuppliersRepository, DemoBusinessSuppliersRepository } from '../repositories/business-suppliers.repository.ts';
 import {
   AuthenticatedSpacesRepository,
   DemoSpacesRepository,
@@ -21,6 +22,7 @@ import {
   DEMO_PERSONAL_SPACE,
   DEMO_QUOTES,
   DEMO_TRANSACTIONS,
+  DEMO_SUPPLIERS,
 } from '../shared/demoData.ts';
 import type {
   DataSourceMode,
@@ -140,6 +142,7 @@ export function createWorkspaceRepositories(
       accounts: new DemoAccountsRepository(store),
       ledger: new DemoLedgerRepository(store),
       expenses: new DemoBusinessExpensesRepository(store),
+      suppliers: new DemoBusinessSuppliersRepository(DEMO_SUPPLIERS),
     };
   }
 
@@ -152,5 +155,6 @@ export function createWorkspaceRepositories(
     accounts: new AuthenticatedAccountsRepository(api),
     ledger: new AuthenticatedLedgerRepository(api),
     expenses: new AuthenticatedBusinessExpensesRepository(api),
+    suppliers: new AuthenticatedBusinessSuppliersRepository(api),
   };
 }

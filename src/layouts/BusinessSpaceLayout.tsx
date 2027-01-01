@@ -103,6 +103,7 @@ export const BusinessSpaceLayout: React.FC = () => {
     invoices,
     payments,
     expenses,
+    suppliers,
     recurringExpenses,
     projectBudgets,
     taxCalendar,
@@ -123,6 +124,8 @@ export const BusinessSpaceLayout: React.FC = () => {
     handleCreateCreditNote,
     handleAddBusinessPayment,
     handleAddBusinessExpense,
+    handleUpsertBusinessSupplier,
+    handleArchiveBusinessSupplier,
     handlePayBusinessExpense,
     handleCancelBusinessExpense,
     handleApproveReminder,
@@ -347,6 +350,7 @@ export const BusinessSpaceLayout: React.FC = () => {
         invoices={invoices}
         payments={payments}
         expenses={expenses}
+        suppliers={suppliers}
         recurringExpenses={recurringExpenses}
         projectBudgets={projectBudgets}
         taxCalendar={taxCalendar}
@@ -368,6 +372,8 @@ export const BusinessSpaceLayout: React.FC = () => {
         onCreateCreditNote={handleCreateCreditNote}
         onAddBusinessPayment={handleScopedAddBusinessPayment}
         onAddBusinessExpense={handleScopedAddBusinessExpense}
+        onUpsertBusinessSupplier={handleUpsertBusinessSupplier}
+        onArchiveBusinessSupplier={handleArchiveBusinessSupplier}
         onPayBusinessExpense={handlePayBusinessExpense}
         onCancelBusinessExpense={handleCancelBusinessExpense}
         onApproveReminder={handleApproveReminder}
