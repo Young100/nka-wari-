@@ -26,6 +26,7 @@ import type {
 import { useAsyncAction } from '../hooks/useAsyncAction.ts';
 import type { ModuleLoadMap, WorkspaceModuleKey } from '../hooks/useWorkspaceController.ts';
 import type { ModalKind } from './SpaceModals.tsx';
+import type { BusinessSupplier, UpsertBusinessSupplierInput } from '../repositories/business-suppliers.repository.ts';
 import {
   EmptyState,
   ModuleErrorState,
@@ -104,6 +105,7 @@ interface BusinessViewsProps {
   invoices: InvoiceItem[];
   payments: BusinessPayment[];
   expenses: ExpenseItem[];
+  suppliers: BusinessSupplier[];
   recurringExpenses: RecurringExpenseTemplate[];
   projectBudgets: ProjectBudget[];
   taxCalendar: TaxCalendarItem[];
@@ -131,6 +133,8 @@ interface BusinessViewsProps {
     destinationAccount: string;
     status: 'Confirmé' | 'En attente';
   }) => Promise<void> | void;
+  onUpsertBusinessSupplier: (input: UpsertBusinessSupplierInput) => Promise<BusinessSupplier> | BusinessSupplier;
+  onArchiveBusinessSupplier: (businessSpaceId: string, supplierId: string) => Promise<void> | void;
   onAddBusinessExpense: (payload: {
     label: string;
     vendor: string;
@@ -161,6 +165,7 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
   invoices,
   payments,
   expenses,
+  suppliers,
   recurringExpenses,
   projectBudgets,
   taxCalendar,
@@ -182,6 +187,8 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
   onCreateCreditNote,
   onAddBusinessPayment,
   onAddBusinessExpense,
+  onUpsertBusinessSupplier,
+  onArchiveBusinessSupplier,
   onPayBusinessExpense,
   onCancelBusinessExpense,
   onApproveReminder,
@@ -276,9 +283,14 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
     [expenses, business]
   );
 
-  // Supplier cards are projections of the canonical supplier FK and its
-  // expense/payment ledger, never a separately mutable payable balance.
-  const scopedSuppliers = useMemo(() => {
+  const scopedSuppliers = useMemo(
+    () => suppliers.filter((supplier) => supplier.businessSpaceId === business?.id && !supplier.archivedAt)
+      .slice().sort((left, right) => left.name.localeCompare(right.name, 'fr')),
+    [suppliers, business]
+  );
+
+  // L'aperçu conserve ses indicateurs historiques, calculés depuis les dépenses.
+  const overviewSupplierProfiles = useMemo(() => {
     const grouped = new Map<string, SupplierProfile>();
     for (const expense of workspaceExpenses) {
       if (expense.stage === 'Engagée' || expense.stage === 'Prévue') continue;
@@ -289,28 +301,18 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
       if (existing) {
         existing.totalAmount += expense.amount;
         existing.paidAmount += paid;
-        if (expense.dueDate && (!existing.dueDate || expense.dueDate < existing.dueDate)) {
-          existing.dueDate = expense.dueDate;
-        }
+        if (expense.dueDate && (!existing.dueDate || expense.dueDate < existing.dueDate)) existing.dueDate = expense.dueDate;
       } else {
         grouped.set(key, {
-          id: key,
-          businessSpaceId: expense.businessSpaceId,
-          name: expense.vendor,
-          category: expense.category,
-          phone: '',
-          city: '',
-          invoiceRef: '',
-          totalAmount: expense.amount,
-          paidAmount: paid,
-          dueDate: expense.dueDate ?? '',
+          id: key, businessSpaceId: expense.businessSpaceId, name: expense.vendor,
+          category: expense.category, phone: '', city: '', invoiceRef: '',
+          totalAmount: expense.amount, paidAmount: paid, dueDate: expense.dueDate ?? '',
           currency: expense.currency,
         });
       }
     }
-    return [...grouped.values()].sort(
-      (left, right) => (right.totalAmount - right.paidAmount) - (left.totalAmount - left.paidAmount)
-    );
+    return [...grouped.values()].sort((left, right) =>
+      (right.totalAmount - right.paidAmount) - (left.totalAmount - left.paidAmount));
   }, [workspaceExpenses]);
 
   const scopedRecurring = useMemo(
@@ -448,7 +450,7 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
           scopedTransactions={scopedTransactions}
           scopedInvoices={scopedInvoices}
           scopedQuotes={scopedQuotes}
-          scopedSuppliers={scopedSuppliers}
+          scopedSuppliers={overviewSupplierProfiles}
           evolutionData={evolutionData}
           treasuryXof={treasuryXof}
           collectedCashXof={collectedCashXof}
@@ -604,6 +606,9 @@ export const BusinessViews: React.FC<BusinessViewsProps> = ({
           scopedExpenses={scopedExpenses}
           scopedAccounts={scopedAccounts}
           scopedSuppliers={scopedSuppliers}
+          businessSpaceId={business.id}
+          onUpsertSupplier={onUpsertBusinessSupplier}
+          onArchiveSupplier={(supplierId) => onArchiveBusinessSupplier(business.id, supplierId)}
           scopedRecurring={scopedRecurring}
           supplierDebtsXof={supplierDebtsXof}
           hideBalances={hideBalances}

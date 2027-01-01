@@ -1,5 +1,5 @@
-create role authenticated;
-create role anon;
+DO 'BEGIN CREATE ROLE authenticated; EXCEPTION WHEN duplicate_object THEN NULL; END';
+DO 'BEGIN CREATE ROLE anon; EXCEPTION WHEN duplicate_object THEN NULL; END';
 create schema auth;
 create schema app_private;
 

@@ -14,7 +14,6 @@ import {
   DEMO_REMINDER_LOGS,
   DEMO_SAVINGS_GOALS,
   DEMO_SUBSCRIPTIONS,
-  DEMO_SUPPLIERS,
   DEMO_SYNC_PROVIDERS,
   DEMO_TAX_CALENDAR,
   DEMO_TEAM,
@@ -40,7 +39,6 @@ import type {
   ReminderLogEntry,
   SavingsGoal,
   SpaceKind,
-  SupplierProfile,
   TransactionChannel,
   TransactionDirection,
   TransactionEntry,
@@ -68,6 +66,7 @@ import {
 } from '../schemas/transactions.schema.ts';
 import { AppError, normalizeAppError } from '../utils/errors.ts';
 import { ensurePersistentBusinessOperations } from '../utils/business-operations-availability.ts';
+import type { BusinessSupplier, UpsertBusinessSupplierInput } from '../repositories/business-suppliers.repository.ts';
 import { buildMonthlyEvolutionFromTransactions, formatMoney } from '../utils/format.ts';
 import { createTechnicalId } from '../utils/ids.ts';
 import { isValidBusinessReference } from '../utils/references.ts';
@@ -812,7 +811,7 @@ export function useWorkspaceController(
   const [invoices, setInvoices] = useState<InvoiceItem[]>([]);
   const [payments, setPayments] = useState<BusinessPayment[]>([]);
   const [expenses, setExpenses] = useState<ExpenseItem[]>([]);
-  const [, setSuppliers] = useState<SupplierProfile[]>([]);
+  const [suppliers, setSuppliers] = useState<BusinessSupplier[]>([]);
   const [recurringExpenses, setRecurringExpenses] = useState<RecurringExpenseTemplate[]>([]);
   const [reminderLogs, setReminderLogs] = useState<ReminderLogEntry[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
@@ -943,7 +942,7 @@ export function useWorkspaceController(
     setInvoices(DEMO_INVOICES);
     setPayments(DEMO_PAYMENTS);
     setExpenses(DEMO_EXPENSES);
-    setSuppliers(DEMO_SUPPLIERS);
+    setSuppliers([]);
     setRecurringExpenses(DEMO_RECURRING_EXPENSES);
     setReminderLogs(DEMO_REMINDER_LOGS);
     setNotifications(DEMO_NOTIFICATIONS);
@@ -1212,7 +1211,6 @@ export function useWorkspaceController(
         setInvoices(snapshot.invoices);
         setPayments(snapshot.payments);
         setExpenses(snapshot.expenses);
-        setSuppliers(snapshot.suppliers);
         setReminderLogs(snapshot.reminderLogs);
         setNotifications(snapshot.notifications);
         setModuleStates((prev) => ({
@@ -1459,6 +1457,23 @@ export function useWorkspaceController(
         : null,
     [businessSpaces, selectedBusinessId]
   );
+
+  useEffect(() => {
+    let current = true;
+    if (!selectedBusinessId || !businessSpaces.some((space) => space.id === selectedBusinessId)) {
+      setSuppliers([]);
+      return () => { current = false; };
+    }
+    setSuppliers([]);
+    void repositories.suppliers.load(selectedBusinessId).then((rows) => {
+      if (current) setSuppliers(rows);
+    }).catch((error: unknown) => {
+      if (!current) return;
+      const appError = normalizeAppError(error, 'Impossible de charger le répertoire fournisseurs.');
+      setFeedback({ kind: 'error', message: appError.message });
+    });
+    return () => { current = false; };
+  }, [businessSpaces, repositories.suppliers, selectedBusinessId]);
 
   const personalAccounts = useMemo(
     () => accounts.filter((a) => a.spaceType === 'PERSONAL'),
@@ -2529,6 +2544,58 @@ export function useWorkspaceController(
     [businessSpaces, invoices, payments, repositories]
   );
 
+
+  const refreshSuppliersForWorkspace = useCallback(async (workspaceId: string): Promise<boolean> => {
+    try {
+      const refreshed = await repositories.suppliers.load(workspaceId);
+      setSuppliers((current) => [
+        ...current.filter((supplier) => supplier.businessSpaceId !== workspaceId),
+        ...refreshed,
+      ].sort((a, b) => a.name.localeCompare(b.name, 'fr')));
+      return true;
+    } catch {
+      return false;
+    }
+  }, [repositories.suppliers]);
+
+  const handleUpsertBusinessSupplier = useCallback(async (input: UpsertBusinessSupplierInput) => {
+    try {
+      assertAccessibleBusinessWorkspace(businessSpaces, input.businessSpaceId);
+      const saved = await repositories.suppliers.upsert(input);
+      setSuppliers((current) => {
+        const previous = current.find((supplier) => supplier.id === saved.id);
+        const next = { ...saved, balances: previous?.balances ?? saved.balances };
+        const withoutCurrent = current.filter((supplier) => supplier.id !== saved.id);
+        return [...withoutCurrent, next].sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+      });
+      const refreshed = await refreshSuppliersForWorkspace(input.businessSpaceId);
+      setFeedback({
+        kind: refreshed ? 'success' : 'warning',
+        message: refreshed
+          ? 'Fiche fournisseur enregistrée.'
+          : 'Fiche fournisseur enregistrée, mais ses soldes n’ont pas pu être actualisés.',
+      });
+      return saved;
+    } catch (error: unknown) {
+      const appError = normalizeAppError(error, 'Impossible d’enregistrer la fiche fournisseur.');
+      setFeedback({ kind: 'error', message: appError.message });
+      throw appError;
+    }
+  }, [businessSpaces, refreshSuppliersForWorkspace, repositories.suppliers]);
+
+  const handleArchiveBusinessSupplier = useCallback(async (businessSpaceId: string, supplierId: string) => {
+    try {
+      assertAccessibleBusinessWorkspace(businessSpaces, businessSpaceId);
+      await repositories.suppliers.archive(businessSpaceId, supplierId);
+      setSuppliers((current) => current.filter((supplier) => supplier.id !== supplierId));
+      setFeedback({ kind: 'success', message: 'Fournisseur archivé.' });
+    } catch (error: unknown) {
+      const appError = normalizeAppError(error, 'Impossible d’archiver ce fournisseur.');
+      setFeedback({ kind: 'error', message: appError.message });
+      throw appError;
+    }
+  }, [businessSpaces, repositories.suppliers]);
+
   const handleAddBusinessExpense = useCallback(
     async (payload: {
       workspaceId: string;
@@ -2569,31 +2636,49 @@ export function useWorkspaceController(
         idempotencyKey: payload.idempotencyKey,
       });
       setExpenses((prev) => [newExp, ...prev]);
+      const suppliersRefreshed = await refreshSuppliersForWorkspace(draftExp.businessSpaceId);
       setFeedback({
-        kind: 'success',
-        message: `La dépense « ${payload.label} » (${payload.stage}) a bien été enregistrée.`,
+        kind: suppliersRefreshed ? 'success' : 'warning',
+        message: suppliersRefreshed
+          ? `La dépense « ${payload.label} » (${payload.stage}) a bien été enregistrée.`
+          : `La dépense « ${payload.label} » a été enregistrée, mais le répertoire fournisseurs n’a pas pu être actualisé.`,
       });
     },
-    [businessSpaces, repositories]
+    [businessSpaces, refreshSuppliersForWorkspace, repositories]
   );
 
   const handlePayBusinessExpense = useCallback(
     async (expenseId: string, accountId: string, amount: number) => {
       const updated = await repositories.expenses.payBusinessExpense(expenseId, accountId, amount);
       setExpenses((prev) => prev.map((expense) => expense.id === updated.id ? updated : expense));
-      setFeedback({ kind: 'success', message: `Règlement de ${formatMoney(amount, updated.currency)} enregistré pour « ${updated.label} ».` });
+      const suppliersRefreshed = await refreshSuppliersForWorkspace(updated.businessSpaceId);
+      setFeedback({
+        kind: suppliersRefreshed ? 'success' : 'warning',
+        message: suppliersRefreshed
+          ? `Règlement de ${formatMoney(amount, updated.currency)} enregistré pour « ${updated.label} ».`
+          : `Règlement enregistré pour « ${updated.label} », mais les soldes fournisseurs n’ont pas pu être actualisés.`,
+      });
     },
-    [repositories]
+    [refreshSuppliersForWorkspace, repositories]
   );
 
   const handleCancelBusinessExpense = useCallback(
     async (expenseId: string) => {
+      const affectedWorkspaceId = expenses.find((expense) => expense.id === expenseId)?.businessSpaceId;
       await repositories.expenses.cancelBusinessExpense(expenseId);
       const refreshed = await repositories.expenses.loadBusinessExpenses();
       setExpenses(refreshed);
-      setFeedback({ kind: 'success', message: 'La dépense a été annulée et sa réservation éventuelle a été libérée.' });
+      const suppliersRefreshed = affectedWorkspaceId
+        ? await refreshSuppliersForWorkspace(affectedWorkspaceId)
+        : true;
+      setFeedback({
+        kind: suppliersRefreshed ? 'success' : 'warning',
+        message: suppliersRefreshed
+          ? 'La dépense a été annulée et sa réservation éventuelle a été libérée.'
+          : 'La dépense a été annulée, mais les soldes fournisseurs n’ont pas pu être actualisés.',
+      });
     },
-    [repositories]
+    [expenses, refreshSuppliersForWorkspace, repositories]
   );
 
   const handleApproveReminder = useCallback(
@@ -2770,6 +2855,7 @@ export function useWorkspaceController(
     invoices,
     payments,
     expenses,
+    suppliers,
     recurringExpenses,
     reminderLogs,
     notifications,
@@ -2812,6 +2898,8 @@ export function useWorkspaceController(
     handleCreateCreditNote,
     handleAddBusinessPayment,
     handleAddBusinessExpense,
+    handleUpsertBusinessSupplier,
+    handleArchiveBusinessSupplier,
     handlePayBusinessExpense,
     handleCancelBusinessExpense,
     handleApproveReminder,

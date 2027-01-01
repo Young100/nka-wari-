@@ -4,8 +4,9 @@ import type {
   ExpenseItem,
   FinancialAccount,
   RecurringExpenseTemplate,
-  SupplierProfile,
 } from '../../shared/types.ts';
+import type { BusinessSupplier } from '../../repositories/business-suppliers.repository.ts';
+import type { UpsertBusinessSupplierInput } from '../../repositories/business-suppliers.repository.ts';
 import type {
   ModuleLoadMap,
   WorkspaceModuleKey,
@@ -29,7 +30,10 @@ export type BusinessExpenseSubTab = 'expenses' | 'suppliers' | 'recurring';
 export interface BusinessExpensesSectionProps {
   scopedExpenses: ExpenseItem[];
   scopedAccounts: FinancialAccount[];
-  scopedSuppliers: SupplierProfile[];
+  scopedSuppliers: BusinessSupplier[];
+  businessSpaceId: string;
+  onUpsertSupplier: (input: UpsertBusinessSupplierInput) => Promise<BusinessSupplier> | BusinessSupplier;
+  onArchiveSupplier: (supplierId: string) => Promise<void> | void;
   scopedRecurring: RecurringExpenseTemplate[];
   supplierDebtsXof: number;
   hideBalances: boolean;
@@ -48,6 +52,9 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
   scopedExpenses,
   scopedAccounts,
   scopedSuppliers,
+  businessSpaceId,
+  onUpsertSupplier,
+  onArchiveSupplier,
   scopedRecurring,
   supplierDebtsXof,
   hideBalances,
@@ -64,6 +71,37 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
   const activeAccounts = scopedAccounts.filter((account) => account.status !== 'ARCHIVÉ');
   const [paymentAccountIds, setPaymentAccountIds] = useState<Record<string, string>>({});
   const [paymentAmounts, setPaymentAmounts] = useState<Record<string, string>>({});
+  const [supplierEditingId, setSupplierEditingId] = useState<string | null>(null);
+  const [supplierDraft, setSupplierDraft] = useState({ name: '', category: '', phone: '', email: '', city: '', notes: '' });
+  const [supplierFormOpen, setSupplierFormOpen] = useState(false);
+  const [supplierSaving, setSupplierSaving] = useState(false);
+  const [supplierError, setSupplierError] = useState<string | null>(null);
+
+  const openSupplierForm = (supplier?: BusinessSupplier) => {
+    setSupplierError(null);
+    setSupplierEditingId(supplier?.id ?? null);
+    setSupplierDraft({
+      name: supplier?.name ?? '', category: supplier?.category ?? '', phone: supplier?.phone ?? '',
+      email: supplier?.email ?? '', city: supplier?.city ?? '', notes: supplier?.notes ?? '',
+    });
+    setSupplierFormOpen(true);
+  };
+
+  const saveSupplier = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (supplierSaving || !supplierDraft.name.trim()) return;
+    setSupplierSaving(true);
+    try {
+      await onUpsertSupplier({ businessSpaceId, supplierId: supplierEditingId, ...supplierDraft });
+      setSupplierFormOpen(false);
+      setSupplierEditingId(null);
+      setSupplierDraft({ name: '', category: '', phone: '', email: '', city: '', notes: '' });
+    } catch (error: unknown) {
+      setSupplierError(error instanceof Error ? error.message : 'Impossible d’enregistrer cette fiche fournisseur.');
+    } finally {
+      setSupplierSaving(false);
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -272,45 +310,114 @@ export const BusinessExpensesSection: React.FC<BusinessExpensesSectionProps> = (
               </div>
             ))}
 
-          {expenseSubTab === 'suppliers' &&
-            (scopedSuppliers.length === 0 ? (
-              <EmptyState
-                title="Aucune fiche fournisseur"
-                description="Les fournisseurs associés à vos dépenses apparaîtront ici."
-              />
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {scopedSuppliers.map((sup) => {
-                  const rem = Math.max(0, sup.totalAmount - sup.paidAmount);
-                  const pct = Math.min(100, Math.round((sup.paidAmount / Math.max(1, sup.totalAmount)) * 100));
-                  return (
-                    <div key={sup.id} className="rounded-xl border border-[#E4E7EC] dark:border-[#29384A] bg-white dark:bg-[#172A3A] p-5 space-y-3">
-                      <div className="flex justify-between items-start gap-2">
-                        <div>
-                          <h3 className="font-display text-sm font-bold">{sup.name}</h3>
-                          <p className="text-[11px] text-[#667085]">{sup.category}</p>
-                        </div>
-                        <StatusBadge tone={rem === 0 ? 'success' : 'warning'} label={rem === 0 ? 'Soldée' : 'À payer'} />
-                      </div>
-                      <div className="h-1.5 rounded-full bg-[#E4E7EC] dark:bg-[#29384A] overflow-hidden">
-                        <div className="h-full rounded-full bg-[#21845B]" style={{ width: `${pct}%` }} />
-                      </div>
-                      <div className="flex justify-between items-center text-xs tabular-nums">
-                        <span>Réglé : {maskAmount(formatMoney(sup.paidAmount, sup.currency), hideBalances, sup.currency)}</span>
-                        <span className="font-bold text-[#B9314F]">
-                          Reste : {maskAmount(formatMoney(rem, sup.currency), hideBalances, sup.currency)}
-                        </span>
-                      </div>
-                      {rem > 0 && (
-                        <p className="text-[11px] text-[#667085] dark:text-[#AAB6C5]">
-                          Pour enregistrer un règlement, ouvrez la dépense concernée : chaque versement doit produire son écriture comptable.
-                        </p>
-                      )}
-                    </div>
-                  );
-                })}
+          {expenseSubTab === 'suppliers' && (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-[#172A3A] dark:text-[#F8FAFC]">Répertoire fournisseurs</h2>
+                  <p className="text-[11px] text-[#667085] dark:text-[#AAB6C5]">
+                    Fiches indépendantes des dépenses. Les montants dus sont calculés depuis les dépenses et règlements.
+                  </p>
+                </div>
+                <button type="button" onClick={() => openSupplierForm()} disabled={supplierSaving}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#176C89] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                  <Plus className="h-3.5 w-3.5" /> Nouveau fournisseur
+                </button>
               </div>
-            ))}
+
+              {supplierError && <p role="alert" className="rounded-lg bg-[#B9314F]/10 px-3 py-2 text-xs text-[#B9314F]">{supplierError}</p>}
+
+              {supplierFormOpen && (
+                <form onSubmit={(event) => void saveSupplier(event)}
+                  className="rounded-xl border border-[#208AAE]/40 bg-white dark:bg-[#172A3A] p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="text-xs font-medium sm:col-span-2">Nom du fournisseur *
+                    <input required maxLength={180} value={supplierDraft.name}
+                      onChange={(event) => setSupplierDraft((current) => ({ ...current, name: event.target.value }))}
+                      className="mt-1 w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] bg-transparent px-3 py-2 text-sm" />
+                  </label>
+                  <label className="text-xs font-medium">Catégorie
+                    <input maxLength={100} value={supplierDraft.category}
+                      onChange={(event) => setSupplierDraft((current) => ({ ...current, category: event.target.value }))}
+                      className="mt-1 w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] bg-transparent px-3 py-2 text-sm" />
+                  </label>
+                  <label className="text-xs font-medium">Téléphone
+                    <input maxLength={40} value={supplierDraft.phone}
+                      onChange={(event) => setSupplierDraft((current) => ({ ...current, phone: event.target.value }))}
+                      className="mt-1 w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] bg-transparent px-3 py-2 text-sm" />
+                  </label>
+                  <label className="text-xs font-medium">E-mail
+                    <input type="email" maxLength={254} value={supplierDraft.email}
+                      onChange={(event) => setSupplierDraft((current) => ({ ...current, email: event.target.value }))}
+                      className="mt-1 w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] bg-transparent px-3 py-2 text-sm" />
+                  </label>
+                  <label className="text-xs font-medium">Ville
+                    <input maxLength={120} value={supplierDraft.city}
+                      onChange={(event) => setSupplierDraft((current) => ({ ...current, city: event.target.value }))}
+                      className="mt-1 w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] bg-transparent px-3 py-2 text-sm" />
+                  </label>
+                  <label className="text-xs font-medium sm:col-span-2">Notes
+                    <textarea maxLength={2000} rows={3} value={supplierDraft.notes}
+                      onChange={(event) => setSupplierDraft((current) => ({ ...current, notes: event.target.value }))}
+                      className="mt-1 w-full rounded-md border border-[#E4E7EC] dark:border-[#29384A] bg-transparent px-3 py-2 text-sm" />
+                  </label>
+                  <div className="sm:col-span-2 flex justify-end gap-2">
+                    <button type="button" onClick={() => setSupplierFormOpen(false)} disabled={supplierSaving}
+                      className="rounded-md border border-[#E4E7EC] px-3 py-2 text-xs font-semibold">Annuler</button>
+                    <button type="submit" disabled={supplierSaving || !supplierDraft.name.trim()}
+                      className="rounded-md bg-[#176C89] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                      {supplierSaving ? 'Enregistrement...' : supplierEditingId ? 'Enregistrer les modifications' : 'Créer la fiche'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {scopedSuppliers.length === 0 ? (
+                <EmptyState title="Aucune fiche fournisseur" description="Ajoutez un fournisseur, même avant d’enregistrer une première dépense." />
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {scopedSuppliers.map((supplier) => (
+                    <article key={supplier.id} className="rounded-xl border border-[#E4E7EC] dark:border-[#29384A] bg-white dark:bg-[#172A3A] p-5 space-y-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <h3 className="font-display text-sm font-bold text-[#172A3A] dark:text-[#F8FAFC]">{supplier.name}</h3>
+                          <p className="text-[11px] text-[#667085] dark:text-[#AAB6C5]">{supplier.category || 'Catégorie non renseignée'}</p>
+                          <p className="text-[11px] text-[#667085] dark:text-[#AAB6C5]">
+                            {[supplier.phone, supplier.email, supplier.city].filter(Boolean).join(' · ') || 'Coordonnées non renseignées'}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 gap-2">
+                          <button type="button" onClick={() => openSupplierForm(supplier)} className="text-xs font-semibold text-[#176C89] hover:underline">Modifier</button>
+                          <button type="button" onClick={() => {
+                            if (window.confirm(`Archiver le fournisseur « ${supplier.name} » ?`)) void onArchiveSupplier(supplier.id);
+                          }} className="text-xs font-semibold text-[#B9314F] hover:underline">Archiver</button>
+                        </div>
+                      </div>
+                      {supplier.notes && <p className="text-xs text-[#667085] dark:text-[#AAB6C5] whitespace-pre-wrap">{supplier.notes}</p>}
+                      <div className="space-y-2 border-t border-[#E4E7EC] dark:border-[#29384A] pt-3">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-[#667085]">Situation par devise</p>
+                        {supplier.balances.length === 0 ? (
+                          <p className="text-xs text-[#667085]">Aucune dépense rattachée à ce fournisseur.</p>
+                        ) : supplier.balances.map((balance) => {
+                          const pct = balance.totalAmount > 0 ? Math.min(100, Math.round(balance.paidAmount / balance.totalAmount * 100)) : 0;
+                          return (
+                            <div key={balance.currency} className="space-y-1.5">
+                              <div className="flex justify-between gap-2 text-xs tabular-nums">
+                                <span>Réglé : {maskAmount(formatMoney(balance.paidAmount, balance.currency), hideBalances, balance.currency)}</span>
+                                <span className="font-semibold text-[#B9314F]">Reste : {maskAmount(formatMoney(balance.remainingAmount, balance.currency), hideBalances, balance.currency)}</span>
+                              </div>
+                              <div className="h-1.5 rounded-full bg-[#E4E7EC] dark:bg-[#29384A] overflow-hidden">
+                                <div className="h-full bg-[#21845B]" style={{ width: `${pct}%` }} />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {expenseSubTab === 'recurring' &&
             (scopedRecurring.length === 0 ? (
